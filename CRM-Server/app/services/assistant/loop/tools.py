@@ -18,10 +18,17 @@ from weakref import WeakKeyDictionary
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
+from app.schemas.dashboard import DashboardGlobalFilters
 from app.services.agent.data.tools import DataReadTools
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
-from app.services.assistant.loop.contracts import LookupKnowledgeCall, LoopToolCall, LoopTraceToolCall
+from app.services.assistant.loop.contracts import (
+    DashboardChartToolResult,
+    LookupKnowledgeCall,
+    LoopToolCall,
+    LoopTraceToolCall,
+    QueryChartCall,
+)
 from app.services.assistant.loop.draft_tools import (
     DRAFT_TOOL_NAMES,
     DraftToolError,
@@ -238,6 +245,8 @@ class LoopToolExecutor:
             return self.data_tools.execute_sync("suggest_thresholds", call.query, context)
         if call.tool == "lookup_knowledge":
             return self._lookup_knowledge(call, context)
+        if call.tool == "query_chart":
+            return self._query_chart(call, context)
         raise LoopToolError("QUERY_INVALID", f"未登记的同步工具：{tool}")
 
     def _lookup_knowledge(self, call: LookupKnowledgeCall, context: AgentToolContext) -> dict[str, str]:
@@ -247,6 +256,38 @@ class LoopToolExecutor:
         if body is None:
             raise LoopToolError("NOT_FOUND", "没有这份团队知识")
         return {"title": call.title, "text": body[: int(get_settings().ASSISTANT_KNOWLEDGE_MAX_CHARS)]}
+
+    def _query_chart(self, call: QueryChartCall, context: AgentToolContext) -> DashboardChartToolResult:
+        from app.services.dashboard.ai_generator import normalize_and_validate_widget_config
+        from app.services.dashboard.query_engine import dashboard_query_engine
+
+        user_id = int(context.user_id)
+        norm = normalize_and_validate_widget_config(
+            context.db,
+            team_id=context.team_id,
+            user_id=user_id,
+            permission_codes=context.permission_codes,
+            config=call.config,
+        )
+        if not norm.ok or norm.config is None:
+            if norm.status == "permission_denied":
+                raise LoopToolError("PERMISSION_DENIED", norm.reason or "当前账号没有该数据的查看权限")
+            raise LoopToolError("QUERY_INVALID", norm.reason or "图表配置校验未通过")
+        normalized = norm.config
+
+        response = dashboard_query_engine.execute_query(
+            context.db,
+            team_id=context.team_id,
+            user_id=user_id,
+            permission_codes=context.permission_codes,
+            config=normalized,
+            global_filters=DashboardGlobalFilters(),
+        )
+        if response.status == "permission_denied":
+            raise LoopToolError("PERMISSION_DENIED", response.permission_message or "当前账号没有该数据的查看权限")
+        if response.status == "error":
+            raise LoopToolError("QUERY_INVALID", response.permission_message or "图表查询执行失败")
+        return DashboardChartToolResult(title=call.title, config=normalized, response=response)
 
 
 def _subject_name(call: LoopToolCall, context: AgentToolContext) -> str | None:
@@ -332,6 +373,65 @@ def _shrink_strings(value: object, max_len: int) -> tuple[object, bool]:
 def _project_observation(tool: str, value: Any) -> tuple[object, bool]:
     """Strip heavy internal fields and cap serialized observation size so multi-step prompts stay compact."""
 
+    if tool == "query_chart" and isinstance(value, DashboardChartToolResult):
+        resp = value.response
+        compact: dict[str, object] = {
+            "title": value.title,
+            "status": resp.status,
+            "object_key": resp.object_key,
+            "object_label": resp.object_label,
+            "chart_type": resp.chart_type,
+            "analysis_mode": resp.analysis_mode,
+            "metric_label": resp.metric_label,
+            "scope_label": resp.scope_label,
+            "scope_clipped": resp.scope_clipped,
+            "scope_clip_reason": resp.scope_clip_reason,
+            "total_records": resp.total_records,
+            "target_display": resp.target_display,
+            "header_badge": resp.header_badge.label if resp.header_badge else None,
+            "series": [
+                {
+                    "label": s.label,
+                    "points": [
+                        {
+                            "label": pt.bucket_label,
+                            "display": pt.display,
+                            **(
+                                {"previous_display": pt.previous_display}
+                                if pt.previous_display is not None
+                                else {}
+                            ),
+                        }
+                        for pt in s.points[:24]
+                    ],
+                }
+                for s in resp.series[:8]
+            ],
+        }
+        if resp.funnel_steps:
+            compact["funnel_steps"] = [
+                {
+                    "label": st.label,
+                    "display": st.display,
+                    "step_rate": f"{st.step_rate:.1f}%",
+                    "overall_rate": f"{st.overall_rate:.1f}%",
+                }
+                for st in resp.funnel_steps[:8]
+            ]
+        if resp.kpi is not None:
+            compact["kpi"] = {
+                "display": resp.kpi.display,
+                "previous_display": resp.kpi.previous_display,
+                "delta_display": resp.kpi.delta_display,
+                "target_display": resp.kpi.target_display,
+            }
+        if resp.snapshot_start_date:
+            compact["snapshot_start_date"] = resp.snapshot_start_date
+            compact["pre_snapshot_count"] = resp.pre_snapshot_count
+        if _compact_json_len(compact) <= _OBSERVATION_MAX_CHARS:
+            return compact, False
+        return _shrink_strings(compact, 200)[0], True
+
     raw = _dump(value)
     truncated = False
     if isinstance(raw, dict):
@@ -404,6 +504,8 @@ def _project_observation(tool: str, value: Any) -> tuple[object, bool]:
 
 
 def _hits(value: Any) -> int | None:
+    if isinstance(value, DashboardChartToolResult):
+        return value.response.total_records if value.response.total_records > 0 else len(value.response.bucket_keys)
     for name in ("rows", "entries", "hits", "candidates", "series"):
         item = getattr(value, name, None)
         if isinstance(item, list):

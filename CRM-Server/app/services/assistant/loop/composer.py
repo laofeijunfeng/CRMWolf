@@ -42,6 +42,8 @@ from app.services.agent.ui.schemas import (
     UIProvenanceMetadata,
     UIVerifyRoute,
 )
+from app.services.assistant.loop.contracts import DashboardChartToolResult
+from app.services.dashboard.bi_bridge import dashboard_query_to_chart_block
 from app.utils.time import business_today
 
 _COMPARISON_KIND_LABELS: dict[str, str] = {
@@ -190,7 +192,8 @@ def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_
                 )
             )
 
-    # Grouped/trend series render as a table so every cell keeps its server display (never a misleading buckets[0] card).
+    # Grouped/trend series render as a table so every cell keeps its server display
+    # (never a misleading buckets[0] card).
     if is_grouped and result.series:
         columns = [TableColumn(key="bucket", label="分组")]
         visible_series = result.series[:8]
@@ -263,6 +266,113 @@ def compose_measure_blocks(result: MeasureResult, *, block_id: str = "b_measure_
             blocks.append(
                 NoticeBlock(id=f"{block_id}_warning", type="notice", tone="warning", title="数据范围说明", text=text)
             )
+    return blocks
+
+
+def compose_chart_blocks(
+    result: DashboardChartToolResult,
+    *,
+    block_id: str = "b_chart_1",
+) -> list[AgentUIBlock]:
+    """Project a ``query_chart`` DashboardQueryResponse into a saveable ChartBlock (or MetricGroup/Notice)."""
+    resp = result.response
+    if resp.status in ("empty", "filtered_empty") or (
+        resp.chart_type != "kpi" and (not resp.series or not resp.bucket_keys)
+    ):
+        parts = [f"对象：{resp.object_label}", f"指标：{resp.metric_label}"]
+        if resp.scope_label:
+            parts.append(f"范围：{resp.scope_label}")
+        blocks: list[AgentUIBlock] = [
+            NoticeBlock(
+                id=f"{block_id}_empty",
+                type="notice",
+                tone="info",
+                title="没查到数据",
+                text=f"当前条件下没有匹配的图表数据（{'；'.join(parts)}）。",
+            )
+        ]
+        if resp.scope_clipped and resp.scope_clip_reason:
+            blocks.append(
+                NoticeBlock(
+                    id=f"{block_id}_scope",
+                    type="notice",
+                    tone="warning",
+                    title="权限范围说明",
+                    text=resp.scope_clip_reason,
+                )
+            )
+        return blocks
+
+    if resp.chart_type == "kpi" and resp.kpi is not None:
+        from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
+
+        kpi = resp.kpi
+        val = (
+            AgentUIValue(kind="money", value=kpi.value, display=kpi.display, currency="CNY")
+            if resp.value_format == "money"
+            else AgentUIValue(kind="number", value=kpi.value, display=kpi.display)
+        )
+        change = (
+            AgentUIValue(kind="text", value=kpi.delta_display, display=kpi.delta_display)
+            if kpi.delta_display
+            else None
+        )
+        today_iso = business_today().isoformat()
+        theme = DATA_SEMANTIC_REGISTRY.get(result.config.object_key)
+        prov = UIProvenanceMetadata(
+            metric_definition=f"{resp.object_label} · {resp.metric_label}",
+            time_window=UIAnalyticsTimeWindow(
+                start=today_iso,
+                end=today_iso,
+                grain="day",
+                label=f"截至 {today_iso}",
+            ),
+            scope_label=resp.scope_label or f"本团队 · {resp.object_label}",
+            scope_clipped=bool(resp.scope_clipped),
+            scope_clip_reason=(
+                (resp.scope_clip_reason or "已按当前权限范围收敛统计数据")
+                if resp.scope_clipped
+                else None
+            ),
+            verify_route=UIVerifyRoute(
+                name=theme.verify_route_name if theme is not None else "Customers",
+                query={"scope": "mine" if resp.scope_clipped else "team"},
+            ),
+        )
+        return [
+            MetricGroupBlock(
+                id=f"{block_id}_metrics",
+                type="metric_group",
+                metrics=[
+                    AgentUIMetric(
+                        key="kpi_primary",
+                        label=result.title[:200],
+                        value=val,
+                        change=change,
+                    )
+                ],
+                provenance=prov,
+            )
+        ]
+
+    blocks = [
+        dashboard_query_to_chart_block(
+            title=result.title,
+            config=result.config,
+            response=resp,
+            block_id=block_id,
+        )
+    ]
+    if resp.product_filter_note:
+        blocks.append(
+            NoticeBlock(
+                id=f"{block_id}_product_note",
+                type="notice",
+                tone="info",
+                title="口径说明",
+                text=resp.product_filter_note,
+            )
+        )
     return blocks
 
 
@@ -600,6 +710,7 @@ def compose_today_focus_table(
 
 
 __all__ = [
+    "compose_chart_blocks",
     "compose_content_blocks",
     "compose_error",
     "compose_measure_blocks",

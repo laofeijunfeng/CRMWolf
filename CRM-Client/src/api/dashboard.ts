@@ -2,6 +2,7 @@ import request, { type RequestConfig } from '@/utils/request'
 import {
   ChartTemplateItemResponseSchema,
   ChartTemplateListResponseSchema,
+  DashboardAIGenerateResponseSchema,
   DashboardDetailResponseSchema,
   DashboardDrilldownResponseSchema,
   DashboardListResponseSchema,
@@ -14,6 +15,7 @@ import {
   VoidResponseSchema,
   type ChartTemplateItemResponse,
   type ChartTemplateListResponse,
+  type DashboardAIGenerateResponse,
   type DashboardChartType,
   type DashboardDetailResponse,
   type DashboardDrilldownResponse,
@@ -113,6 +115,11 @@ export interface ChartTemplateCreatePayload {
   category?: string
   share_to_team?: boolean
   config: DashboardWidgetConfig
+}
+
+export interface DashboardAIGeneratePayload {
+  prompt: string
+  dashboard_id?: string | null
 }
 
 export const dashboardApi = {
@@ -273,6 +280,19 @@ export const dashboardApi = {
   async deleteTemplate(templateId: string): Promise<void> {
     VoidResponseSchema.parse(
       await request.delete(`/v1/dashboards/templates/${encodeURIComponent(templateId)}`),
+    )
+  },
+
+  async aiGenerate(
+    payload: DashboardAIGeneratePayload,
+    config?: RequestConfig,
+  ): Promise<DashboardAIGenerateResponse> {
+    return DashboardAIGenerateResponseSchema.parse(
+      await request.post('/v1/dashboards/ai-generate', payload, {
+        timeout: 35_000,
+        skipErrorNotification: true,
+        ...config,
+      }),
     )
   },
 }

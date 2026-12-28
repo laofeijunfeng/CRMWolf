@@ -5,11 +5,12 @@ vi.mock('@unovis/ts', () => ({
   CurveType: { MonotoneX: 'monotoneX' },
   Donut: { selectors: { segment: 'segment' } },
   GroupedBar: { selectors: { bar: 'bar' } },
+  StackedBar: { selectors: { bar: 'stacked-bar' } },
   Scatter: { selectors: { point: 'point' } },
 }))
 
 vi.mock('@unovis/vue', () => Object.fromEntries(
-  ['VisArea', 'VisAxis', 'VisCrosshair', 'VisDonut', 'VisGroupedBar', 'VisLine', 'VisScatter', 'VisSingleContainer', 'VisTooltip', 'VisXYContainer'].map((name) => [
+  ['VisArea', 'VisAxis', 'VisCrosshair', 'VisDonut', 'VisGroupedBar', 'VisLine', 'VisScatter', 'VisSingleContainer', 'VisStackedBar', 'VisTooltip', 'VisXYContainer'].map((name) => [
     name,
     { template: `<div data-stub="${name}"><slot /></div>` },
   ]),
@@ -47,6 +48,7 @@ const chartGlobalStubs = {
   VisXYContainer: { template: '<div data-stub="vis-xy"><slot /></div>' },
   VisSingleContainer: { template: '<div data-stub="vis-single"><slot /></div>' },
   VisGroupedBar: { template: '<div data-stub="vis-bar" />' },
+  VisStackedBar: { template: '<div data-stub="vis-stacked-bar" />' },
   VisLine: { template: '<div data-stub="vis-line" />' },
   VisArea: { template: '<div data-stub="vis-area" />' },
   VisScatter: { template: '<div data-stub="vis-scatter" />' },

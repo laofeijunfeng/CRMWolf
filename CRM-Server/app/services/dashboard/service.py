@@ -45,6 +45,8 @@ from app.schemas.dashboard import (
     ChartTemplateCreateRequest,
     ChartTemplateItemResponse,
     ChartTemplateListResponse,
+    DashboardAIGenerateRequest,
+    DashboardAIGenerateResponse,
     DashboardChartType,
     DashboardCreateRequest,
     DashboardDetailResponse,
@@ -1131,6 +1133,27 @@ class DashboardService:
             permission_codes=perms,
             config=req.config,
             global_filters=req.global_filters,
+        )
+
+    async def ai_generate_chart(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+        req: DashboardAIGenerateRequest,
+    ) -> DashboardAIGenerateResponse:
+        from app.services.dashboard.ai_generator import generate_dashboard_chart_from_prompt
+
+        if req.dashboard_id:
+            self._require_dashboard(db, team_id, user_id, req.dashboard_id, min_access="view")
+        perms = self._permission_codes(db, user_id, team_id)
+        return await generate_dashboard_chart_from_prompt(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            permission_codes=perms,
+            prompt=req.prompt,
         )
 
     def check_refresh(

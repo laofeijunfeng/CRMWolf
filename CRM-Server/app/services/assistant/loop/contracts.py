@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal, Self, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
+from app.schemas.dashboard import DashboardQueryResponse, DashboardWidgetConfig
 from app.services.agent.bi.relative_period import BIPeriod
 from app.services.agent.data.contracts import (
     AggregateQuery,
@@ -75,6 +76,36 @@ class LookupKnowledgeCall(QueryContractModel):
     title: str = Field(min_length=1, max_length=100)
 
 
+
+class QueryChartCall(QueryContractModel):
+    """Execute a read-only visual chart via DashboardQueryEngine and render a saveable ChartBlock."""
+
+    tool: Literal["query_chart"]
+    title: str = Field(min_length=1, max_length=120)
+    config: DashboardWidgetConfig
+
+
+class DashboardChartToolResult(BaseModel):
+    """Typed server-owned result returned by the read-only ``query_chart`` loop tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=120)
+    config: DashboardWidgetConfig
+    response: DashboardQueryResponse
+
+    @property
+    def resource(self) -> str:
+        return self.config.object_key
+
+    @property
+    def scope_clipped(self) -> bool:
+        return bool(self.response.scope_clipped)
+
+    @property
+    def scope_clip_reason(self) -> str | None:
+        return self.response.scope_clip_reason
+
 class UpsertEntityDraftCall(QueryContractModel):
     """Create or update a pre-confirmation CRM entity draft (never commits directly to CRM)."""
 
@@ -131,6 +162,7 @@ LoopToolCall: TypeAlias = Annotated[
     QueryRecordsCall
     | AggregateCall
     | GetTimelineCall
+    | QueryChartCall
     | SearchContentCall
     | GetRulesCall
     | SuggestThresholdsCall

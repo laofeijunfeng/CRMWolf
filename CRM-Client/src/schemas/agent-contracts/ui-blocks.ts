@@ -8,6 +8,7 @@ import {
 } from './ui-actions'
 import { InteractionBlockObjectSchema, validateInteractionBlock } from './ui-interactions'
 import { containsRawHtml, restrictedMarkdownError } from './markdown'
+import { DashboardWidgetConfigSchema } from '@/schemas/dashboard'
 
 export const EntityFieldSchema = z.object({
   key: z.string().min(1).max(128),
@@ -160,16 +161,88 @@ export const DrilldownTemplateSchema = z.object({
   dimension: z.string().min(1).max(128)
 }).strict()
 
+export const ChartToneSchema = z.enum(['neutral', 'brand', 'success', 'warning', 'danger'])
+
+export const ChartHeaderBadgeSchema = z.object({
+  label: z.string().min(1).max(64),
+  tone: ChartToneSchema.default('neutral'),
+  dot: z.boolean().default(false)
+}).strict()
+
+export const ChartFunnelStepSchema = z.object({
+  key: z.string().min(1).max(128),
+  label: z.string().min(1).max(200),
+  count: z.number().int().nonnegative(),
+  display: z.string().min(1).max(64),
+  step_rate: z.number().min(0).max(100),
+  overall_rate: z.number().min(0).max(100),
+  dropoff_count: z.number().int().nonnegative(),
+  is_terminal: z.boolean().default(false),
+  terminal_polarity: z.enum(['positive', 'negative']).nullable().optional()
+}).strict()
+
+export const ChartSnapshotMetaSchema = z.object({
+  snapshot_start_date: z.string().length(10).nullable().optional(),
+  pre_snapshot_count: z.number().int().nonnegative().default(0),
+  current_bucket_index: z.number().int().nonnegative().nullable().optional()
+}).strict().superRefine((meta, context) => {
+  if (meta.snapshot_start_date != null && parseIsoDate(meta.snapshot_start_date) === null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'snapshot_meta.snapshot_start_date must be YYYY-MM-DD',
+      path: ['snapshot_start_date']
+    })
+  }
+})
+
+export const ChartDashboardSaveSpecSchema = z.object({
+  saveable: z.boolean(),
+  default_title: z.string().min(1).max(120),
+  config: DashboardWidgetConfigSchema.nullable().optional(),
+  disabled_reason: z.string().min(1).max(200).nullable().optional()
+}).strict().superRefine((spec, context) => {
+  if (spec.saveable && spec.config == null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'saveable dashboard_save requires config',
+      path: ['config']
+    })
+  }
+  if (spec.saveable && spec.disabled_reason != null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'saveable dashboard_save must not set disabled_reason',
+      path: ['disabled_reason']
+    })
+  }
+  if (!spec.saveable && spec.disabled_reason == null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'unsaveable dashboard_save requires disabled_reason',
+      path: ['disabled_reason']
+    })
+  }
+})
+
 const ChartBlockObjectSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.literal('chart'),
-  chart_type: z.enum(['bar', 'line', 'donut', 'funnel']),
+  chart_type: z.enum(['bar', 'line', 'donut', 'funnel', 'horizontal_bar']),
   title: z.string().min(1).max(200),
   unit: z.string().min(1).max(20).nullable().optional(),
-  series: z.array(ChartSeriesSchema).min(1).max(5),
+  series: z.array(ChartSeriesSchema).min(1).max(8),
   categories: z.array(ChartCategorySchema).nullable().optional(),
   points: z.array(ChartPointSchema).nullable().optional(),
   drilldown_action_template: DrilldownTemplateSchema.nullable().optional(),
+  stacked: z.boolean().optional(),
+  target_value: z.number().nonnegative().nullable().optional(),
+  target_display: z.string().min(1).max(64).nullable().optional(),
+  target_label: z.string().min(1).max(40).nullable().optional(),
+  header_badge: ChartHeaderBadgeSchema.nullable().optional(),
+  bucket_tones: z.array(ChartToneSchema).min(1).max(50).nullable().optional(),
+  funnel_steps: z.array(ChartFunnelStepSchema).min(1).max(8).nullable().optional(),
+  snapshot_meta: ChartSnapshotMetaSchema.nullable().optional(),
+  dashboard_save: ChartDashboardSaveSpecSchema.nullable().optional(),
   provenance: UIProvenanceMetadataSchema
 }).strict()
 
@@ -431,6 +504,12 @@ function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (stri
     if (new Set(seriesKeys).size !== seriesKeys.length) {
       issue('chart series keys must be unique', 'series')
     }
+    if ((block.target_value == null) !== (block.target_display == null)) {
+      issue('target_display is required exactly when target_value is set', 'target_display')
+    }
+    if (block.target_label != null && block.target_value == null) {
+      issue('target_label requires target_value', 'target_label')
+    }
     const start = parseIsoDate(block.provenance.time_window.start)
     const end = parseIsoDate(block.provenance.time_window.end)
     const maxSpan = block.chart_type === 'line' ? 730 : 366
@@ -460,7 +539,12 @@ function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (stri
       if (block.points != null) {
         issue(`${block.chart_type} chart must not include points`, 'points')
       }
-      const maxCategories = block.chart_type === 'bar' ? 50 : block.chart_type === 'donut' ? 6 : 8
+      const maxCategories =
+        block.chart_type === 'bar' || block.chart_type === 'horizontal_bar'
+          ? 50
+          : block.chart_type === 'donut'
+            ? 6
+            : 8
       if (!block.categories || block.categories.length === 0 || block.categories.length > maxCategories) {
         issue(`${block.chart_type} chart requires 1 to ${maxCategories} categories`, 'categories')
       } else {
@@ -472,6 +556,16 @@ function refineBlock(block: RawAgentUIBlock, context: z.RefinementCtx, at: (stri
           issue('drilldown_action_id requires drilldown_action_template', 'categories')
         }
         axisLen = block.categories.length
+      }
+    }
+    if (block.bucket_tones != null && axisLen > 0 && block.bucket_tones.length !== axisLen) {
+      issue('bucket_tones length must match categories or points length', 'bucket_tones')
+    }
+    if (block.funnel_steps != null) {
+      if (block.chart_type !== 'funnel') {
+        issue('funnel_steps is only valid for funnel charts', 'funnel_steps')
+      } else if (axisLen > 0 && block.funnel_steps.length !== axisLen) {
+        issue('funnel_steps length must match funnel categories length', 'funnel_steps')
       }
     }
     if (axisLen > 0 && block.series.some(item => item.values.length !== axisLen)) {

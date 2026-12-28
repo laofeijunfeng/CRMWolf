@@ -48,6 +48,7 @@ from app.services.agent.ui.schemas import (
 )
 from app.services.assistant.failure_contract import root_failure_code, root_failure_presentation
 from app.services.assistant.loop.composer import (
+    compose_chart_blocks,
     compose_content_blocks,
     compose_error,
     compose_measure_blocks,
@@ -64,6 +65,7 @@ from app.services.assistant.loop.contracts import (
     AskNomination,
     CallToolsNomination,
     CannotAnswer,
+    DashboardChartToolResult,
     IssuedLoopClarification,
     LoopAnswer,
     LoopNomination,
@@ -199,6 +201,12 @@ class QueryLoopRunner:
             permission_codes=permission_codes,
             deadline_at=deadline,
         )
+        chart_catalog = _safe_dashboard_chart_catalog(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            permission_codes=permission_codes,
+        )
         static_prompt = build_static_prompt(
             question=question,
             permission_codes=permission_codes,
@@ -210,6 +218,7 @@ class QueryLoopRunner:
             active_drafts=active_drafts,
             include_draft_tools=draft_tools_active,
             explicit_action=explicit_action,
+            dashboard_chart_catalog=chart_catalog,
         )
         observations: list[dict[str, object]] = []
         step_history: list[dict[str, object]] = []
@@ -531,6 +540,14 @@ class QueryLoopRunner:
                                     "kind": call.tool,
                                     "resource": call.query.resource,
                                     "query": call.query.model_dump(mode="json", exclude_none=True),
+                                    "question": question[:500],
+                                }
+                            if call.tool == "query_chart":
+                                last_query_frame = {
+                                    "kind": "query_chart",
+                                    "resource": call.config.object_key,
+                                    "title": call.title,
+                                    "config": call.config.model_dump(mode="json", exclude_none=True),
                                     "question": question[:500],
                                 }
                     step_history.append({"nomination": _nomination_summary(nomination), "observations": step_obs})
@@ -1376,6 +1393,8 @@ def _calls_title(calls: list[LoopToolCall]) -> str:
             return f"查询{object_label(call.query.resource)}明细"
         if call.tool == "aggregate":
             return f"聚合{object_label(call.query.resource)}"
+        if call.tool == "query_chart":
+            return f"生成{object_label(call.config.object_key)}图表"
         if call.tool == "get_timeline":
             return "查看时间线"
         if call.tool == "search_content":
@@ -1470,6 +1489,8 @@ def _compose_results(results: list[Any]) -> list[AgentUIBlock]:
     for result in results:
         if isinstance(result, MeasureResult):
             blocks.extend(compose_measure_blocks(result, block_id=f"b_measure_{len(blocks) + 1}"))
+        elif isinstance(result, DashboardChartToolResult):
+            blocks.extend(compose_chart_blocks(result, block_id=f"b_chart_{len(blocks) + 1}"))
         elif isinstance(result, CRMQueryResult):
             blocks.extend(compose_records_blocks(result, block_id=f"b_records_{len(blocks) + 1}"))
         elif isinstance(result, TimelineResult):
@@ -1585,7 +1606,14 @@ def _has_quantitative_results(results: list[Any]) -> bool:
     return any(
         isinstance(
             result,
-            (MeasureResult, CRMQueryResult, TimelineResult, ContentSearchResult, ThresholdCandidatesResult),
+            (
+                MeasureResult,
+                DashboardChartToolResult,
+                CRMQueryResult,
+                TimelineResult,
+                ContentSearchResult,
+                ThresholdCandidatesResult,
+            ),
         )
         for result in results
     )
@@ -1701,6 +1729,83 @@ def _collect_allowed_numbers(results: list[Any], *, question: str) -> set[Decima
                 _add_text_numbers(pool, window.label)
             for warning in result.warnings:
                 _add_text_numbers(pool, warning.message)
+        elif isinstance(result, DashboardChartToolResult):
+            resp = result.response
+            _add_number_value(pool, resp.total_records)
+            _add_number_value(pool, len(resp.bucket_keys))
+            _add_number_value(pool, len(resp.series))
+            bucket_totals: list[Decimal] = [Decimal("0") for _ in resp.bucket_keys]
+            bucket_has_val: list[bool] = [False for _ in resp.bucket_keys]
+            grand_total = Decimal("0")
+            has_grand = False
+            for dash_series in resp.series:
+                series_vals: list[Decimal] = []
+                for idx, pt in enumerate(dash_series.points):
+                    if pt.value is not None:
+                        dec_v = Decimal(str(pt.value))
+                        _add_decimal(pool, dec_v)
+                        series_vals.append(dec_v)
+                        if idx < len(bucket_totals):
+                            bucket_totals[idx] += dec_v
+                            bucket_has_val[idx] = True
+                        grand_total += dec_v
+                        has_grand = True
+                    _add_text_numbers(pool, pt.display)
+                    _add_text_numbers(pool, pt.bucket_label)
+                    if pt.previous_value is not None:
+                        _add_number_value(pool, pt.previous_value)
+                    _add_text_numbers(pool, pt.previous_display)
+                    if pt.target_rate is not None:
+                        _add_number_value(pool, pt.target_rate)
+                if len(series_vals) > 1:
+                    _add_decimal(pool, sum(series_vals, Decimal("0")))
+            for idx, b_total in enumerate(bucket_totals):
+                if bucket_has_val[idx]:
+                    _add_decimal(pool, b_total)
+            if has_grand:
+                _add_decimal(pool, grand_total)
+            if resp.target_value is not None:
+                _add_number_value(pool, resp.target_value)
+            _add_text_numbers(pool, resp.target_display)
+            _add_text_numbers(pool, result.config.target_label)
+            if resp.header_badge is not None:
+                _add_text_numbers(pool, resp.header_badge.label)
+            for step in resp.funnel_steps:
+                _add_number_value(pool, step.count)
+                _add_number_value(pool, step.step_rate)
+                _add_number_value(pool, step.overall_rate)
+                _add_number_value(pool, step.dropoff_count)
+                _add_text_numbers(pool, step.display)
+            if resp.kpi is not None:
+                for kpi_num in (
+                    resp.kpi.value,
+                    resp.kpi.previous_value,
+                    resp.kpi.delta_rate,
+                    resp.kpi.target_value,
+                    resp.kpi.target_rate,
+                ):
+                    _add_number_value(pool, kpi_num)
+                for kpi_txt in (
+                    resp.kpi.display,
+                    resp.kpi.previous_display,
+                    resp.kpi.delta_display,
+                    resp.kpi.target_display,
+                    resp.kpi.secondary_left,
+                    resp.kpi.secondary_right,
+                ):
+                    _add_text_numbers(pool, kpi_txt)
+            for srow in resp.summary_rows:
+                _add_text_numbers(pool, srow.bucket_label)
+                for cell_text in srow.cells.values():
+                    _add_text_numbers(pool, cell_text)
+                for num_val in srow.numeric_cells.values():
+                    _add_number_value(pool, num_val)
+                if srow.target_rate is not None:
+                    _add_number_value(pool, srow.target_rate)
+            _add_text_numbers(pool, resp.snapshot_start_date)
+            _add_number_value(pool, resp.pre_snapshot_count)
+            _add_text_numbers(pool, resp.scope_clip_reason)
+            _add_text_numbers(pool, resp.product_filter_note)
         elif isinstance(result, CRMQueryResult):
             _add_number_value(pool, len(result.rows))
             if result.total is not None:
@@ -1837,6 +1942,29 @@ def _default_alternative_labels(permission_codes: frozenset[str], count: int) ->
     while len(labels) < count:
         labels.append("看看本月客户跟进情况")
     return labels[:count]
+
+
+def _safe_dashboard_chart_catalog(
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    permission_codes: frozenset[str],
+) -> dict[str, object] | None:
+    """Build the compact dashboard chart catalog for ``query_chart``; fail soft on mock DBs."""
+    try:
+        from app.services.dashboard.ai_generator import build_compact_dashboard_chart_catalog
+
+        catalog = build_compact_dashboard_chart_catalog(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            permission_codes=permission_codes,
+        )
+        return catalog if catalog.get("objects") else None
+    except Exception:
+        logger.debug("dashboard chart catalog unavailable for loop prompt", exc_info=True)
+        return None
 
 
 def reanswer_actions(entry_public_id: str) -> list[AgentUIAction]:

@@ -1583,6 +1583,16 @@ class DashboardQueryEngine:
             if op == "neq" and str(val) == ContractStatus.SIGNED:
                 return col.notin_([ContractStatus.SIGNED, ContractStatus.EFFECTIVE])
 
+        if cond.field in ("customer_id", "opportunity_id", "contract_id") and op in ("eq", "neq", "in", "not_in"):
+            resolved_ids = self._resolve_relation_ids(db, team_id, cond.field, val)
+            if op == "eq":
+                return col == resolved_ids[0] if resolved_ids else literal(False)
+            if op == "neq":
+                return col != resolved_ids[0] if resolved_ids else literal(True)
+            if op == "in":
+                return col.in_(resolved_ids) if resolved_ids else literal(False)
+            return col.notin_(resolved_ids) if resolved_ids else literal(True)
+
         if op == "eq":
             return col == _coerce_value(theme.key, cond.field, val)
         if op == "neq":
@@ -1596,6 +1606,48 @@ class DashboardQueryEngine:
             coerced = [_coerce_value(theme.key, cond.field, item) for item in items if item is not None]
             return col.notin_(coerced) if coerced else literal(True)
         return None
+
+    @staticmethod
+    def _resolve_relation_ids(
+        db: Session,
+        team_id: int,
+        field_key: str,
+        raw_val: object,
+    ) -> list[int]:
+        items = raw_val if isinstance(raw_val, list) else ([] if raw_val is None else [raw_val])
+        model_map: dict[str, Any] = {
+            "customer_id": Customer,
+            "opportunity_id": Opportunity,
+            "contract_id": Contract,
+        }
+        model = model_map.get(field_key)
+        if model is None:
+            return []
+        int_ids: list[int] = []
+        pub_ids: list[str] = []
+        for item in items:
+            if isinstance(item, bool) or item is None:
+                continue
+            if isinstance(item, int):
+                int_ids.append(item)
+                continue
+            text = str(item).strip()
+            if not text:
+                continue
+            if text.isdigit():
+                int_ids.append(int(text))
+            else:
+                pub_ids.append(text)
+        if pub_ids:
+            key_col = getattr(model, "public_id", None) or getattr(model, "contract_number", None)
+            if key_col is not None:
+                rows = (
+                    db.query(model.id)
+                    .filter(model.team_id == team_id, key_col.in_(pub_ids))
+                    .all()
+                )
+                int_ids.extend(int(r[0]) for r in rows)
+        return list(dict.fromkeys(int_ids))
 
     @staticmethod
     def _compile_opportunity_board_stage_filter(

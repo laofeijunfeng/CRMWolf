@@ -449,6 +449,25 @@ export const DashboardQueryResponseSchema = z.object({
 })
 export type DashboardQueryResponse = z.infer<typeof DashboardQueryResponseSchema>
 
+export const DashboardAIGenerateStatusSchema = z.enum([
+  'ok',
+  'ambiguous',
+  'unsupported',
+  'permission_denied',
+  'error',
+])
+export type DashboardAIGenerateStatus = z.infer<typeof DashboardAIGenerateStatusSchema>
+
+export const DashboardAIGenerateResponseSchema = z.object({
+  status: DashboardAIGenerateStatusSchema,
+  title: z.string().nullable().optional().default(null),
+  config: DashboardWidgetConfigSchema.nullable().optional().default(null),
+  preview: DashboardQueryResponseSchema.nullable().optional().default(null),
+  reason: z.string().nullable().optional().default(null),
+  suggestions: z.array(z.string()).optional().default([]),
+})
+export type DashboardAIGenerateResponse = z.infer<typeof DashboardAIGenerateResponseSchema>
+
 export const DashboardRefreshCheckResponseSchema = z.object({
   has_updates: z.boolean(),
   changed_widget_ids: z.array(z.string()).default([]),

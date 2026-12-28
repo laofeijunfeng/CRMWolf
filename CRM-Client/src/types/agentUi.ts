@@ -4,8 +4,13 @@ import type {
   AgentUIValue,
   AnalysisContextItemSchema,
   ChartCategorySchema,
+  ChartDashboardSaveSpecSchema,
+  ChartFunnelStepSchema,
+  ChartHeaderBadgeSchema,
   ChartPointSchema,
   ChartSeriesSchema,
+  ChartSnapshotMetaSchema,
+  ChartToneSchema,
   DrilldownTemplateSchema,
   QueryRefinementActionSchema,
   RefinementPatch,
@@ -20,6 +25,11 @@ export type ChartType = ChartBlock['chart_type']
 export type ChartSeries = z.infer<typeof ChartSeriesSchema>
 export type ChartCategory = z.infer<typeof ChartCategorySchema>
 export type ChartPoint = z.infer<typeof ChartPointSchema>
+export type ChartTone = z.infer<typeof ChartToneSchema>
+export type ChartHeaderBadge = z.infer<typeof ChartHeaderBadgeSchema>
+export type ChartFunnelStep = z.infer<typeof ChartFunnelStepSchema>
+export type ChartSnapshotMeta = z.infer<typeof ChartSnapshotMetaSchema>
+export type ChartDashboardSaveSpec = z.infer<typeof ChartDashboardSaveSpecSchema>
 export type DrilldownTemplate = z.infer<typeof DrilldownTemplateSchema>
 
 export interface ChartDatum {

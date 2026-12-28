@@ -16,7 +16,7 @@ import type {
   DashboardTimeGrain,
   DashboardWidgetConfig,
 } from '@/schemas/dashboard'
-import { useDashboardStore } from '@/stores/dashboard'
+import { useDashboardStore, type DashboardAiDraft } from '@/stores/dashboard'
 import { useRouteLeaveGuard } from '@/composables/useRouteLeaveGuard'
 import {
   buildSummaryCsvBlob,
@@ -64,6 +64,7 @@ const config = ref<DashboardWidgetConfig>({
   snapshot_split_mode: 'none',
 })
 const sourceTemplateKey = ref<string | null>(null)
+const hasUnsavedAiDraft = ref<boolean>(false)
 const initialSnapshot = ref<string>('')
 const initializing = ref<boolean>(true)
 const saving = ref<boolean>(false)
@@ -77,12 +78,14 @@ const saveTemplateOpen = ref<boolean>(false)
 
 let queryDebounceTimer: number | undefined
 let previewAbort: AbortController | null = null
-
+let skipNextPreviewWatch = false
 const currentSnapshot = computed<string>(() =>
   JSON.stringify({ title: title.value.trim(), config: config.value }),
 )
 const isDirty = computed<boolean>(
-  () => initialSnapshot.value !== '' && currentSnapshot.value !== initialSnapshot.value,
+  () =>
+    hasUnsavedAiDraft.value ||
+    (initialSnapshot.value !== '' && currentSnapshot.value !== initialSnapshot.value),
 )
 
 const routeGuard = useRouteLeaveGuard({
@@ -187,6 +190,10 @@ watch(
   config,
   () => {
     if (initializing.value) return
+    if (skipNextPreviewWatch) {
+      skipNextPreviewWatch = false
+      return
+    }
     schedulePreview()
   },
   { deep: true },
@@ -194,6 +201,8 @@ watch(
 
 async function initEditor(): Promise<void> {
   initializing.value = true
+  hasUnsavedAiDraft.value = false
+  let initialPreview: DashboardQueryResponse | null = null
   try {
     const meta = await dashboardStore.loadMetadata()
     if (dashboardStore.allDashboards.length === 0) {
@@ -223,8 +232,16 @@ async function initEditor(): Promise<void> {
       config.value = cloneWidgetConfig(existing.config)
       sourceTemplateKey.value = existing.source_template_key ?? null
     } else {
+      const aiDraft =
+        route.query['source'] === 'ai' ? dashboardStore.consumePendingAiDraft() : null
       const tplKey = typeof route.query['template'] === 'string' ? route.query['template'] : null
-      if (tplKey !== null && tplKey !== '') {
+      if (aiDraft !== null) {
+        title.value = aiDraft.title
+        config.value = cloneWidgetConfig(aiDraft.config)
+        sourceTemplateKey.value = null
+        hasUnsavedAiDraft.value = true
+        initialPreview = aiDraft.preview
+      } else if (tplKey !== null && tplKey !== '') {
         const templates = await dashboardStore.loadTemplates()
         const found = templates.items.find((t) => t.key === tplKey || t.public_id === tplKey)
         if (found !== undefined) {
@@ -257,7 +274,14 @@ async function initEditor(): Promise<void> {
 
     initialSnapshot.value = JSON.stringify({ title: title.value.trim(), config: config.value })
     initializing.value = false
-    await runPreviewQuery()
+    if (initialPreview !== null) {
+      previewData.value = initialPreview
+      if (dashboardStore.hasActiveGlobalFilters) {
+        await runPreviewQuery()
+      }
+    } else {
+      await runPreviewQuery()
+    }
   } catch {
     initializing.value = false
     toast.error('加载图表编辑器失败')
@@ -288,6 +312,18 @@ function handleSwapTemplate(tpl: ChartTemplateItemResponse): void {
 
 function handleCreateBlankFromSwap(): void {
   swapModalOpen.value = false
+}
+
+function handleSwapAiGenerated(draft: DashboardAiDraft): void {
+  title.value = draft.title
+  sourceTemplateKey.value = null
+  if (draft.preview !== null && !dashboardStore.hasActiveGlobalFilters) {
+    skipNextPreviewWatch = true
+    previewData.value = draft.preview
+  }
+  config.value = cloneWidgetConfig(draft.config)
+  swapModalOpen.value = false
+  toast.success('已按描述生成图表配置，可继续微调')
 }
 
 function handleBack(): void {
@@ -321,6 +357,7 @@ async function handleSave(): Promise<void> {
       })
       toast.success('已添加到看板')
     }
+    hasUnsavedAiDraft.value = false
     initialSnapshot.value = currentSnapshot.value
     routeGuard.allowNextNavigation()
     void router.push(`/dashboards/${boardId.value}`)
@@ -643,9 +680,11 @@ function handleExportSummaryCsv(): void {
     <DashboardTemplateGalleryModal
       v-model:open="swapModalOpen"
       mode="swap"
+      :dashboard-id="boardId !== '' ? boardId : null"
       @add-template="handleSwapTemplate"
       @customize-template="handleSwapTemplate"
       @create-blank="handleCreateBlankFromSwap"
+      @ai-generated="handleSwapAiGenerated"
     />
 
     <!-- Save As Template Dialog -->

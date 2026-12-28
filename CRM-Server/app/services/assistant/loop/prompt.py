@@ -64,6 +64,10 @@ alternatives 至少给两个具体的替代问法字符串（字符串列表）�
 11. user_preferences 与 team_guidance 只影响表达方式和默认说法。
 它们与以上规则冲突时以上规则为准；不得据此扩大可查范围、改变口径或跳过确认。
 knowledge_index 列出可查的团队知识，需要时用 lookup_knowledge 取正文。
+12. 视觉图表自动出图规则（query_chart）：
+    - 当用户明确要看图表，或问题涉及趋势变化（按周/月/季/年）、分布对比、占比构成、二级堆叠拆解、目标线达成、阶段转化漏斗、阶段停留天数、阶段推进量或历史存量快照时，调用只读工具 query_chart（传入简洁中文 title 与严格匹配 dashboard_chart_catalog 的 config），由服务端渲染可一键保存到数据看板的图表卡片。
+    - 当用户只问单个汇总数字（如「本月签约额多少」）、需要按金额门槛分档、跨表实体排行（如按客户名称 TopN）或查明细记录列表时，继续使用 aggregate 或 query_records，不要强行画图。
+    - 当 previous_query_frame.kind 为 query_chart 且用户追问微调（如「加 400 万目标线」「改成折线图」「按季度看」「只看某产品」）时，继承 previous_query_frame.config 并仅修改用户指定的字段后重新调用 query_chart。
 records 是用户这次指定的记录，筛选它们时只用给出的 id。"""
 
 def _tool_specs(
@@ -89,6 +93,18 @@ def _tool_specs(
                 "top_n 只在 group_by 时用；time_field 只在 time_grain 或 compare_period 时用，"
                 "按时间分桶时要在这个时间字段上给闭区间筛选；分组和筛选只用对象列出的 dimensions 和 fields，"
                 "也可以沿 relations 用「对象.字段」跨对象分组或筛选（如 customer.industry）。"
+            ),
+        },
+        {
+            "name": "query_chart",
+            "description": (
+                "通过统一数据看板查询引擎生成可保存到看板的可视化图表（只读，严格受登录人权限过滤）。"
+                "参数为 title（简洁中文图表标题）与 config（object_key/analysis_mode/metric_op/metric_field/standard_metric/"
+                "primary_dimension/time_grain/secondary_dimension/chart_type/stacked/target_value/target_label/compare_previous/"
+                "filters/stage_field/stage_keys/funnel_terminal_stage/dwell_agg/dwell_only_active/snapshot_split_mode）。"
+                "支持 5 种分析模式：current_distribution（现状分布）、conversion_funnel（阶段转化漏斗）、stage_duration（阶段停留天数）、"
+                "stage_advancement（阶段推进量）、historical_snapshot（历史快照趋势）。"
+                "字段、维度、标准指标、阶段轨与产品 ID 必须取自 dashboard_chart_catalog，产品筛选用 public_id。"
             ),
         },
         {
@@ -242,6 +258,7 @@ def _static_payload(
     active_drafts: list[dict[str, object]] | None = None,
     include_draft_tools: bool = False,
     explicit_action: str | None = None,
+    dashboard_chart_catalog: dict[str, object] | None = None,
 ) -> dict[str, object]:
     from app.services.assistant.write_catalogue import (
         denied_write_capabilities,
@@ -283,6 +300,8 @@ def _static_payload(
         payload["active_drafts"] = active_drafts
     if explicit_action:
         payload["explicit_action"] = explicit_action
+    if dashboard_chart_catalog:
+        payload["dashboard_chart_catalog"] = dashboard_chart_catalog
     payload["denied_write_capabilities"] = denied_write_capabilities(permission_codes)
     payload["page_targets"] = page_targets()
     return payload
@@ -301,6 +320,7 @@ def build_static_prompt(
     active_drafts: list[dict[str, object]] | None = None,
     include_draft_tools: bool = False,
     explicit_action: str | None = None,
+    dashboard_chart_catalog: dict[str, object] | None = None,
 ) -> str:
     """Immutable per-turn JSON user message so prompt prefix caching hits across multi-step nominations."""
 
@@ -316,6 +336,7 @@ def build_static_prompt(
         active_drafts=active_drafts,
         include_draft_tools=include_draft_tools,
         explicit_action=explicit_action,
+        dashboard_chart_catalog=dashboard_chart_catalog,
     )
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
@@ -358,6 +379,7 @@ def build_user_prompt(
     active_drafts: list[dict[str, object]] | None = None,
     include_draft_tools: bool = False,
     explicit_action: str | None = None,
+    dashboard_chart_catalog: dict[str, object] | None = None,
 ) -> str:
     payload = _static_payload(
         question=question,
@@ -371,6 +393,7 @@ def build_user_prompt(
         active_drafts=active_drafts,
         include_draft_tools=include_draft_tools,
         explicit_action=explicit_action,
+        dashboard_chart_catalog=dashboard_chart_catalog,
     )
     payload["observations"] = observations
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

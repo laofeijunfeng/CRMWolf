@@ -22,6 +22,8 @@ from app.schemas.dashboard import (
     ChartTemplateCreateRequest,
     ChartTemplateItemResponse,
     ChartTemplateListResponse,
+    DashboardAIGenerateRequest,
+    DashboardAIGenerateResponse,
     DashboardCreateRequest,
     DashboardDetailResponse,
     DashboardDrilldownRequest,
@@ -127,6 +129,22 @@ def query_dashboard_widget(
 ) -> DashboardQueryResponse:
     return dashboard_service.query_widget(db, team_id=team_id, user_id=current_user.id, req=req)
 
+
+
+@router.post(
+    "/ai-generate",
+    response_model=DashboardAIGenerateResponse,
+    summary="自然语言一句话生成标准图表配置与预览",
+)
+async def ai_generate_dashboard_chart(
+    req: DashboardAIGenerateRequest,
+    team_id: int = _team_dep,
+    current_user: User = _user_dep,
+    db: Session = _db_dep,
+) -> DashboardAIGenerateResponse:
+    return await dashboard_service.ai_generate_chart(
+        db, team_id=team_id, user_id=current_user.id, req=req
+    )
 
 @router.post("/drilldown", response_model=DashboardDrilldownResponse, summary="点图下钻业务明细")
 def drilldown_dashboard_widget(

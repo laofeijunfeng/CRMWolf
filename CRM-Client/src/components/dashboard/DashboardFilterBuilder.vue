@@ -60,22 +60,43 @@ function fieldByKey(key: string): DashboardFieldMeta | undefined {
   return props.fields.find((f) => f.key === key)
 }
 
+function isNumericField(field: DashboardFieldMeta | undefined): boolean {
+  if (field === undefined) return false
+  return (
+    field.kind === 'amount' ||
+    field.kind === 'count' ||
+    field.kind === 'number' ||
+    field.kind === 'currency' ||
+    field.kind === 'percent'
+  )
+}
+
+function isIsoDateString(val: unknown): boolean {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
+}
+
 function opsForField(field: DashboardFieldMeta | undefined): DashboardFilterOp[] {
   if (field === undefined) return ['eq', 'neq']
   if (field.filter_ops.length > 0) {
     return field.filter_ops as DashboardFilterOp[]
   }
-  if (field.temporal) return ['relative_period', 'gte', 'lte']
-  if (field.kind === 'number' || field.kind === 'currency' || field.kind === 'percent') {
-    return ['gte', 'lte', 'gt', 'lt', 'eq']
+  if (field.temporal) return ['relative_period', 'between', 'gte', 'lte']
+  if (isNumericField(field)) {
+    return ['gte', 'lte', 'between', 'gt', 'lt', 'eq']
   }
   if (field.options.length > 0 || field.supports_current_user || field.key === 'product_id') {
-    return ['eq', 'neq', 'in']
+    return ['eq', 'neq', 'in', 'not_in']
   }
   return ['eq', 'contains', 'is_not_null', 'is_null']
 }
 
-function optionsForField(field: DashboardFieldMeta | undefined): DashboardOptionItem[] {
+function optionsForField(
+  field: DashboardFieldMeta | undefined,
+  operator?: DashboardFilterOp,
+): DashboardOptionItem[] {
+  if (operator === 'relative_period') {
+    return props.datePresets
+  }
   if (field === undefined) return []
   if (field.supports_current_user) {
     return [
@@ -90,7 +111,7 @@ function optionsForField(field: DashboardFieldMeta | undefined): DashboardOption
     return props.products
   }
   if (field.temporal) {
-    return props.datePresets
+    return []
   }
   return field.options
 }
@@ -106,12 +127,25 @@ function setLogic(logic: DashboardFilterLogic): void {
   updateGroup({ logic })
 }
 
+function defaultValueFor(
+  field: DashboardFieldMeta | undefined,
+  op: DashboardFilterOp,
+): DashboardFilterCondition['value'] {
+  if (op === 'is_null' || op === 'is_not_null') return null
+  if (op === 'relative_period') return props.datePresets[0]?.value ?? 'last_6_months'
+  if (op === 'between') return ['', '']
+  const opts = optionsForField(field, op)
+  if (op === 'in' || op === 'not_in') {
+    return opts[0] !== undefined ? [opts[0].value] : []
+  }
+  return opts[0]?.value ?? ''
+}
+
 function addCondition(): void {
   const defaultField = filterableFields.value[0]
   if (defaultField === undefined) return
   const defaultOp = opsForField(defaultField)[0] ?? 'eq'
-  const opts = optionsForField(defaultField)
-  const defaultValue = defaultOp === 'is_null' || defaultOp === 'is_not_null' ? null : (opts[0]?.value ?? '')
+  const defaultValue = defaultValueFor(defaultField, defaultOp)
   updateGroup({
     conditions: [
       ...props.modelValue.conditions,
@@ -129,8 +163,7 @@ function removeCondition(index: number): void {
 function updateConditionField(index: number, nextFieldKey: string): void {
   const field = fieldByKey(nextFieldKey)
   const nextOp = opsForField(field)[0] ?? 'eq'
-  const opts = optionsForField(field)
-  const nextVal = nextOp === 'is_null' || nextOp === 'is_not_null' ? null : (opts[0]?.value ?? '')
+  const nextVal = defaultValueFor(field, nextOp)
   const next = props.modelValue.conditions.map((cond, idx) =>
     idx === index ? { field: nextFieldKey, operator: nextOp, value: nextVal } : cond,
   )
@@ -142,13 +175,47 @@ function updateConditionOp(index: number, nextOp: string): void {
   const current = props.modelValue.conditions[index]
   if (current === undefined) return
   const field = fieldByKey(current.field)
-  let nextVal = current.value
+  let nextVal: DashboardFilterCondition['value'] = current.value
   if (op === 'is_null' || op === 'is_not_null') {
     nextVal = null
   } else if (op === 'relative_period') {
-    nextVal = props.datePresets[0]?.value ?? 'last_6_months'
-  } else if (nextVal === null || nextVal === undefined) {
-    nextVal = optionsForField(field)[0]?.value ?? ''
+    const presetKeys = new Set(props.datePresets.map((p) => p.value))
+    nextVal =
+      typeof current.value === 'string' && presetKeys.has(current.value)
+        ? current.value
+        : (props.datePresets[0]?.value ?? 'last_6_months')
+  } else if (op === 'between') {
+    if (Array.isArray(current.value) && current.value.length >= 2) {
+      nextVal = [current.value[0] ?? '', current.value[1] ?? '']
+    } else if (field?.temporal === true) {
+      nextVal = isIsoDateString(current.value) ? [String(current.value), ''] : ['', '']
+    } else if (typeof current.value === 'number' || (typeof current.value === 'string' && current.value.trim() !== '')) {
+      nextVal = [current.value, '']
+    } else {
+      nextVal = ['', '']
+    }
+  } else if (op === 'in' || op === 'not_in') {
+    if (Array.isArray(current.value)) {
+      nextVal = [...current.value]
+    } else if (
+      current.value !== null &&
+      current.value !== undefined &&
+      String(current.value).trim() !== ''
+    ) {
+      nextVal = [String(current.value)]
+    } else {
+      const opts = optionsForField(field, op)
+      nextVal = opts[0] !== undefined ? [opts[0].value] : []
+    }
+  } else {
+    if (Array.isArray(nextVal)) {
+      nextVal = nextVal[0] ?? ''
+    }
+    if (field?.temporal === true && !isIsoDateString(nextVal)) {
+      nextVal = ''
+    } else if (nextVal === null || nextVal === undefined) {
+      nextVal = optionsForField(field, op)[0]?.value ?? ''
+    }
   }
   const next = props.modelValue.conditions.map((cond, idx) =>
     idx === index ? { ...cond, operator: op, value: nextVal } : cond,
@@ -156,17 +223,82 @@ function updateConditionOp(index: number, nextOp: string): void {
   updateGroup({ conditions: next })
 }
 
+function parseScalarValue(field: DashboardFieldMeta | undefined, raw: string | number): string | number {
+  if (isNumericField(field)) {
+    const str = String(raw).trim()
+    if (str === '') return ''
+    const num = Number(str)
+    return Number.isFinite(num) ? num : str
+  }
+  return String(raw)
+}
+
 function updateConditionValue(index: number, raw: string | number): void {
   const current = props.modelValue.conditions[index]
   if (current === undefined) return
   const field = fieldByKey(current.field)
-  let parsed: DashboardFilterCondition['value'] = String(raw)
-  if (field !== undefined && (field.kind === 'number' || field.kind === 'currency' || field.kind === 'percent')) {
-    const num = Number(raw)
-    parsed = Number.isFinite(num) && String(raw).trim() !== '' ? num : String(raw)
-  }
+  const parsed = parseScalarValue(field, raw)
   const next = props.modelValue.conditions.map((cond, idx) =>
     idx === index ? { ...cond, value: parsed } : cond,
+  )
+  updateGroup({ conditions: next })
+}
+
+function betweenValues(val: DashboardFilterCondition['value']): [string, string] {
+  if (Array.isArray(val)) {
+    return [String(val[0] ?? ''), String(val[1] ?? '')]
+  }
+  if (val === null || val === undefined) return ['', '']
+  return [String(val), '']
+}
+
+function updateBetweenValue(index: number, part: 0 | 1, raw: string | number): void {
+  const current = props.modelValue.conditions[index]
+  if (current === undefined) return
+  const field = fieldByKey(current.field)
+  const [start, end] = betweenValues(current.value)
+  const nextPair: [string | number, string | number] = [
+    part === 0 ? parseScalarValue(field, raw) : parseScalarValue(field, start),
+    part === 1 ? parseScalarValue(field, raw) : parseScalarValue(field, end),
+  ]
+  const next = props.modelValue.conditions.map((cond, idx) =>
+    idx === index ? { ...cond, value: nextPair } : cond,
+  )
+  updateGroup({ conditions: next })
+}
+
+function multiValues(val: DashboardFilterCondition['value']): string[] {
+  if (Array.isArray(val)) {
+    return val.map((item) => String(item))
+  }
+  if (val === null || val === undefined) return []
+  const str = String(val).trim()
+  return str === '' ? [] : [str]
+}
+
+function toggleMultiOption(index: number, optionValue: string): void {
+  const current = props.modelValue.conditions[index]
+  if (current === undefined) return
+  const list = multiValues(current.value)
+  const exists = list.includes(optionValue)
+  const nextList = exists ? list.filter((item) => item !== optionValue) : [...list, optionValue]
+  const next = props.modelValue.conditions.map((cond, idx) =>
+    idx === index ? { ...cond, value: nextList } : cond,
+  )
+  updateGroup({ conditions: next })
+}
+
+function updateMultiText(index: number, raw: string | number): void {
+  const current = props.modelValue.conditions[index]
+  if (current === undefined) return
+  const field = fieldByKey(current.field)
+  const items = String(raw)
+    .split(/[,，]/)
+    .map((s) => s.trim())
+    .filter((s) => s !== '')
+    .map((s) => parseScalarValue(field, s))
+  const next = props.modelValue.conditions.map((cond, idx) =>
+    idx === index ? { ...cond, value: items } : cond,
   )
   updateGroup({ conditions: next })
 }
@@ -243,6 +375,12 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
               <SelectItem v-for="f in filterableFields" :key="f.key" :value="f.key">
                 {{ f.label }}
               </SelectItem>
+              <SelectItem
+                v-if="!filterableFields.some((f) => f.key === cond.field)"
+                :value="cond.field"
+              >
+                {{ fieldByKey(cond.field)?.label ?? cond.field }}
+              </SelectItem>
             </SelectContent>
           </Select>
 
@@ -279,11 +417,85 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
 
         <!-- Value control -->
         <template v-if="cond.operator !== 'is_null' && cond.operator !== 'is_not_null'">
-          <Select
-            v-if="
-              cond.operator === 'relative_period' ||
-              optionsForField(fieldByKey(cond.field)).length > 0
+          <!-- Range input for between (dates or numbers) -->
+          <div
+            v-if="cond.operator === 'between'"
+            class="flex items-center gap-1.5"
+            data-testid="filter-between-group"
+          >
+            <Input
+              :type="
+                fieldByKey(cond.field)?.temporal
+                  ? 'date'
+                  : isNumericField(fieldByKey(cond.field))
+                    ? 'number'
+                    : 'text'
+              "
+              :model-value="betweenValues(cond.value)[0]"
+              :placeholder="fieldByKey(cond.field)?.temporal ? '' : '最小值'"
+              class="h-control-sm min-w-0 flex-1 bg-card text-caption"
+              data-testid="filter-between-start"
+              @update:model-value="updateBetweenValue(idx, 0, $event)"
+            />
+            <span class="shrink-0 text-caption text-muted-foreground">至</span>
+            <Input
+              :type="
+                fieldByKey(cond.field)?.temporal
+                  ? 'date'
+                  : isNumericField(fieldByKey(cond.field))
+                    ? 'number'
+                    : 'text'
+              "
+              :model-value="betweenValues(cond.value)[1]"
+              :placeholder="fieldByKey(cond.field)?.temporal ? '' : '最大值'"
+              class="h-control-sm min-w-0 flex-1 bg-card text-caption"
+              data-testid="filter-between-end"
+              @update:model-value="updateBetweenValue(idx, 1, $event)"
+            />
+          </div>
+
+          <!-- Multi-select toggle pills for in / not_in -->
+          <div
+            v-else-if="
+              (cond.operator === 'in' || cond.operator === 'not_in') &&
+              optionsForField(fieldByKey(cond.field), cond.operator).length > 0
             "
+            class="flex flex-wrap gap-1.5 rounded-md border border-hairline bg-card p-1.5"
+            role="group"
+            aria-label="多选筛选值"
+            data-testid="filter-multi-group"
+          >
+            <button
+              v-for="opt in optionsForField(fieldByKey(cond.field), cond.operator)"
+              :key="opt.value"
+              type="button"
+              class="rounded-pill px-2 py-0.5 text-caption transition-colors"
+              :class="
+                multiValues(cond.value).includes(opt.value)
+                  ? 'tone-surface font-medium'
+                  : 'border border-hairline bg-surface-inset text-foreground hover:bg-wash-hover'
+              "
+              :data-tone="multiValues(cond.value).includes(opt.value) ? 'brand' : undefined"
+              data-testid="filter-multi-option"
+              @click="toggleMultiOption(idx, opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+
+          <Input
+            v-else-if="cond.operator === 'in' || cond.operator === 'not_in'"
+            type="text"
+            :model-value="multiValues(cond.value).join(', ')"
+            placeholder="多个值用逗号分隔…"
+            class="h-control-sm bg-card text-caption"
+            data-testid="filter-multi-text"
+            @update:model-value="updateMultiText(idx, $event)"
+          />
+
+          <!-- Single select (relative_period or enum/owner/product options) -->
+          <Select
+            v-else-if="optionsForField(fieldByKey(cond.field), cond.operator).length > 0"
             :model-value="valueAsString(cond.value)"
             @update:model-value="updateConditionValue(idx, String($event))"
           >
@@ -292,7 +504,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             </SelectTrigger>
             <SelectContent>
               <SelectItem
-                v-for="opt in optionsForField(fieldByKey(cond.field))"
+                v-for="opt in optionsForField(fieldByKey(cond.field), cond.operator)"
                 :key="opt.value"
                 :value="opt.value"
               >
@@ -301,23 +513,20 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             </SelectContent>
           </Select>
 
+          <!-- Single date input (gte / lte / eq / neq on temporal fields) -->
           <Input
             v-else-if="fieldByKey(cond.field)?.temporal"
             type="date"
             :model-value="valueAsString(cond.value)"
             class="h-control-sm bg-card text-caption"
+            data-testid="filter-date-input"
             @update:model-value="updateConditionValue(idx, $event)"
           />
 
+          <!-- Numeric or plain text input -->
           <Input
             v-else
-            :type="
-              fieldByKey(cond.field)?.kind === 'number' ||
-              fieldByKey(cond.field)?.kind === 'currency' ||
-              fieldByKey(cond.field)?.kind === 'percent'
-                ? 'number'
-                : 'text'
-            "
+            :type="isNumericField(fieldByKey(cond.field)) ? 'number' : 'text'"
             :model-value="valueAsString(cond.value)"
             placeholder="输入筛选值…"
             class="h-control-sm bg-card text-caption"

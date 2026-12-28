@@ -235,6 +235,24 @@ def _extract_call_raw(call: LoopToolCall) -> tuple[list[str], list[str], list[st
     q: Any = getattr(call, "query", None)
     if tool == "aggregate":
         return _extract_aggregate_tags(q)
+    if tool == "query_chart":
+        cfg = getattr(call, "config", None)
+        if cfg is None:
+            return [], [], []
+        obj = cfg.object_key
+        fields: list[str] = []
+        calibers: list[str] = []
+        for fname in (cfg.metric_field, cfg.primary_dimension, cfg.secondary_dimension, cfg.stage_field):
+            if isinstance(fname, str) and fname:
+                fields.append(f"{obj}.{fname}")
+        for cond in cfg.filters.conditions:
+            if cond.field:
+                fields.append(f"{obj}.{cond.field}")
+        if cfg.standard_metric:
+            calibers.append(f"metric:{cfg.standard_metric}")
+        if cfg.base_rule:
+            calibers.append(f"rule:{cfg.base_rule}")
+        return [obj], fields, calibers
     if tool == "query_records" and q is not None:
         objects = [q.resource]
         if q.related_to is not None:

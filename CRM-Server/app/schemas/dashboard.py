@@ -601,3 +601,29 @@ class DashboardDrilldownResponse(DashboardSchemaModel):
     items: list[DashboardDrilldownRow]
     scope_clipped: bool = False
     scope_clip_reason: str | None = None
+
+
+# ------------------------------------------------------------------ AI Chart Generation schemas (CRM-315)
+
+
+DashboardAIGenerateStatus = Literal[
+    "ok",
+    "ambiguous",
+    "unsupported",
+    "permission_denied",
+    "error",
+]
+
+
+class DashboardAIGenerateRequest(DashboardSchemaModel):
+    prompt: str = Field(min_length=1, max_length=500)
+    dashboard_id: str | None = Field(default=None, max_length=64)
+
+
+class DashboardAIGenerateResponse(DashboardSchemaModel):
+    status: DashboardAIGenerateStatus
+    title: str | None = Field(default=None, max_length=120)
+    config: DashboardWidgetConfig | None = None
+    preview: DashboardQueryResponse | None = None
+    reason: str | None = Field(default=None, max_length=500)
+    suggestions: list[str] = Field(default_factory=list, max_length=5)

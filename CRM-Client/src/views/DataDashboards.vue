@@ -30,7 +30,7 @@ import type {
   DashboardSummaryResponse,
   DashboardWidgetResponse,
 } from '@/schemas/dashboard'
-import { useDashboardStore } from '@/stores/dashboard'
+import { useDashboardStore, type DashboardAiDraft } from '@/stores/dashboard'
 import { useTeamStore } from '@/stores/team'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useMobileViewport } from '@/composables/useMobileViewport'
@@ -121,9 +121,20 @@ async function bootstrapDashboards(): Promise<void> {
     return
   }
 
-  if (activeDashboard.value?.public_id !== targetId) {
+  const currentActive = activeDashboard.value
+  const freshSummary = allDashboards.value.find((b) => b.public_id === targetId)
+  const boardStructureChanged =
+    currentActive !== null &&
+    freshSummary !== undefined &&
+    (freshSummary.version !== currentActive.version ||
+      freshSummary.widget_count !== currentActive.widgets.length ||
+      freshSummary.updated_time !== currentActive.updated_time)
+
+  if (currentActive?.public_id !== targetId) {
     await dashboardStore.loadDashboard(targetId)
-  } else if (Object.keys(widgetStates.value).length === 0) {
+  } else if (boardStructureChanged) {
+    await dashboardStore.loadDashboard(targetId, true)
+  } else {
     await dashboardStore.queryAllActiveWidgets()
   }
 }
@@ -284,6 +295,16 @@ function handleCreateBlankChart(): void {
   if (activeDashboard.value === null) return
   templateModalOpen.value = false
   void router.push(`/dashboards/${activeDashboard.value.public_id}/charts/new`)
+}
+
+function handleAiGeneratedChart(draft: DashboardAiDraft): void {
+  if (activeDashboard.value === null) return
+  dashboardStore.setPendingAiDraft(draft)
+  templateModalOpen.value = false
+  void router.push({
+    path: `/dashboards/${activeDashboard.value.public_id}/charts/new`,
+    query: { source: 'ai' },
+  })
 }
 
 function handleEditWidget(widget: DashboardWidgetResponse): void {
@@ -527,9 +548,11 @@ function handleEntityUpdatedInDrilldown(): void {
     <!-- 模板库选择弹窗（图 2） -->
     <DashboardTemplateGalleryModal
       v-model:open="templateModalOpen"
+      :dashboard-id="activeDashboard?.public_id ?? null"
       @add-template="handleAddTemplateToBoard"
       @customize-template="handleCustomizeTemplate"
       @create-blank="handleCreateBlankChart"
+      @ai-generated="handleAiGeneratedChart"
     />
 
     <!-- 共享设置弹窗（图 6） -->

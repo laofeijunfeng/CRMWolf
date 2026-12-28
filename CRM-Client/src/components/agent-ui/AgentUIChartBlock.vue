@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CurveType, Donut, GroupedBar, Scatter } from '@unovis/ts'
+import { CurveType, Donut, GroupedBar, Scatter, StackedBar } from '@unovis/ts'
 import {
   VisArea,
   VisAxis,
@@ -9,10 +9,11 @@ import {
   VisLine,
   VisScatter,
   VisSingleContainer,
+  VisStackedBar,
   VisXYContainer,
 } from '@unovis/vue'
 import { ChevronRight } from 'lucide-vue-next'
-
+import DashboardSaveFromChatPopover from '@/components/dashboard/DashboardSaveFromChatPopover.vue'
 import {
   ChartContainer,
   ChartCrosshair,
@@ -20,18 +21,26 @@ import {
   type ChartConfig,
 } from '@/components/ui/chart'
 import type { AgentUIValue } from '@/schemas/agent-contracts'
-import type { ChartBlock, ChartDatum, VerifyRoute } from '@/types/agentUi'
-
+import type { ChartBlock, ChartDatum, ChartTone, VerifyRoute } from '@/types/agentUi'
 import { formatAgentUIValue } from './agentUIFormatting'
 import AgentUIProvenanceBar from './AgentUIProvenanceBar.vue'
 
 const SERIES_COLORS = [
-  'hsl(var(--chart-1))',
-  'hsl(var(--chart-2))',
-  'hsl(var(--chart-3))',
-  'hsl(var(--chart-4))',
-  'hsl(var(--chart-5))',
+  'hsl(var(--brand-indicator))',
+  'hsl(var(--status-info-indicator))',
+  'hsl(var(--muted-foreground))',
+  'hsl(var(--status-success-indicator))',
+  'hsl(var(--status-warning-indicator))',
+  'hsl(var(--status-danger-indicator))',
 ] as const
+
+const toneIndicatorColor = (tone: ChartTone | null | undefined): string => {
+  if (tone === 'danger') return 'hsl(var(--status-danger-indicator))'
+  if (tone === 'warning') return 'hsl(var(--status-warning-indicator))'
+  if (tone === 'success') return 'hsl(var(--status-success-indicator))'
+  if (tone === 'brand') return 'hsl(var(--brand-indicator))'
+  return 'hsl(var(--muted-foreground) / 0.55)'
+}
 
 const UNIT_LABELS: Readonly<Record<string, string>> = {
   CNY: '人民币 (元)',
@@ -188,21 +197,118 @@ const formatXAxisTick = (value: number): string => {
 
 const xTickCount = computed(() => Math.min(datums.value.length, 6))
 
+const isStackedBar = computed<boolean>(() => (
+  props.block.chart_type === 'bar'
+  && props.block.stacked === true
+  && props.block.series.length > 1
+))
+
+const hasTargetLine = computed<boolean>(() => (
+  props.block.target_value != null
+  && props.block.target_display != null
+))
+
+const targetLegendText = computed<string | null>(() => {
+  if (!hasTargetLine.value || props.block.target_display == null) return null
+  const label = props.block.target_label?.trim() ?? ''
+  if (label === '') return `目标 ${props.block.target_display}`
+  const normLabel = label.replace(/\s+/g, '')
+  const normDisplay = props.block.target_display.replace(/\s+/g, '')
+  const displayCore = normDisplay.replace(/^[¥$]/, '')
+  if (normLabel.includes(normDisplay) || (displayCore !== '' && normLabel.includes(displayCore))) {
+    return label
+  }
+  return `${label} ${props.block.target_display}`
+})
+
+const snapshotMeta = computed(() => props.block.snapshot_meta ?? null)
+const preSnapshotCount = computed<number>(() => snapshotMeta.value?.pre_snapshot_count ?? 0)
+const currentBucketIndex = computed<number | null>(() => snapshotMeta.value?.current_bucket_index ?? null)
+
 const barYAccessors = computed(() => (
   props.block.series.map((s) => (datum: ChartDatum): number => datum.values[s.key] ?? 0)
 ))
 
-const barColors = computed(() => (
-  props.block.series.map((_, index) => seriesColor(index))
+const hasToneColoredBars = computed<boolean>(() => (
+  props.block.chart_type === 'bar'
+  && props.block.series.length === 1
+  && (props.block.bucket_tones?.length ?? 0) > 0
 ))
 
+const barColors = computed<string[] | ((datum: ChartDatum) => string)>(() => {
+  if (hasToneColoredBars.value) {
+    return (datum: ChartDatum): string => toneIndicatorColor(props.block.bucket_tones?.[datum.index])
+  }
+  return props.block.series.map((_, index) => seriesColor(index))
+})
+
 const lineYAccessors = computed(() => (
-  props.block.series.map((s) => (datum: ChartDatum): number => datum.values[s.key] ?? 0)
+  props.block.series.map((s) => (datum: ChartDatum): number | null => {
+    const cell = s.values[datum.index]
+    if (cell === undefined || cell.value === null) return null
+    return typeof cell.value === 'number' && Number.isFinite(cell.value) ? cell.value : null
+  })
 ))
 
 const lineColors = computed(() => (
-  props.block.series.map((_, index) => seriesColor(index))
+  props.block.series.map((s, index) => (
+    s.role === 'comparison' && (s.comparison_kind === 'previous_period' || s.comparison_kind === 'year_over_year')
+      ? 'hsl(var(--muted-foreground))'
+      : seriesColor(index)
+  ))
 ))
+
+const lineDashArrays = computed<(number[] | undefined)[]>(() => (
+  props.block.series.map((s) => (
+    s.role === 'comparison' && (s.comparison_kind === 'previous_period' || s.comparison_kind === 'year_over_year')
+      ? [4, 4]
+      : undefined
+  ))
+))
+
+const xyYMax = computed<number>(() => {
+  let maxVal = 0
+  for (const datum of datums.value) {
+    if (isStackedBar.value) {
+      let sum = 0
+      for (const s of props.block.series) {
+        sum += Math.max(0, datum.values[s.key] ?? 0)
+      }
+      if (sum > maxVal) maxVal = sum
+    } else {
+      for (const s of props.block.series) {
+        const v = datum.values[s.key] ?? 0
+        if (v > maxVal) maxVal = v
+      }
+    }
+  }
+  if (props.block.target_value != null && props.block.target_value > maxVal) {
+    maxVal = props.block.target_value
+  }
+  return maxVal > 0 ? maxVal * 1.15 : 10
+})
+
+const xyYDomain = computed<[number, number] | undefined>(() => (
+  hasTargetLine.value || isStackedBar.value ? [0, xyYMax.value] : undefined
+))
+
+const XY_PLOT_TOP_PX = 12
+const XY_PLOT_HEIGHT_PX = 172
+
+const targetLineTopPx = computed<number | null>(() => {
+  if (!hasTargetLine.value || props.block.target_value == null) return null
+  if (props.block.chart_type !== 'bar' && props.block.chart_type !== 'line') return null
+  const ratio = Math.max(0, Math.min(1, props.block.target_value / xyYMax.value))
+  return Math.round(XY_PLOT_TOP_PX + (1 - ratio) * XY_PLOT_HEIGHT_PX)
+})
+
+const snapshotPreZoneWidthPercent = computed<number | null>(() => {
+  if (props.block.chart_type !== 'line' || preSnapshotCount.value <= 0 || datums.value.length <= 1) {
+    return null
+  }
+  const clamped = Math.min(preSnapshotCount.value, datums.value.length - 1)
+  return Math.round((clamped / (datums.value.length - 1)) * 1000) / 10
+})
 
 const isSinglePointLine = computed(() => (
   props.block.chart_type === 'line' && datums.value.length === 1
@@ -220,9 +326,15 @@ const buildSeriesTooltipHtml = (datum: ChartDatum | undefined): string => {
     const label = escapeHtml(s.label)
     return `<div class="flex items-center justify-between gap-3 text-caption"><span class="inline-flex items-center gap-1.5 text-muted-foreground"><span class="inline-block size-2 rounded-full" style="background:${color}"></span>${label}</span><span class="font-medium tabular-nums text-foreground">${display}</span></div>`
   }).join('')
-  return `<div class="grid min-w-[148px] gap-1 rounded-md border border-hairline bg-popover px-2.5 py-2 shadow-2"><div class="text-caption font-medium text-foreground">${escapeHtml(datum.label)}</div>${rows}</div>`
+  let totalRow = ''
+  if (isStackedBar.value && props.block.series.length > 1) {
+    const sum = props.block.series.reduce((acc, s) => acc + (datum.values[s.key] ?? 0), 0)
+    const firstKind = primarySeries.value?.values[0]?.kind
+    const sumDisplay = firstKind === 'money' ? `¥${formatCompactNumber(sum)}` : formatCompactNumber(sum)
+    totalRow = `<div class="mt-0.5 flex items-center justify-between gap-3 border-t border-hairline pt-1 text-caption"><span class="font-medium text-foreground">合计</span><span class="font-semibold tabular-nums text-foreground">${escapeHtml(sumDisplay)}</span></div>`
+  }
+  return `<div class="grid min-w-[148px] gap-1 rounded-md border border-hairline bg-popover px-2.5 py-2 shadow-2"><div class="text-caption font-medium text-foreground">${escapeHtml(datum.label)}</div>${rows}${totalRow}</div>`
 }
-
 const buildDonutTooltipHtml = (datum: ChartDatum | undefined): string => {
   if (datum === undefined) return ''
   const pct = donutTotal.value > 0 ? Math.round((Math.max(0, datum.value) / donutTotal.value) * 1000) / 10 : 0
@@ -232,6 +344,7 @@ const buildDonutTooltipHtml = (datum: ChartDatum | undefined): string => {
 
 const barTooltipTriggers = computed(() => ({
   [GroupedBar.selectors.bar]: (datum: ChartDatum): string => buildSeriesTooltipHtml(datum),
+  [StackedBar.selectors.bar]: (datum: ChartDatum): string => buildSeriesTooltipHtml(datum),
 }))
 
 const donutTooltipTriggers = computed(() => ({
@@ -248,8 +361,12 @@ const barEvents = computed(() => ({
       triggerDrilldown(datum.drilldownActionId)
     },
   },
+  [StackedBar.selectors.bar]: {
+    click: (datum: ChartDatum): void => {
+      triggerDrilldown(datum.drilldownActionId)
+    },
+  },
 }))
-
 const donutEvents = computed(() => ({
   [Donut.selectors.segment]: {
     click: (datum: ChartDatum): void => {
@@ -274,19 +391,88 @@ const donutShare = (value: number): string => {
   return `${pct >= 10 || pct === 0 ? Math.round(pct) : pct.toFixed(1)}%`
 }
 
+interface HorizontalRow {
+  datum: ChartDatum
+  widthPercent: number
+  color: string
+  tone: ChartTone | null
+}
+
+const horizontalMaxValue = computed<number>(() => {
+  let maxVal = Math.max(...datums.value.map((item) => Math.max(0, item.value)), 0)
+  if (props.block.target_value != null && props.block.target_value > maxVal) {
+    maxVal = props.block.target_value
+  }
+  return maxVal > 0 ? maxVal : 1
+})
+
+const horizontalTargetPercent = computed<number | null>(() => {
+  if (!hasTargetLine.value || props.block.target_value == null) return null
+  if (props.block.chart_type !== 'horizontal_bar') return null
+  return Math.max(0, Math.min(100, (props.block.target_value / horizontalMaxValue.value) * 100))
+})
+
+const horizontalRows = computed<HorizontalRow[]>(() => {
+  const maxVal = horizontalMaxValue.value
+  return datums.value.map((datum, index) => {
+    const tone = props.block.bucket_tones?.[index] ?? null
+    const safeVal = Math.max(0, datum.value)
+    const widthPercent = safeVal > 0 ? Math.max(6, Math.round((safeVal / maxVal) * 100)) : 0
+    const color = tone !== null ? toneIndicatorColor(tone) : seriesColor(0)
+    return {
+      datum,
+      widthPercent,
+      color,
+      tone,
+    }
+  })
+})
+
 const funnelMaxValue = computed(() => (
   Math.max(...datums.value.map((item) => Math.max(0, item.value)), 0)
 ))
 
 interface FunnelStage {
   datum: ChartDatum
+  display: string
   widthPercent: number
   topShareLabel: string
   stepConversionLabel: string | null
   color: string
 }
 
+const FUNNEL_BLUE_ALPHAS = [1, 0.84, 0.68, 0.56, 0.46, 0.38] as const
+
 const funnelStages = computed<FunnelStage[]>(() => {
+  const serverSteps = props.block.funnel_steps
+  if (serverSteps != null && serverSteps.length === datums.value.length) {
+    const maxCount = Math.max(1, ...serverSteps.map((s) => s.count))
+    const built: FunnelStage[] = []
+    serverSteps.forEach((step, index) => {
+      const datum = datums.value[index]
+      if (datum === undefined) return
+      const widthPercent = step.count > 0 ? Math.max(12, Math.round((step.count / maxCount) * 100)) : 0
+      let color: string
+      if (step.is_terminal && step.terminal_polarity === 'positive') {
+        color = 'hsl(var(--status-success-indicator))'
+      } else if (step.is_terminal && step.terminal_polarity === 'negative') {
+        color = 'hsl(var(--status-danger-indicator))'
+      } else {
+        const alpha = FUNNEL_BLUE_ALPHAS[index] ?? 0.38
+        color = alpha >= 1 ? 'hsl(var(--brand-indicator))' : `hsl(var(--brand-indicator) / ${alpha})`
+      }
+      built.push({
+        datum,
+        display: step.display,
+        widthPercent,
+        topShareLabel: `总转化 ${step.overall_rate.toFixed(1)}%`,
+        stepConversionLabel: index === 0 ? null : `较上阶 ${step.step_rate.toFixed(1)}%`,
+        color,
+      })
+    })
+    return built
+  }
+
   const maxVal = funnelMaxValue.value
   return datums.value.map((datum, index) => {
     const safeVal = Math.max(0, datum.value)
@@ -300,6 +486,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
     }
     return {
       datum,
+      display: datum.display,
       widthPercent,
       topShareLabel: `${topShare}%`,
       stepConversionLabel,
@@ -315,39 +502,72 @@ const funnelStages = computed<FunnelStage[]>(() => {
     :data-agent-ui-chart="block.chart_type"
     :aria-label="block.title"
   >
-    <header class="flex flex-wrap items-center justify-between gap-x-space-3 gap-y-space-1.5 border-b border-hairline px-space-4 py-space-3">
-      <div class="flex min-w-0 flex-wrap items-baseline gap-x-space-2 gap-y-1">
-        <h3 class="m-0 text-body-strong font-semibold text-foreground" data-chart-title>
-          {{ block.title }}
-        </h3>
-        <span
-          v-if="unitText"
-          class="text-caption text-muted-foreground"
-          data-chart-unit
+    <header class="flex flex-wrap items-center justify-between gap-x-space-3 gap-y-space-2 border-b border-hairline px-space-4 py-space-3">
+      <div class="flex min-w-0 flex-wrap items-center gap-x-space-3 gap-y-1">
+        <div class="flex min-w-0 flex-wrap items-baseline gap-x-space-2 gap-y-1">
+          <h3 class="m-0 text-body-strong font-semibold text-foreground" data-chart-title>
+            {{ block.title }}
+          </h3>
+          <span
+            v-if="unitText"
+            class="text-caption text-muted-foreground"
+            data-chart-unit
+          >
+            单位：{{ unitText }}
+          </span>
+        </div>
+        <div
+          v-if="block.series.length > 1 || targetLegendText !== null"
+          class="flex flex-wrap items-center gap-space-3 text-caption text-muted-foreground"
+          data-chart-legend
         >
-          单位：{{ unitText }}
-        </span>
+          <template v-if="block.series.length > 1">
+            <span
+              v-for="(item, index) in block.series"
+              :key="item.key"
+              class="inline-flex items-center gap-1.5"
+            >
+              <span
+                class="inline-block size-2 rounded-full"
+                :style="{ backgroundColor: seriesColor(index) }"
+                aria-hidden="true"
+              />
+              <span>{{ item.label }}</span>
+            </span>
+          </template>
+          <span
+            v-if="targetLegendText !== null"
+            class="inline-flex items-center gap-1.5 text-brand"
+            data-chart-target-legend
+          >
+            <span class="inline-block w-3 border-t border-dashed border-brand" aria-hidden="true" />
+            <span>{{ targetLegendText }}</span>
+          </span>
+        </div>
       </div>
-      <div
-        v-if="block.series.length > 1"
-        class="flex flex-wrap items-center gap-space-3 text-caption text-muted-foreground"
-        data-chart-legend
-      >
+
+      <div class="ml-auto flex shrink-0 items-center gap-space-2">
         <span
-          v-for="(item, index) in block.series"
-          :key="item.key"
-          class="inline-flex items-center gap-1.5"
+          v-if="block.header_badge != null"
+          class="tone-surface inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium"
+          :data-tone="block.header_badge.tone"
+          data-chart-header-badge
         >
           <span
-            class="inline-block size-2 rounded-full"
-            :style="{ backgroundColor: seriesColor(index) }"
+            v-if="block.header_badge.dot"
+            class="inline-block size-1.5 rounded-full"
+            :style="{ backgroundColor: toneIndicatorColor(block.header_badge.tone) }"
             aria-hidden="true"
           />
-          <span>{{ item.label }}</span>
+          <span>{{ block.header_badge.label }}</span>
         </span>
+        <DashboardSaveFromChatPopover
+          v-if="block.dashboard_save != null"
+          :spec="block.dashboard_save"
+          :disabled="disabled === true"
+        />
       </div>
     </header>
-
     <div class="px-space-4 py-space-3">
       <div
         v-if="isEmpty"
@@ -360,43 +580,61 @@ const funnelStages = computed<FunnelStage[]>(() => {
 
       <!-- Bar chart -->
       <div v-else-if="block.chart_type === 'bar'" class="grid gap-space-3">
-        <ChartContainer
-          :config="chartConfig"
-          class="aspect-auto h-56 w-full"
-        >
-          <VisXYContainer
-            :data="datums"
-            :height="212"
-            :margin="{ top: 12, right: 12, bottom: 28, left: 48 }"
-            :auto-margin="false"
+        <div class="relative">
+          <ChartContainer
+            :config="chartConfig"
+            class="aspect-auto h-56 w-full"
           >
-            <VisGroupedBar
-              :x="(datum: ChartDatum) => datum.index"
-              :y="barYAccessors"
-              :color="barColors"
-              :group-max-width="48"
-              :bar-min-height="2"
-              :rounded-corners="4"
-              :events="barEvents"
-            />
-            <VisAxis
-              type="x"
-              :num-ticks="xTickCount"
-              :tick-format="formatXAxisTick"
-              :grid-line="false"
-              :domain-line="false"
-            />
-            <VisAxis
-              type="y"
-              :num-ticks="4"
-              :tick-format="formatCompactNumber"
-              :grid-line="true"
-              :domain-line="false"
-            />
-            <ChartTooltip :triggers="barTooltipTriggers" />
-          </VisXYContainer>
-        </ChartContainer>
-
+            <VisXYContainer
+              :data="datums"
+              :height="212"
+              :y-domain="xyYDomain"
+              :margin="{ top: 12, right: 12, bottom: 28, left: 48 }"
+              :auto-margin="false"
+            >
+              <VisStackedBar
+                v-if="isStackedBar"
+                :x="(datum: ChartDatum) => datum.index"
+                :y="barYAccessors"
+                :color="barColors"
+                :bar-max-width="38"
+                :rounded-corners="4"
+                :events="barEvents"
+              />
+              <VisGroupedBar
+                v-else
+                :x="(datum: ChartDatum) => datum.index"
+                :y="barYAccessors"
+                :color="barColors"
+                :group-max-width="48"
+                :bar-min-height="2"
+                :rounded-corners="4"
+                :events="barEvents"
+              />
+              <VisAxis
+                type="x"
+                :num-ticks="xTickCount"
+                :tick-format="formatXAxisTick"
+                :grid-line="false"
+                :domain-line="false"
+              />
+              <VisAxis
+                type="y"
+                :num-ticks="4"
+                :tick-format="formatCompactNumber"
+                :grid-line="true"
+                :domain-line="false"
+              />
+              <ChartTooltip :triggers="barTooltipTriggers" />
+            </VisXYContainer>
+          </ChartContainer>
+          <div
+            v-if="targetLineTopPx !== null"
+            class="pointer-events-none absolute border-t border-dashed border-brand"
+            :style="{ top: `${targetLineTopPx}px`, left: '48px', right: '12px' }"
+            data-chart-target-line
+          />
+        </div>
         <div
           v-if="hasDrilldown"
           class="flex flex-wrap items-center gap-1.5"
@@ -420,64 +658,146 @@ const funnelStages = computed<FunnelStage[]>(() => {
         </div>
       </div>
 
+      <!-- Horizontal bar chart (stage dwell bottlenecks & categorical ranking) -->
+      <div
+        v-else-if="block.chart_type === 'horizontal_bar'"
+        class="grid gap-space-2"
+        data-chart-horizontal-list
+      >
+        <div
+          v-for="row in horizontalRows"
+          :key="row.datum.key"
+          class="grid grid-cols-[minmax(4.5rem,7rem)_minmax(0,1fr)_auto] items-center gap-space-3"
+        >
+          <span class="truncate text-caption font-medium text-foreground" :title="row.datum.label">
+            {{ row.datum.label }}
+          </span>
+          <div class="relative h-3 w-full overflow-hidden rounded-pill bg-muted/60">
+            <div
+              class="h-full rounded-pill transition-all"
+              :style="{ width: `${row.widthPercent}%`, backgroundColor: row.color }"
+            />
+            <div
+              v-if="horizontalTargetPercent !== null"
+              class="pointer-events-none absolute inset-y-0 border-l border-dashed border-brand"
+              :style="{ left: `${horizontalTargetPercent}%` }"
+              data-chart-target-line
+            />
+          </div>
+          <span
+            class="text-caption font-semibold tabular-nums"
+            :class="
+              row.tone === 'danger'
+                ? 'text-destructive'
+                : row.tone === 'warning'
+                  ? 'text-[hsl(var(--status-warning))]'
+                  : 'text-foreground'
+            "
+          >
+            {{ row.datum.display }}
+          </span>
+        </div>
+      </div>
+
       <!-- Line chart -->
       <div v-else-if="block.chart_type === 'line'" class="grid gap-space-2">
-        <ChartContainer
-          :config="chartConfig"
-          :cursor="!isSinglePointLine"
-          class="aspect-auto h-56 w-full"
-        >
-          <VisXYContainer
-            :data="datums"
-            :height="212"
-            :margin="{ top: 12, right: 16, bottom: 28, left: 48 }"
-            :auto-margin="false"
+        <div class="relative">
+          <ChartContainer
+            :config="chartConfig"
+            :cursor="!isSinglePointLine"
+            class="aspect-auto h-56 w-full"
           >
-            <VisArea
-              v-if="!isSinglePointLine"
-              :x="(datum: ChartDatum) => datum.index"
-              :y="(datum: ChartDatum) => datum.value"
-              :color="() => seriesColor(0)"
-              :opacity="0.12"
-              :curve-type="CurveType.MonotoneX"
-            />
-            <VisLine
-              v-if="!isSinglePointLine"
-              :x="(datum: ChartDatum) => datum.index"
-              :y="lineYAccessors"
-              :color="lineColors"
-              :line-width="2"
-              :curve-type="CurveType.MonotoneX"
-            />
-            <VisScatter
-              v-if="showLineScatter"
-              :x="(datum: ChartDatum) => datum.index"
-              :y="(datum: ChartDatum) => datum.value"
-              :color="() => seriesColor(0)"
-              :size="isSinglePointLine ? 8 : 5"
-            />
-            <VisAxis
-              type="x"
-              :num-ticks="xTickCount"
-              :tick-format="formatXAxisTick"
-              :grid-line="false"
-              :domain-line="false"
-            />
-            <VisAxis
-              type="y"
-              :num-ticks="4"
-              :tick-format="formatCompactNumber"
-              :grid-line="true"
-              :domain-line="false"
-            />
-            <ChartCrosshair
-              v-if="!isSinglePointLine"
-              :template="buildSeriesTooltipHtml"
-              :color="lineColors"
-            />
-            <ChartTooltip :triggers="isSinglePointLine ? scatterTooltipTriggers : {}" />
-          </VisXYContainer>
-        </ChartContainer>
+            <VisXYContainer
+              :data="datums"
+              :height="212"
+              :y-domain="xyYDomain"
+              :margin="{ top: 12, right: 16, bottom: 28, left: 48 }"
+              :auto-margin="false"
+            >
+              <VisArea
+                v-if="!isSinglePointLine"
+                :x="(datum: ChartDatum) => datum.index"
+                :y="(datum: ChartDatum) => lineYAccessors[0]?.(datum) ?? null"
+                :color="() => seriesColor(0)"
+                :opacity="0.12"
+                :curve-type="CurveType.MonotoneX"
+              />
+              <VisLine
+                v-if="!isSinglePointLine"
+                :x="(datum: ChartDatum) => datum.index"
+                :y="lineYAccessors"
+                :color="lineColors"
+                :line-dash-array="lineDashArrays"
+                :line-width="2"
+                :curve-type="CurveType.MonotoneX"
+              />
+              <VisScatter
+                v-if="showLineScatter"
+                :x="(datum: ChartDatum) => datum.index"
+                :y="(datum: ChartDatum) => lineYAccessors[0]?.(datum) ?? null"
+                :color="() => seriesColor(0)"
+                :size="isSinglePointLine ? 8 : 5"
+              />
+              <VisAxis
+                type="x"
+                :num-ticks="xTickCount"
+                :tick-format="formatXAxisTick"
+                :grid-line="false"
+                :domain-line="false"
+              />
+              <VisAxis
+                type="y"
+                :num-ticks="4"
+                :tick-format="formatCompactNumber"
+                :grid-line="true"
+                :domain-line="false"
+              />
+              <ChartCrosshair
+                v-if="!isSinglePointLine"
+                :template="buildSeriesTooltipHtml"
+                :color="lineColors"
+              />
+              <ChartTooltip :triggers="isSinglePointLine ? scatterTooltipTriggers : {}" />
+            </VisXYContainer>
+          </ChartContainer>
+          <div
+            v-if="snapshotPreZoneWidthPercent !== null"
+            class="pointer-events-none absolute flex items-center justify-center border-r border-dashed border-brand/60 bg-muted/60"
+            :style="{
+              top: '12px',
+              bottom: '28px',
+              left: '48px',
+              width: `calc((100% - 64px) * ${snapshotPreZoneWidthPercent / 100})`,
+            }"
+            data-chart-pre-snapshot-zone
+          >
+            <span class="rounded-pill bg-card/90 px-2 py-0.5 text-caption text-muted-foreground">
+              无历史快照
+            </span>
+          </div>
+          <div
+            v-if="targetLineTopPx !== null"
+            class="pointer-events-none absolute border-t border-dashed border-brand"
+            :style="{ top: `${targetLineTopPx}px`, left: '48px', right: '16px' }"
+            data-chart-target-line
+          />
+        </div>
+        <div
+          v-if="snapshotMeta != null && (snapshotMeta.snapshot_start_date != null || currentBucketIndex !== null)"
+          class="flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground"
+          data-chart-snapshot-note
+        >
+          <span v-if="snapshotMeta.snapshot_start_date != null">
+            自 {{ snapshotMeta.snapshot_start_date }} 起每日留底（之前周期不倒推）
+          </span>
+          <span
+            v-if="currentBucketIndex !== null && datums[currentBucketIndex] != null"
+            class="tone-surface rounded-pill px-2 py-0.5 font-medium"
+            data-tone="brand"
+          >
+            当前：{{ datums[currentBucketIndex]?.label }}
+          </span>
+        </div>
         <p
           v-if="isSinglePointLine"
           class="m-0 text-caption text-muted-foreground"
@@ -583,7 +903,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             <div class="flex flex-wrap items-center justify-between gap-x-space-2 gap-y-0.5 text-caption">
               <span class="font-medium text-foreground">{{ stage.datum.label }}</span>
               <span class="flex items-center gap-2 tabular-nums">
-                <span class="font-semibold text-foreground">{{ stage.datum.display }}</span>
+                <span class="font-semibold text-foreground">{{ stage.display }}</span>
                 <span class="text-muted-foreground">{{ stage.topShareLabel }}</span>
                 <span
                   v-if="stage.stepConversionLabel"

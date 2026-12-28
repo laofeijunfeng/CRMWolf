@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Plus, Search, Trash2 } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { AlertCircle, Loader2, Plus, Sparkles, Trash2, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -11,21 +11,25 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { dashboardApi } from '@/api/dashboard'
 import type {
   ChartTemplateCategoryCount,
   ChartTemplateItemResponse,
+  DashboardAIGenerateStatus,
 } from '@/schemas/dashboard'
-import { useDashboardStore } from '@/stores/dashboard'
+import { useDashboardStore, type DashboardAiDraft } from '@/stores/dashboard'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { toast } from 'vue-sonner'
 
 interface Props {
   open: boolean
   mode?: 'add' | 'swap'
+  dashboardId?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   mode: 'add',
+  dashboardId: null,
 })
 
 const emit = defineEmits<{
@@ -33,6 +37,7 @@ const emit = defineEmits<{
   'add-template': [template: ChartTemplateItemResponse]
   'customize-template': [template: ChartTemplateItemResponse]
   'create-blank': []
+  'ai-generated': [draft: DashboardAiDraft]
 }>()
 
 const dashboardStore = useDashboardStore()
@@ -40,6 +45,23 @@ const dashboardStore = useDashboardStore()
 const activeCategory = ref<string>('recommended')
 const searchQuery = ref<string>('')
 const selectedKey = ref<string | null>(null)
+interface AiFeedbackState {
+  status: Exclude<DashboardAIGenerateStatus, 'ok'>
+  title: string
+  reason: string
+  suggestions: string[]
+}
+
+const AI_FEEDBACK_TITLES: Record<Exclude<DashboardAIGenerateStatus, 'ok'>, string> = {
+  ambiguous: '请先明确统计口径',
+  unsupported: '暂不支持该分析',
+  permission_denied: '暂无该对象查看权限',
+  error: '生成图表失败',
+}
+
+const aiLoading = ref<boolean>(false)
+const aiFeedback = ref<AiFeedbackState | null>(null)
+let aiAbortController: AbortController | null = null
 
 const categories = computed<ChartTemplateCategoryCount[]>(
   () => dashboardStore.templatesResponse?.categories ?? [],
@@ -85,10 +107,21 @@ watch(
     if (isOpen) {
       searchQuery.value = ''
       activeCategory.value = 'recommended'
+      aiFeedback.value = null
       void fetchTemplates()
+    } else {
+      aiAbortController?.abort()
+      aiAbortController = null
+      aiLoading.value = false
     }
   },
 )
+
+onBeforeUnmount(() => {
+  window.clearTimeout(searchTimer)
+  aiAbortController?.abort()
+  aiAbortController = null
+})
 
 watch(activeCategory, () => {
   if (!props.open) return
@@ -128,6 +161,68 @@ function handleCustomizeSelected(): void {
   emit('customize-template', tpl)
 }
 
+async function handleAiGenerate(overridePrompt?: string): Promise<void> {
+  const promptText = (overridePrompt ?? searchQuery.value).trim()
+  if (promptText === '' || aiLoading.value) return
+  if (overridePrompt !== undefined) {
+    searchQuery.value = promptText
+  }
+  aiAbortController?.abort()
+  const controller = new AbortController()
+  aiAbortController = controller
+  aiLoading.value = true
+  aiFeedback.value = null
+  try {
+    const res = await dashboardApi.aiGenerate(
+      {
+        prompt: promptText,
+        dashboard_id: props.dashboardId ?? null,
+      },
+      { signal: controller.signal },
+    )
+    if (controller.signal.aborted || !props.open) return
+    if (res.status === 'ok' && res.config !== null) {
+      const draftTitle =
+        res.title !== null && res.title.trim() !== ''
+          ? res.title.trim()
+          : promptText.slice(0, 40)
+      emit('ai-generated', {
+        title: draftTitle,
+        config: res.config,
+        preview: res.preview ?? null,
+        prompt: promptText,
+      })
+      return
+    }
+    const status = res.status === 'ok' ? 'error' : res.status
+    aiFeedback.value = {
+      status,
+      title: AI_FEEDBACK_TITLES[status],
+      reason: res.reason ?? '暂时无法根据当前描述生成图表，请调整描述后重试。',
+      suggestions: res.suggestions,
+    }
+  } catch {
+    if (controller.signal.aborted || !props.open) return
+    aiFeedback.value = {
+      status: 'error',
+      title: AI_FEEDBACK_TITLES.error,
+      reason: '暂时无法连接 AI 生成服务，请稍后重试，或直接选用下方模板。',
+      suggestions: [],
+    }
+  } finally {
+    if (aiAbortController === controller) {
+      aiAbortController = null
+      aiLoading.value = false
+    }
+  }
+}
+
+function handleSelectCategory(key: string): void {
+  searchQuery.value = ''
+  aiFeedback.value = null
+  activeCategory.value = key
+}
+
 type TemplateThumbKind =
   | 'funnel'
   | 'stage_duration'
@@ -162,18 +257,95 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
           从推荐模板、业务场景模板、团队模板或个人模板中选择图表，或点击空白自定义配置
         </DialogDescription>
 
-        <!-- Search input bar (Q2=A: pure template search, no fake AI button) -->
-        <div class="relative mt-space-3">
-          <Search
-            class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        <!-- Unified template search + AI chart generation bar (Design PNG 2, Q2=A, Q5=A) -->
+        <div
+          class="mt-space-3 flex items-center gap-space-2 rounded-pill border border-brand/60 bg-card pl-space-3 pr-1.5 transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20"
+        >
+          <Sparkles
+            class="h-4 w-4 shrink-0 text-brand"
             aria-hidden="true"
           />
           <Input
             v-model="searchQuery"
-            placeholder="搜索图表模板（如：签约额、商机、回款、跟进、发票）"
-            class="h-control-lg rounded-pill pl-9 text-body"
+            placeholder="搜索图表模板，或直接输入想看的图（如：按月看各产品签约额）"
+            class="h-control-lg flex-1 border-0 bg-transparent px-1 text-body shadow-none focus-visible:ring-0"
             data-testid="template-gallery-search-input"
+            @keydown.meta.enter.prevent="handleAiGenerate()"
+            @keydown.ctrl.enter.prevent="handleAiGenerate()"
           />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            class="h-control-sm shrink-0 rounded-pill bg-brand/10 px-space-3 text-caption font-medium text-brand transition-colors hover:bg-brand/15 hover:text-brand"
+            :disabled="aiLoading || searchQuery.trim() === ''"
+            data-testid="template-gallery-ai-generate-btn"
+            @click="handleAiGenerate()"
+          >
+            <Loader2 v-if="aiLoading" class="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <span>{{ aiLoading ? '生成中…' : 'AI 生成' }}</span>
+          </Button>
+        </div>
+
+        <!-- Inline AI feedback banner (never clears searchQuery, Q5=A) -->
+        <div
+          v-if="aiFeedback !== null"
+          class="tone-surface mt-space-3 flex flex-col gap-space-2 rounded-lg border px-space-3 py-space-2.5 text-left"
+          :data-tone="
+            aiFeedback.status === 'permission_denied' || aiFeedback.status === 'error'
+              ? 'danger'
+              : 'warning'
+          "
+          role="status"
+          data-testid="template-gallery-ai-feedback"
+        >
+          <div class="flex items-start justify-between gap-space-2">
+            <div class="flex min-w-0 items-start gap-space-2">
+              <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <div class="min-w-0">
+                <p class="m-0 text-caption font-semibold">{{ aiFeedback.title }}</p>
+                <p class="m-0 mt-0.5 text-caption opacity-90">{{ aiFeedback.reason }}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md opacity-70 transition-opacity hover:opacity-100"
+              aria-label="关闭提示"
+              @click="aiFeedback = null"
+            >
+              <X class="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div
+            v-if="aiFeedback.suggestions.length > 0 || aiFeedback.status === 'error'"
+            class="flex flex-wrap items-center gap-1.5 pl-6"
+          >
+            <button
+              v-for="suggestion in aiFeedback.suggestions"
+              :key="suggestion"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-pill border border-hairline bg-card px-2.5 py-1 text-caption font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand disabled:pointer-events-none disabled:opacity-50"
+              :disabled="aiLoading"
+              data-testid="template-gallery-ai-suggestion"
+              @click="handleAiGenerate(suggestion)"
+            >
+              <Sparkles class="h-3 w-3 shrink-0 text-brand" aria-hidden="true" />
+              <span>{{ suggestion }}</span>
+            </button>
+            <Button
+              v-if="aiFeedback.status === 'error'"
+              type="button"
+              variant="outline"
+              size="sm"
+              class="h-control-xs rounded-pill bg-card text-caption"
+              :disabled="aiLoading"
+              data-testid="template-gallery-ai-retry-btn"
+              @click="handleAiGenerate()"
+            >
+              重试
+            </Button>
+          </div>
         </div>
       </DialogHeader>
 
@@ -191,11 +363,10 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             class="flex shrink-0 items-center justify-between rounded-md px-space-3 py-2 text-left text-body transition-colors"
             :class="
               activeCategory === cat.key && searchQuery.trim() === ''
-                ? 'tone-surface font-medium'
+                ? 'bg-brand/10 font-medium text-brand'
                 : 'text-foreground hover:bg-wash-hover'
             "
-            :data-tone="activeCategory === cat.key && searchQuery.trim() === '' ? 'brand' : undefined"
-            @click="() => { searchQuery = ''; activeCategory = cat.key }"
+            @click="handleSelectCategory(cat.key)"
           >
             <span>{{ cat.label }}</span>
             <span class="ml-space-2 text-caption tabular-nums text-muted-foreground">{{ cat.count }}</span>
@@ -210,11 +381,10 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             class="flex shrink-0 items-center justify-between rounded-md px-space-3 py-2 text-left text-body transition-colors"
             :class="
               activeCategory === cat.key && searchQuery.trim() === ''
-                ? 'tone-surface font-medium'
+                ? 'bg-brand/10 font-medium text-brand'
                 : 'text-foreground hover:bg-wash-hover'
             "
-            :data-tone="activeCategory === cat.key && searchQuery.trim() === '' ? 'brand' : undefined"
-            @click="() => { searchQuery = ''; activeCategory = cat.key }"
+            @click="handleSelectCategory(cat.key)"
           >
             <span>{{ cat.label }}</span>
             <span class="ml-space-2 text-caption tabular-nums text-muted-foreground">{{ cat.count }}</span>
@@ -245,10 +415,25 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             class="flex h-60 flex-col items-center justify-center gap-space-3 text-center"
           >
             <p class="m-0 text-body text-muted-foreground">未找到匹配的图表模板</p>
-            <Button type="button" variant="outline" size="sm" @click="emit('create-blank')">
-              <Plus class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              从空白自定义创建
-            </Button>
+            <div class="flex flex-wrap items-center justify-center gap-space-2">
+              <Button
+                v-if="searchQuery.trim() !== ''"
+                type="button"
+                size="sm"
+                class="rounded-pill"
+                :disabled="aiLoading"
+                data-testid="template-gallery-empty-ai-btn"
+                @click="handleAiGenerate()"
+              >
+                <Loader2 v-if="aiLoading" class="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <Sparkles v-else class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                {{ aiLoading ? '生成中…' : '用 AI 生成这张图' }}
+              </Button>
+              <Button type="button" variant="outline" size="sm" class="rounded-pill" @click="emit('create-blank')">
+                <Plus class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                从空白自定义创建
+              </Button>
+            </div>
           </div>
 
           <div v-else class="grid grid-cols-1 gap-space-4 sm:grid-cols-2 lg:grid-cols-3">

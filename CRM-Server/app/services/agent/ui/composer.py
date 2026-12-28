@@ -80,6 +80,7 @@ from app.services.agent.ui.schemas import (
     UIProvenanceMetadata,
 )
 from app.services.assistant.failure_contract import root_failure_code, root_failure_presentation
+from app.services.dashboard.bi_bridge import bi_result_to_dashboard_save
 
 AgentUIRoute = Literal["QUERY", "WORKFLOW", "CLARIFY"]
 
@@ -397,6 +398,7 @@ class AgentUIComposer:
             unit=unit,
             series=chart_series,
             points=points,
+            dashboard_save=bi_result_to_dashboard_save(result, default_title=selected[0].label),
             provenance=provenance,
         )
 
@@ -535,6 +537,7 @@ class AgentUIComposer:
             series=chart_series,
             categories=categories,
             drilldown_action_template=template if any(item.drilldown_action_id for item in categories) else None,
+            dashboard_save=bi_result_to_dashboard_save(result, default_title=selected[0].label),
             provenance=provenance,
         )
 

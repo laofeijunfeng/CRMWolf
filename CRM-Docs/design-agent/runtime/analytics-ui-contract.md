@@ -16,15 +16,23 @@
 | 字段 | 类型 | 长度 / 枚举 | 必填 |
 | --- | --- | --- | --- |
 | `id` | string | 1–128 | 是 |
-| `chart_type` | enum | `bar` \| `line` \| `donut` \| `funnel` | 是 |
+| `chart_type` | enum | `bar` \| `line` \| `donut` \| `funnel` \| `horizontal_bar` | 是 |
 | `title` | string | 1–200 | 是 |
 | `unit` | string | 1–20 | 否 |
-| `series` | ChartSeries[] | 1–5；恰 1 条 `primary` 且居首；`donut` / `funnel` 只有这 1 条 | 是 |
-| `categories` | ChartCategory[] | `line` 以外必填：`bar` 1–50，`donut` 1–6，`funnel` 1–8；`line` 为 `null` | 条件 |
+| `series` | ChartSeries[] | 1–8；恰 1 条 `primary` 且居首；`donut` / `funnel` 只有这 1 条 | 是 |
+| `categories` | ChartCategory[] | `line` 以外必填：`bar` / `horizontal_bar` 1–50，`donut` 1–6，`funnel` 1–8；`line` 为 `null` | 条件 |
 | `points` | ChartPoint[] | 仅 `line` 必填，1–100；其余为 `null` | 条件 |
 | `drilldown_action_template` | DrilldownTemplate | 见下 | 否 |
+| `stacked` | boolean | 仅多系列柱图/横向条图堆叠渲染，默认 `false`（未启用时省略） | 否 |
+| `target_value` | number | ≥0，目标参考线数值；与 `target_display` 成对出现 | 否 |
+| `target_display` | string | 1–64，服务端格式化的目标线展示文案 | 否 |
+| `target_label` | string | 1–40，自定义目标线标签（仅 `target_value` 存在时可设） | 否 |
+| `header_badge` | ChartHeaderBadge | 图表标题右侧状态徽标（如停留中位数/快照起算提示） | 否 |
+| `bucket_tones` | Tone[] | 与 `categories`/`points` 等长的语义色数组（`neutral`/`brand`/`success`/`warning`/`danger`） | 否 |
+| `funnel_steps` | ChartFunnelStep[] | 仅 `funnel` 允许，与 `categories` 等长，携带步进/总转化率与流失数 | 否 |
+| `snapshot_meta` | ChartSnapshotMeta | 历史快照趋势专用：起算日期、未建档计数与当期索引 | 否 |
+| `dashboard_save` | ChartDashboardSaveSpec | 聊天图表保存到数据看板的完整只读配置或不可保存原因 | 否 |
 | `provenance` | ProvenanceMetadata | 见下 | 是 |
-
 - `donut` 超过 6 项时服务端合并为前 5 项 +「其他」；`bar` 取 TopN；`line` 超过 100 点时编译器放粗粒度。空结果不发 ChartBlock，改发 `info` NoticeBlock。
 - 系列颜色按 `series` 顺序取 `--chart-1..5`，数字用 `tabular-nums`，不另定色板。
 
@@ -40,6 +48,14 @@
 | `points[].key` / `label` | string | 该粒度区间起始日 `YYYY-MM-DD`（升序唯一）/ 1–50 | 是 |
 | `drilldown_action_template.label` | string | 1–200，如「查看该阶段商机」 | 是 |
 | `drilldown_action_template.dimension` | string | 1–128，被下钻的维度 key | 是 |
+| `header_badge.label` / `tone` / `dot` | string / enum / boolean | 1–64 / 5 档语义色 / 是否带圆点 | 是 |
+| `funnel_steps[].key` / `label` / `count` / `display` | string / string / int / string | 1–128 / 1–200 / ≥0 / 1–64 | 是 |
+| `funnel_steps[].step_rate` / `overall_rate` / `dropoff_count` | number / number / int | `0–100` 百分比 / `0–100` 百分比 / ≥0 | 是 |
+| `funnel_steps[].is_terminal` / `terminal_polarity` | boolean / enum | 是否终态 / `positive` \| `negative` \| `null` | 否 |
+| `snapshot_meta.snapshot_start_date` / `pre_snapshot_count` / `current_bucket_index` | string \| null / int / int \| null | `YYYY-MM-DD` / ≥0 / ≥0 | 否 |
+| `dashboard_save.saveable` / `default_title` | boolean / string | 是否可一键保存到数据看板 / 默认标题（1–120） | 是 |
+| `dashboard_save.config` | DashboardWidgetConfig \| null | `saveable=true` 必填，与 `/v1/dashboards/query` 同构的完整配置 | 条件 |
+| `dashboard_save.disabled_reason` | string \| null | `saveable=false` 必填（1–200），向用户说明不可保存的原因 | 条件 |
 
 `drilldown_action_id` 是服务端签发的修正动作 id，点击规则同 `QueryRefinementAction`。
 
@@ -97,4 +113,5 @@
 | --- | --- | --- | --- |
 | ChartBlock / ProvenanceMetadata / AnalysisContextBlock | 是 | 是 | 单测 + 真实页面 |
 | QueryRefinementAction（含 `refinement_patch`） | 是 | 是 | 单测 + 回放用例 |
+| ChartBlock（CRM-315 堆叠/目标线/高级形态/`dashboard_save`） | 是 | 是 | 单测 + Playwright |
 | MetricGroupBlock / TableBlock（含 `provenance`） | 是 | 是 | 单测 + `verify_route` 复现 |

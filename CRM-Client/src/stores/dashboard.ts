@@ -48,6 +48,13 @@ export function createEmptyGlobalFilters(): DashboardGlobalFilters {
     product_ids: [],
   }
 }
+export interface DashboardAiDraft {
+  title: string
+  config: DashboardWidgetConfig
+  preview: DashboardQueryResponse | null
+  prompt: string
+}
+
 
 export const useDashboardStore = defineStore('dashboard', () => {
   const metadata = ref<DashboardMetadataResponse | null>(null)
@@ -78,6 +85,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const templatesResponse = ref<ChartTemplateListResponse | null>(null)
   const templatesLoading = ref(false)
 
+
+  // AI-generated chart draft handoff (template gallery -> chart editor)
+  const pendingAiDraft = ref<DashboardAiDraft | null>(null)
   // Request cancellation & race protection
   let activeBoardRequestGen = 0
   let activeQueryBatchGen = 0
@@ -131,6 +141,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     drilldownOpen.value = false
     drilldownContext.value = null
     templatesResponse.value = null
+    pendingAiDraft.value = null
   }
 
   async function loadMetadata(force = false): Promise<DashboardMetadataResponse> {
@@ -527,6 +538,16 @@ export const useDashboardStore = defineStore('dashboard', () => {
     fullscreenZoomWidgetId.value = null
   }
 
+  function setPendingAiDraft(draft: DashboardAiDraft | null): void {
+    pendingAiDraft.value = draft
+  }
+
+  function consumePendingAiDraft(): DashboardAiDraft | null {
+    const draft = pendingAiDraft.value
+    pendingAiDraft.value = null
+    return draft
+  }
+
   return {
     metadata,
     metadataLoading,
@@ -549,6 +570,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     drilldownContext,
     templatesResponse,
     templatesLoading,
+    pendingAiDraft,
     resetForTeamSwitch,
     loadMetadata,
     loadDashboards,
@@ -577,5 +599,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     closeDrilldown,
     enterFullscreen,
     exitFullscreen,
+    setPendingAiDraft,
+    consumePendingAiDraft,
   }
 })

@@ -125,6 +125,36 @@ def describe_call(
             conditions.append("对比：" + _COMPARE_TEXT.get(aggregate.compare_period, aggregate.compare_period))
         route = getattr(getattr(provenance, "verify_route", None), "name", None)
         return pack(object_label(aggregate.resource), conditions, route)
+    if call.tool == "query_chart":
+        from app.services.agent.bi.themes import DATA_SEMANTIC_REGISTRY
+
+        cfg = call.config
+        mode_labels = {
+            "current_distribution": "现状分布",
+            "conversion_funnel": "转化漏斗",
+            "stage_duration": "阶段停留",
+            "stage_advancement": "阶段推进",
+            "historical_snapshot": "历史快照",
+        }
+        conditions = [f"模式：{mode_labels.get(cfg.analysis_mode, cfg.analysis_mode)}"]
+        if cfg.primary_dimension:
+            dim_text = field_label(cfg.object_key, cfg.primary_dimension)
+            if cfg.time_grain:
+                grain_labels = {"week": "周", "month": "月", "quarter": "季", "year": "年"}
+                grain_text = grain_labels.get(cfg.time_grain, cfg.time_grain)
+                dim_text = f"{dim_text}（按{grain_text}）"
+            conditions.append(f"主维度：{dim_text}")
+        if cfg.secondary_dimension:
+            conditions.append(f"拆分：{field_label(cfg.object_key, cfg.secondary_dimension)}")
+        if cfg.target_value is not None:
+            conditions.append(f"目标线：{cfg.target_value:g}")
+        resp = getattr(result, "response", None)
+        scope_label = getattr(resp, "scope_label", None)
+        if isinstance(scope_label, str) and scope_label:
+            conditions.append(f"范围：{scope_label}")
+        theme = DATA_SEMANTIC_REGISTRY.get(cfg.object_key)
+        route = theme.verify_route_name if theme is not None else None
+        return pack(f"{object_label(cfg.object_key)}图表", conditions, route)
     if call.tool == "query_records":
         records = call.query
         conditions = [_filter_line(records.resource, item) for item in records.filters[:4]]
@@ -231,6 +261,9 @@ def is_empty_result(result: object | None) -> bool:
 
     if result is None or getattr(result, "status", None) == "EMPTY":
         return result is not None
+    resp = getattr(result, "response", None)
+    if getattr(resp, "status", None) in ("empty", "filtered_empty"):
+        return True
     for name in ("rows", "entries", "hits", "candidates"):
         item = getattr(result, name, None)
         if isinstance(item, list) and not item:

@@ -9,6 +9,7 @@ from uuid import UUID  # noqa: TC003
 
 from pydantic import ConfigDict, Field, JsonValue, field_validator, model_validator
 
+from app.schemas.dashboard import DashboardWidgetConfig  # noqa: TC001
 from app.services.agent.query.schemas import CRMResource, EntityRef, JsonDict, LegacyCompatibleModel
 from app.services.agent.ui.markdown import RAW_HTML_PATTERN, contains_raw_html, validate_agent_markdown
 
@@ -343,20 +344,92 @@ class DrilldownTemplate(AgentUIContractModel):
     dimension: str = Field(min_length=1, max_length=128)
 
 
+class ChartHeaderBadge(AgentUIContractModel):
+    label: str = Field(min_length=1, max_length=64)
+    tone: Literal["neutral", "brand", "success", "warning", "danger"] = "neutral"
+    dot: bool = False
+
+
+class ChartFunnelStep(AgentUIContractModel):
+    key: str = Field(min_length=1, max_length=128)
+    label: str = Field(min_length=1, max_length=200)
+    count: int = Field(ge=0)
+    display: str = Field(min_length=1, max_length=64)
+    step_rate: float = Field(ge=0.0, le=100.0)
+    overall_rate: float = Field(ge=0.0, le=100.0)
+    dropoff_count: int = Field(ge=0)
+    is_terminal: bool = False
+    terminal_polarity: Literal["positive", "negative"] | None = None
+
+
+class ChartSnapshotMeta(AgentUIContractModel):
+    snapshot_start_date: str | None = Field(default=None, min_length=10, max_length=10)
+    pre_snapshot_count: int = Field(default=0, ge=0)
+    current_bucket_index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_snapshot_start_date(self) -> Self:
+        if self.snapshot_start_date is not None:
+            _parse_iso_date(self.snapshot_start_date, "snapshot_meta.snapshot_start_date")
+        return self
+
+
+class ChartDashboardSaveSpec(AgentUIContractModel):
+    _omit_unused_extensions: ClassVar[dict[str, object]] = {
+        "config": None,
+        "disabled_reason": None,
+    }
+
+    saveable: bool
+    default_title: str = Field(min_length=1, max_length=120)
+    config: DashboardWidgetConfig | None = None
+    disabled_reason: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_save_spec(self) -> Self:
+        if self.saveable and self.config is None:
+            raise ValueError("saveable dashboard_save requires config")
+        if self.saveable and self.disabled_reason is not None:
+            raise ValueError("saveable dashboard_save must not set disabled_reason")
+        if not self.saveable and self.disabled_reason is None:
+            raise ValueError("unsaveable dashboard_save requires disabled_reason")
+        return self
+
+
 class ChartBlock(AgentUIBlockBase):
     _omit_unused_extensions: ClassVar[dict[str, object]] = {
         "unit": None,
         "drilldown_action_template": None,
+        "stacked": False,
+        "target_value": None,
+        "target_display": None,
+        "target_label": None,
+        "header_badge": None,
+        "bucket_tones": None,
+        "funnel_steps": None,
+        "snapshot_meta": None,
+        "dashboard_save": None,
     }
 
     type: Literal["chart"]
-    chart_type: Literal["bar", "line", "donut", "funnel"]
+    chart_type: Literal["bar", "line", "donut", "funnel", "horizontal_bar"]
     title: str = Field(min_length=1, max_length=200)
     unit: str | None = Field(default=None, min_length=1, max_length=20)
-    series: list[ChartSeries] = Field(min_length=1, max_length=5)
+    series: list[ChartSeries] = Field(min_length=1, max_length=8)
     categories: list[ChartCategory] | None = None
     points: list[ChartPoint] | None = None
     drilldown_action_template: DrilldownTemplate | None = None
+    stacked: bool = False
+    target_value: float | None = Field(default=None, ge=0)
+    target_display: str | None = Field(default=None, min_length=1, max_length=64)
+    target_label: str | None = Field(default=None, min_length=1, max_length=40)
+    header_badge: ChartHeaderBadge | None = None
+    bucket_tones: list[Literal["neutral", "brand", "success", "warning", "danger"]] | None = Field(
+        default=None, min_length=1, max_length=50
+    )
+    funnel_steps: list[ChartFunnelStep] | None = Field(default=None, min_length=1, max_length=8)
+    snapshot_meta: ChartSnapshotMeta | None = None
+    dashboard_save: ChartDashboardSaveSpec | None = None
     provenance: UIProvenanceMetadata
 
     @model_validator(mode="after")
@@ -369,6 +442,11 @@ class ChartBlock(AgentUIBlockBase):
         series_keys = [item.key for item in self.series]
         if len(series_keys) != len(set(series_keys)):
             raise ValueError("chart series keys must be unique")
+
+        if (self.target_value is None) != (self.target_display is None):
+            raise ValueError("target_display is required exactly when target_value is set")
+        if self.target_label is not None and self.target_value is None:
+            raise ValueError("target_label requires target_value")
 
         start_date = _parse_iso_date(self.provenance.time_window.start, "provenance.time_window.start")
         end_date = _parse_iso_date(self.provenance.time_window.end, "provenance.time_window.end")
@@ -388,7 +466,7 @@ class ChartBlock(AgentUIBlockBase):
         else:
             if self.points is not None:
                 raise ValueError(f"{self.chart_type} chart must not include points")
-            max_categories = {"bar": 50, "donut": 6, "funnel": 8}[self.chart_type]
+            max_categories = {"bar": 50, "horizontal_bar": 50, "donut": 6, "funnel": 8}[self.chart_type]
             if not self.categories or len(self.categories) > max_categories:
                 raise ValueError(f"{self.chart_type} chart requires 1 to {max_categories} categories")
             category_keys = [cat.key for cat in self.categories]
@@ -400,10 +478,17 @@ class ChartBlock(AgentUIBlockBase):
                 raise ValueError("drilldown_action_id requires drilldown_action_template")
             axis_len = len(self.categories)
 
+        if self.bucket_tones is not None and len(self.bucket_tones) != axis_len:
+            raise ValueError("bucket_tones length must match categories or points length")
+        if self.funnel_steps is not None:
+            if self.chart_type != "funnel":
+                raise ValueError("funnel_steps is only valid for funnel charts")
+            if len(self.funnel_steps) != axis_len:
+                raise ValueError("funnel_steps length must match funnel categories length")
+
         if any(len(item.values) != axis_len for item in self.series):
             raise ValueError("each chart series values length must match categories or points length")
         return self
-
 
 class AnalysisContextItem(AgentUIContractModel):
     key: str = Field(min_length=1, max_length=128)
