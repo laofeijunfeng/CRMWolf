@@ -155,8 +155,9 @@ class CommandExecutionService:
         effects: list[CommandEffect] | None = None,
         next_actions: list[CommandNextAction] | None = None,
         correlation_id: str | None = None,
+        status: str = CommandExecutionStatus.SUCCEEDED,
     ) -> CommandExecution:
-        execution.status = CommandExecutionStatus.SUCCEEDED
+        execution.status = status
         execution.result_json = {
             "data": data,
             "resource": resource.model_dump() if resource else None,

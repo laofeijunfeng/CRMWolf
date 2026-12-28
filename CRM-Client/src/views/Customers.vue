@@ -23,8 +23,8 @@ import { useRoute } from 'vue-router'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Sparkles, ArrowRightLeft, TrendingUp, TrendingDown, XCircle, Trash2, Pencil, UserRoundCheck, Phone, FileText, Receipt } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs } from '@/components/crmwolf'
-import type { ActionConfig, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
+import { BatchActionBar, DataTable, InlineEditCell, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs } from '@/components/crmwolf'
+import type { ActionConfig, BatchActionBarItem, InlineEditOption, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
 import { defineListFields, projectListFieldCatalog, type ListFieldDefinition, type ListFieldGroupMeta } from '@/components/crmwolf/listFieldCatalog'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
@@ -50,6 +50,9 @@ import CustomerLicenseCell from '@/components/customer/CustomerLicenseCell.vue'
 import CustomerLicenseHoverCard from '@/components/customer/CustomerLicenseHoverCard.vue'
 import CustomerFormDialog from '@/components/dialogs/CustomerFormDialog.vue'
 import CustomerTransferDialog from '@/components/dialogs/CustomerTransferDialog.vue'
+import CustomerBatchTransferDialog from '@/components/dialogs/CustomerBatchTransferDialog.vue'
+import CustomerBatchReturnDialog from '@/components/dialogs/CustomerBatchReturnDialog.vue'
+import BatchConfirmReceiptDialog from '@/components/dialogs/BatchConfirmReceiptDialog.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
@@ -59,13 +62,17 @@ import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import customerApi, {
   type CustomerResponse,
   type CustomerDetailResponse,
+  type CustomerMemberAccessLevel,
   type CustomerStatus,
+  type CustomerUpdate,
   type CustomerReturnRequest,
   type ReturnReasonEnum,
   type CustomerLoseRequest,
   type OwnerFilterOption,
   type CustomerExportTab,
 } from '@/api/customer'
+import type { CustomerIndustryHierarchy } from '@/schemas/customer'
+import { BATCH_ACTION_MAX_ITEMS } from '@/schemas/batchAction'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
 import { hasCustomerRight } from '@/utils/customerRights'
@@ -122,10 +129,18 @@ const listRequestId = ref<number>(0)
 const tableData = ref<CustomerTableRow[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
 const industryFilterOptions = ref<{ value: string; label: string }[]>([])
+const industryHierarchy = ref<CustomerIndustryHierarchy | null>(null)
 const {
+  formOptions: sourceFormOptions,
   filterSelectOptions: sourceFilterSelectOptions,
+  loadFormOptions: loadSourceFormOptions,
   loadFilterOptions: loadSourceFilterOptions,
+  ensureOption: ensureSourceOption,
 } = useAcquisitionSourceOptions()
+const selectedCustomerIds = ref<(string | number)[]>([])
+const batchTransferDialogOpen = ref(false)
+const batchReturnDialogOpen = ref(false)
+const batchClaimDialogOpen = ref(false)
 const selectedCustomer = ref<CustomerResponse | null>(null)
 
 interface CustomerDetailSheetExpose {
@@ -503,7 +518,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
     label: '城市',
     type: 'text',
     group: 'basic',
-    column: { width: '80px', visible: showsEveryColumn.value },
+    column: { width: '96px', visible: true, inlineEditable: true },
     filter: true,
     sort: true,
     summary: { kind: 'text', defaultMetric: 'none' },
@@ -514,7 +529,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
     type: 'enum',
     group: 'basic',
     options: [...companyScaleOptions],
-    column: false,
+    column: { width: '112px', inlineEditable: true },
     filter: true,
     sort: true,
     export: true,
@@ -534,7 +549,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
     type: 'enum',
     group: 'basic',
     options: industryFilterOptions.value,
-    column: false,
+    column: { width: '132px', inlineEditable: true },
     filter: true,
     sort: true,
     export: true,
@@ -546,7 +561,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
     type: 'enum',
     group: 'basic',
     options: sourceFilterSelectOptions.value,
-    column: false,
+    column: { width: '112px', inlineEditable: true },
     filter: true,
     sort: true,
     export: true,
@@ -1025,6 +1040,7 @@ const canDeleteAllCustomer = computed(() => permissionStore.hasPermission('custo
 const canDeleteOwnCustomer = computed(() => permissionStore.hasPermission('customer:delete:own'))
 const canReturnCustomer = computed(() => permissionStore.hasPermission('customer:return'))
 const canAssignCustomer = computed(() => permissionStore.hasPermission('customer:assign'))
+const canClaimCustomer = computed(() => permissionStore.hasPermission('customer:claim'))
 const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
 const canCreateContract = computed(() => permissionStore.hasPermission('contract:create'))
 const canCreateInvoice = computed(() => permissionStore.hasPermission('invoice:create'))
@@ -1034,10 +1050,14 @@ const canAccessPublic = computed(() => permissionStore.hasAnyPermission(['custom
 // 行级权限检查函数
 const isRowOwner = (row: CustomerResponse): boolean => row.owner_id === String(userStore.userInfo?.id)
 
-// 列表无当前用户的成员级别, 成员授权在详情页生效。
+const parseCustomerMemberAccessLevel = (value: string | null | undefined): CustomerMemberAccessLevel | undefined => (
+  value === 'VIEW' || value === 'FOLLOW_UP' || value === 'EDIT' ? value : undefined
+)
+
 const canEditRow = (row: CustomerResponse): boolean => hasCustomerRight('profile', {
   hasPermission: permissionStore.hasPermission,
-  isOwner: isRowOwner(row)
+  isOwner: isRowOwner(row),
+  memberLevel: parseCustomerMemberAccessLevel(row.current_user_access_level),
 })
 
 const canDeleteRow = (row: CustomerResponse): boolean => {
@@ -1050,6 +1070,138 @@ const canReturnRow = (row: CustomerResponse): boolean => {
   if (!canReturnCustomer.value) return false
   if (row.owner_id === null || row.owner_id.trim() === '') return false
   return canViewAllCustomer.value || isRowOwner(row)
+}
+
+const selectedCustomers = computed<CustomerResponse[]>(() => {
+  const selectedSet = new Set(selectedCustomerIds.value.map(String))
+  return tableData.value.filter((item) => selectedSet.has(String(item.id)))
+})
+
+const clearSelectedCustomers = (): void => {
+  selectedCustomerIds.value = []
+}
+
+const getCustomerSelectDisabledReason = (row: CustomerResponse): string | undefined => {
+  if (activeTab.value === 'public') {
+    if (!canClaimCustomer.value) return '当前无公海客户领取权限'
+    if (row.owner_id !== null && row.owner_id.trim() !== '') return '该客户已有负责人，无法领取'
+    return undefined
+  }
+  if (!canAssignCustomer.value && !canReturnRow(row)) return '当前无该记录的批量操作权限'
+  return undefined
+}
+
+const customerBatchBarActions = computed<BatchActionBarItem[]>(() => {
+  if (activeTab.value === 'public') {
+    return canClaimCustomer.value
+      ? [{ key: 'claim', label: '批量领取', variant: 'primary' }]
+      : []
+  }
+  const items: BatchActionBarItem[] = []
+  if (canAssignCustomer.value) {
+    items.push({ key: 'transfer', label: '批量移交客户', variant: 'primary' })
+  }
+  if (canReturnCustomer.value) {
+    items.push({ key: 'return', label: '批量退回公海', variant: items.length === 0 ? 'primary' : 'secondary' })
+  }
+  return items
+})
+
+const handleCustomerBatchAction = (key: string): void => {
+  if (selectedCustomers.value.length === 0) return
+  if (key === 'transfer') {
+    batchTransferDialogOpen.value = true
+  } else if (key === 'return') {
+    batchReturnDialogOpen.value = true
+  } else if (key === 'claim') {
+    batchClaimDialogOpen.value = true
+  }
+}
+
+const handleCustomerBatchCompleted = async (): Promise<void> => {
+  clearSelectedCustomers()
+  await refreshCustomerListAfterMutation('批量操作')
+}
+
+const handleCustomerSelectionLimitExceeded = (): void => {
+  toast.warning('单次批量操作上限 50 条，请分批处理')
+}
+
+const getCustomerInlineGuard = (row: CustomerResponse): { editable: boolean; locked: boolean; reason: string } => {
+  if (activeTab.value === 'public') {
+    return { editable: false, locked: false, reason: '公海客户请先领取后再编辑' }
+  }
+  if (!canEditRow(row)) {
+    return { editable: false, locked: false, reason: '仅负责人、有编辑权限的协作者或管理员可编辑' }
+  }
+  return { editable: true, locked: false, reason: '' }
+}
+
+const ensureIndustryHierarchy = async (): Promise<void> => {
+  if (industryHierarchy.value !== null) return
+  industryHierarchy.value = await customerApi.getIndustryHierarchy()
+}
+
+const prepareCustomerSourceOptions = async (row: CustomerResponse): Promise<void> => {
+  if (sourceFormOptions.value.length === 0) {
+    await loadSourceFormOptions()
+  }
+  ensureSourceOption(row.source_info)
+}
+
+const getCustomerSourceOptions = (row: CustomerResponse): InlineEditOption[] => {
+  const items: InlineEditOption[] = sourceFormOptions.value.map((option) => ({
+    value: option.public_id,
+    label: option.name,
+    inactive: !option.is_active,
+  }))
+  const currentSource = row.source_info
+  if (
+    currentSource !== undefined
+    && currentSource !== null
+    && currentSource.public_id !== ''
+    && !items.some((item) => String(item.value) === currentSource.public_id)
+  ) {
+    items.push({
+      value: currentSource.public_id,
+      label: currentSource.name,
+      inactive: !currentSource.is_active,
+    })
+  }
+  return items
+}
+
+const handleInlineUpdateCustomer = async (
+  row: CustomerResponse,
+  patch: CustomerUpdate,
+): Promise<void> => {
+  const updated = await customerApi.updateCustomer(row.id, {
+    ...patch,
+    expected_version: row.version,
+  })
+  const index = tableData.value.findIndex((item) => item.id === row.id)
+  if (index >= 0) {
+    const current = tableData.value[index]
+    if (current !== undefined) {
+      tableData.value[index] = {
+        ...current,
+        source: updated.source,
+        source_info: updated.source_info !== undefined ? updated.source_info : (current.source_info ?? null),
+        industry: updated.industry,
+        industry_info: updated.industry_info !== undefined
+          ? updated.industry_info
+          : (updated.industry === current.industry ? (current.industry_info ?? null) : null),
+        company_scale: updated.company_scale,
+        city: updated.city,
+        version: updated.version,
+        last_modified_time: updated.last_modified_time,
+      }
+    }
+  }
+  if (selectedCustomerId.value === row.id) {
+    void customerDetailSheetRef.value?.refresh()
+  }
+  void listSummary.refresh({ force: true })
 }
 
 interface CustomerListEnvelope {
@@ -1346,6 +1498,10 @@ const fetchCustomerList = async (options?: { append?: boolean }): Promise<boolea
       tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
     } else {
       tableData.value = normalized.items
+      if (selectedCustomerIds.value.length > 0) {
+        const visibleIds = new Set(normalized.items.map((item) => String(item.id)))
+        selectedCustomerIds.value = selectedCustomerIds.value.filter((id) => visibleIds.has(String(id)))
+      }
     }
     pagination.total = normalized.total
     return true
@@ -1401,6 +1557,7 @@ const columnPreferenceMode = computed<'default' | 'custom'>(() =>
 )
 
 const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> => {
+  clearSelectedCustomers()
   activeFilters.value = filters
   pagination.current = 1
   await customFilterViews.updateActiveCustomViewConfig()
@@ -1408,6 +1565,7 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
 }
 
 const handleReset = async (): Promise<void> => {
+  clearSelectedCustomers()
   activeFilters.value = []
   pagination.current = 1
   await customFilterViews.updateActiveCustomViewConfig()
@@ -1415,18 +1573,21 @@ const handleReset = async (): Promise<void> => {
 }
 
 const handleSearchApply = (value: string): void => {
+  clearSelectedCustomers()
   search.value = value.trim()
   pagination.current = 1
   void refreshVisibleCustomers()
 }
 
 const handleSearchClear = (): void => {
+  clearSelectedCustomers()
   search.value = ''
   pagination.current = 1
   void refreshVisibleCustomers()
 }
 
 const handleSortApply = (sorts: ListSortCondition[]): void => {
+  clearSelectedCustomers()
   activeSorts.value = sorts
   pagination.current = 1
   void customFilterViews.updateActiveCustomViewConfig()
@@ -1434,6 +1595,7 @@ const handleSortApply = (sorts: ListSortCondition[]): void => {
 }
 
 const handleSortReset = (): void => {
+  clearSelectedCustomers()
   activeSorts.value = []
   pagination.current = 1
   void customFilterViews.updateActiveCustomViewConfig()
@@ -1470,11 +1632,13 @@ const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => 
 }
 
 const handlePageChange = (page: number): void => {
+  clearSelectedCustomers()
   pagination.current = page
   fetchCustomerList()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
+  clearSelectedCustomers()
   pagination.pageSize = pageSize
   pagination.current = 1
   fetchCustomerList()
@@ -1965,6 +2129,7 @@ watchEffect(() => {
     return
   }
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
+    clearSelectedCustomers()
     pagination.current = 1
     if (customFilterViews.consumeFailedViewApply(headerStore.activeTab)) {
       headerStore.activeTab = activeTab.value
@@ -2071,6 +2236,14 @@ defineExpose({
       @row-click="handleViewDetail"
       @retry="refreshVisibleCustomers({ forceSummary: true })"
       @column-config-current-change="handleColumnConfigCurrentChange"
+      selectable
+      v-model:selected-row-keys="selectedCustomerIds"
+      :get-row-selectable="(row) => !getCustomerSelectDisabledReason(row)"
+      :get-row-select-disabled-reason="getCustomerSelectDisabledReason"
+      :max-selected-count="BATCH_ACTION_MAX_ITEMS"
+      selection-scope-hint="仅限当前页勾选，单次批量上限 50 条"
+      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
+      @selection-limit-exceeded="handleCustomerSelectionLimitExceeded"
     >
       <template #toolbarLeft>
         <TopBarTabs
@@ -2093,6 +2266,15 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           新增客户
         </Button>
+      </template>
+      <template #batch-bar>
+        <BatchActionBar
+          :selected-count="selectedCustomers.length"
+          entity-label="家客户"
+          :actions="customerBatchBarActions"
+          @action="handleCustomerBatchAction"
+          @clear="clearSelectedCustomers"
+        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
@@ -2181,9 +2363,86 @@ defineExpose({
         {{ formatProductNames(row.product_names, formatProductIntentName(row)) }}
       </template>
 
-      <!-- 城市 -->
+      <!-- 城市（行内即改） -->
       <template #cell-city="{ row }">
-        {{ row.city || '-' }}
+        <InlineEditCell
+          type="text"
+          field-label="所在城市"
+          :model-value="row.city"
+          :required="true"
+          empty-error-message="所在城市不能为空"
+          :editable="getCustomerInlineGuard(row).editable"
+          :locked="getCustomerInlineGuard(row).locked"
+          :disabled-reason="getCustomerInlineGuard(row).reason"
+          :test-id="`customer-inline-city-${row.id}`"
+          :on-save="(val) => handleInlineUpdateCustomer(row, { city: String(val) })"
+        >
+          <span>{{ row.city || '-' }}</span>
+        </InlineEditCell>
+      </template>
+
+      <!-- 规模（行内即改） -->
+      <template #cell-company_scale="{ row }">
+        <InlineEditCell
+          type="select"
+          field-label="公司规模"
+          :model-value="row.company_scale ?? ''"
+          :options="companyScaleOptions"
+          :editable="getCustomerInlineGuard(row).editable"
+          :locked="getCustomerInlineGuard(row).locked"
+          :disabled-reason="getCustomerInlineGuard(row).reason"
+          :test-id="`customer-inline-company_scale-${row.id}`"
+          :on-save="(val) => handleInlineUpdateCustomer(row, { company_scale: String(val) })"
+        >
+          <StatusBadge
+            v-if="row.company_scale"
+            :status="row.company_scale"
+            type="companyScale"
+          />
+          <span v-else class="text-muted-foreground">-</span>
+        </InlineEditCell>
+      </template>
+
+      <!-- 行业（行内即改：两级检索选择器） -->
+      <template #cell-industry="{ row }">
+        <InlineEditCell
+          type="industry"
+          field-label="行业"
+          :model-value="row.industry ?? ''"
+          :industry-hierarchy="industryHierarchy"
+          :retained-industry-label="row.industry_info?.name || row.industry || ''"
+          :on-prepare="ensureIndustryHierarchy"
+          :editable="getCustomerInlineGuard(row).editable"
+          :locked="getCustomerInlineGuard(row).locked"
+          :disabled-reason="getCustomerInlineGuard(row).reason"
+          :test-id="`customer-inline-industry-${row.id}`"
+          :on-save="(val) => handleInlineUpdateCustomer(row, { industry: String(val) })"
+        >
+          <span>{{ industryLabel(row) || '-' }}</span>
+        </InlineEditCell>
+      </template>
+
+      <!-- 来源（行内即改） -->
+      <template #cell-source="{ row }">
+        <InlineEditCell
+          type="select"
+          field-label="获客来源"
+          :model-value="row.source_info?.public_id ?? ''"
+          :options="getCustomerSourceOptions(row)"
+          :on-prepare="() => prepareCustomerSourceOptions(row)"
+          :editable="getCustomerInlineGuard(row).editable"
+          :locked="getCustomerInlineGuard(row).locked"
+          :disabled-reason="getCustomerInlineGuard(row).reason"
+          :test-id="`customer-inline-source-${row.id}`"
+          :on-save="(val) => handleInlineUpdateCustomer(row, { source_public_id: String(val) })"
+        >
+          <StatusBadge
+            v-if="getAcquisitionSourceDisplayName(row, '')"
+            :status="getAcquisitionSourceDisplayName(row, '')"
+            type="source"
+          />
+          <span v-else class="text-muted-foreground">-</span>
+        </InlineEditCell>
       </template>
       <!-- 状态（读时派生：大类徽章 + 进行中旅程阶段小字；hover 看旅程列表） -->
       <template #cell-status="{ row }">
@@ -2473,6 +2732,35 @@ defineExpose({
       :can-create-invoice-title="canCreateInvoiceTitle"
       @update:open="handleInvoiceDialogOpenChange"
       @success="handleInvoiceSuccess"
+    />
+
+    <!-- 批量移交客户弹窗 -->
+    <CustomerBatchTransferDialog
+      v-model:open="batchTransferDialogOpen"
+      :customers="selectedCustomers"
+      @completed="handleCustomerBatchCompleted"
+    />
+
+    <!-- 批量退回公海弹窗 -->
+    <CustomerBatchReturnDialog
+      v-model:open="batchReturnDialogOpen"
+      :customers="selectedCustomers"
+      @completed="handleCustomerBatchCompleted"
+    />
+
+    <!-- 公海客户批量领取弹窗 -->
+    <BatchConfirmReceiptDialog
+      v-model:open="batchClaimDialogOpen"
+      :title="`批量领取 ${selectedCustomers.length} 家公海客户`"
+      description="领取后客户将归属至当前账号名下；已被他人抢领或无权限客户将被安全跳过。"
+      confirm-label="确认批量领取"
+      success-summary-text="客户已领取到名下"
+      unit="家"
+      :item-names="selectedCustomers.map((item) => item.account_name)"
+      :execute-command="(options) => customerApi.batchClaimCustomers({
+        items: selectedCustomers.map((item) => ({ id: item.id, expected_version: item.version })),
+      }, options)"
+      @completed="handleCustomerBatchCompleted"
     />
   </div>
 </template>

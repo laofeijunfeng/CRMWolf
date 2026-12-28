@@ -201,6 +201,7 @@ export interface OpportunityUpdate {
   product_module_public_ids?: string[]
   /** 交易主体客户对外ID；传 null 改回客户自己，不传保持不变 */
   trade_party_customer_id?: string | null
+  expected_version?: number | null
 }
 
 export interface OpportunityMoveStageRequest {
@@ -337,6 +338,7 @@ export interface OpportunityListResponse {
   approval_phase: 'draft' | 'pending_review' | 'approved' | 'rejected'
   created_time: string
   last_modified_time: string
+  version: number
   customer_name?: string
   owner_info?: {
     id: string

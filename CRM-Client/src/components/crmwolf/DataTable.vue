@@ -19,7 +19,7 @@ import {
   PaginationPrevious,
   PaginationNext
 } from '@/components/ui/pagination'
-import { Inbox, Lock, SearchX } from 'lucide-vue-next'
+import { Inbox, Lock, Pencil, SearchX } from 'lucide-vue-next'
 import {
   Empty,
   EmptyContent,
@@ -34,6 +34,7 @@ import MobileInfiniteSentinel from './MobileInfiniteSentinel.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import ListFilterPopover from './ListFilterPopover.vue'
 import ListAdvancedTools from './ListAdvancedTools.vue'
 import type { DataTableExportDialogField } from './DataTableExportDialog.vue'
@@ -103,6 +104,16 @@ interface Props {
   selectedRowKeys?: (string | number)[]
   /** 是否允许选择某一行 */
   getRowSelectable?: (row: T, index: number) => boolean
+  /** 不可勾选行原因提示（桌面端通过 ui/tooltip 展示） */
+  getRowSelectDisabledReason?: (row: T, index: number) => string | undefined
+  /** 单次勾选上限（未传不限制；线索/客户传 50） */
+  maxSelectedCount?: number | undefined
+  /** 分页左侧附加勾选范围说明（如「仅限当前页勾选，单次批量上限 50 条」） */
+  selectionScopeHint?: string | undefined
+  /** 桌面端工具栏轻引导提示（如「点击可改格子直接编辑 · 回车保存 · Esc 取消」） */
+  toolbarHint?: string | undefined
+  /** 移动端卡片是否渲染复选框（默认 false，CRM-318 窄屏不提供多选） */
+  mobileSelectable?: boolean | undefined
   /** 兼容旧页面的加载状态；有既有数据时会显示刷新态而不是替换整个表格 */
   loading?: boolean
   /** 可选的统一读取状态，逐步替代 loading 布尔值 */
@@ -261,6 +272,11 @@ const props = withDefaults(defineProps<Props>(), {
   selectable: false,
   selectedRowKeys: () => [],
   getRowSelectable: () => true,
+  getRowSelectDisabledReason: () => undefined,
+  maxSelectedCount: undefined,
+  selectionScopeHint: '',
+  toolbarHint: '',
+  mobileSelectable: false,
   loading: false,
   viewState: null,
   loadError: null,
@@ -339,6 +355,7 @@ const props = withDefaults(defineProps<Props>(), {
     'update:page': [value: number]
     'update:page-size': [value: number]
     'update:selectedRowKeys': [value: (string | number)[]]
+    'selection-limit-exceeded': [limit: number]
     retry: []
     'row-click': [row: T, index: number]
     'update:filters': [value: ListFilterCondition[]]
@@ -372,11 +389,21 @@ const selectedRowKeySet = computed<Set<string | number>>(() => new Set(props.sel
 const selectableRows = computed(() => props.data
   .map((row, index) => ({ row, index, key: getRowKey(row, index) }))
   .filter(({ row, index }) => props.selectable && props.getRowSelectable(row, index)))
+const selectedRowsOnPage = computed<T[]>(() =>
+  props.data.filter((row, index) => selectedRowKeySet.value.has(getRowKey(row, index)))
+)
+const selectedSelectableOnPageCount = computed<number>(() =>
+  selectableRows.value.filter(({ key }) => selectedRowKeySet.value.has(key)).length
+)
+const effectivePageSelectionCap = computed<number>(() => {
+  if (props.maxSelectedCount === undefined) return selectableRows.value.length
+  return Math.min(selectableRows.value.length, props.maxSelectedCount)
+})
 const allSelectableRowsSelected = computed<boolean>(() =>
-  selectableRows.value.length > 0 && selectableRows.value.every(({ key }) => selectedRowKeySet.value.has(key))
+  selectableRows.value.length > 0 && selectedSelectableOnPageCount.value >= effectivePageSelectionCap.value
 )
 const someSelectableRowsSelected = computed<boolean>(() =>
-  selectableRows.value.some(({ key }) => selectedRowKeySet.value.has(key)) && !allSelectableRowsSelected.value
+  selectedSelectableOnPageCount.value > 0 && !allSelectableRowsSelected.value
 )
 const totalPages = computed<number>(() => Math.ceil(props.total / props.pageSize))
 const resolvedMobileHasMore = computed<boolean>(() => {
@@ -932,7 +959,10 @@ function handleRowContextMenu(event: MouseEvent, row: T, index: number): void {
   void openRowMenu(event, row, index)
 }
 
-function handleRowClick(row: T, index: number): void {
+function handleRowClick(row: T, index: number, event?: MouseEvent): void {
+  if (event?.target instanceof HTMLElement && event.target.closest('[data-inline-edit-cell]') !== null) {
+    return
+  }
   if (!props.rowInteractive) return
   if (ignoreRowClick.value || rowMenuOpen.value) return
   emit('row-click', row, index)
@@ -1200,18 +1230,45 @@ function toggleRowSelection(row: T, index: number, checked: boolean): void {
   if (!isRowSelectable(row, index)) return
   const key = getRowKey(row, index)
   const next = new Set(props.selectedRowKeys)
-  if (checked) next.add(key)
-  else next.delete(key)
+  if (checked) {
+    if (!next.has(key) && props.maxSelectedCount !== undefined && next.size >= props.maxSelectedCount) {
+      emit('selection-limit-exceeded', props.maxSelectedCount)
+      return
+    }
+    next.add(key)
+  } else {
+    next.delete(key)
+  }
   emit('update:selectedRowKeys', Array.from(next))
 }
 
 function toggleAllRows(checked: boolean): void {
   const next = new Set(props.selectedRowKeys)
+  if (!checked) {
+    for (const { key } of selectableRows.value) {
+      next.delete(key)
+    }
+    emit('update:selectedRowKeys', Array.from(next))
+    return
+  }
+  let hitLimit = false
   for (const { key } of selectableRows.value) {
-    if (checked) next.add(key)
-    else next.delete(key)
+    if (next.has(key)) continue
+    if (props.maxSelectedCount !== undefined && next.size >= props.maxSelectedCount) {
+      hitLimit = true
+      break
+    }
+    next.add(key)
   }
   emit('update:selectedRowKeys', Array.from(next))
+  if (hitLimit && props.maxSelectedCount !== undefined) {
+    emit('selection-limit-exceeded', props.maxSelectedCount)
+  }
+}
+
+function getRowDisabledReason(row: T, index: number): string {
+  const reason = props.getRowSelectDisabledReason(row, index)
+  return typeof reason === 'string' && reason.trim() !== '' ? reason.trim() : ''
 }
 
 function getRowKey(row: T, index: number): string | number {
@@ -1329,6 +1386,13 @@ onBeforeUnmount(() => {
             @clear="handleSearchClear"
           />
           <div class="data-table-desktop-only-tools">
+            <span
+              v-if="props.toolbarHint"
+              class="hidden h-control items-center whitespace-nowrap rounded-pill bg-brand/10 px-space-3 text-caption font-medium text-brand sm:inline-flex"
+              data-testid="data-table-toolbar-hint"
+            >
+              {{ props.toolbarHint }}
+            </span>
             <ListFilterPopover
               v-if="normalizedFilterFields.length > 0"
               ref="filterPopoverRef"
@@ -1509,7 +1573,7 @@ onBeforeUnmount(() => {
             >
               {{ getDetailLabel(row, index) }}
             </button>
-            <div v-if="selectable" class="data-table-mobile-card-selection" @click.stop>
+            <div v-if="selectable && mobileSelectable" class="data-table-mobile-card-selection" @click.stop>
               <Checkbox
                 :checked="isRowSelected(row, index)"
                 :disabled="!isRowSelectable(row, index)"
@@ -1575,8 +1639,9 @@ onBeforeUnmount(() => {
         <table class="data-table">
           <thead class="data-table-header">
             <tr>
-              <th v-if="selectable" class="data-table-header-cell data-table-selection-cell">
+              <th v-if="selectable" class="data-table-header-cell data-table-selection-cell !w-[44px] !min-w-[44px] !max-w-[44px] !overflow-visible !px-space-2 text-center !text-clip">
                 <Checkbox
+                  class="mx-auto"
                   :checked="allSelectableRowsSelected"
                   :indeterminate="someSelectableRowsSelected"
                   :disabled="selectableRows.length === 0"
@@ -1603,7 +1668,11 @@ onBeforeUnmount(() => {
                   } : {})
                 }"
               >
-                {{ col.title }}
+                <span v-if="col.inlineEditable" class="inline-flex items-center gap-space-1">
+                  <span>{{ col.title }}</span>
+                  <Pencil class="data-table-header-edit-icon h-3 w-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                </span>
+                <template v-else>{{ col.title }}</template>
               </th>
               <th
                 v-if="hasDesktopRowActions"
@@ -1627,22 +1696,50 @@ onBeforeUnmount(() => {
                 'is-selected': isRowSelected(row, index),
                 'has-multiline': hasMultilineColumn
               }"
-              @click="handleRowClick(row, index)"
+              @click="handleRowClick(row, index, $event)"
               @contextmenu="handleRowContextMenu($event, row, index)"
               @keydown="handleRowKeydown($event, row, index)"
             >
-              <td v-if="selectable" class="data-table-cell data-table-selection-cell" @click.stop>
+              <td v-if="selectable" class="data-table-cell data-table-selection-cell !w-[44px] !min-w-[44px] !max-w-[44px] !overflow-visible !px-space-2 text-center !text-clip" @click.stop>
+                <TooltipProvider
+                  v-if="!isRowSelectable(row, index) && getRowDisabledReason(row, index)"
+                  :delay-duration="150"
+                >
+                  <Tooltip>
+                    <TooltipTrigger as-child>
+                      <span
+                        class="inline-flex cursor-not-allowed items-center justify-center rounded-sm p-space-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
+                        tabindex="0"
+                        :aria-label="getRowDisabledReason(row, index)"
+                        :data-testid="`row-select-disabled-${getRowKey(row, index)}`"
+                      >
+                        <Checkbox
+                          class="mx-auto pointer-events-none"
+                          :checked="false"
+                          :disabled="true"
+                          :aria-label="`第 ${index + 1} 行不可选择`"
+                        />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="right">
+                      {{ getRowDisabledReason(row, index) }}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
                 <Checkbox
+                  v-else
+                  class="mx-auto"
                   :checked="isRowSelected(row, index)"
                   :disabled="!isRowSelectable(row, index)"
                   :aria-label="`选择第 ${index + 1} 行`"
+                  :data-testid="`row-select-${getRowKey(row, index)}`"
                   @update:checked="toggleRowSelection(row, index, $event)"
                 />
               </td>
               <td
                 v-for="col in processedColumns"
                 :key="col.key"
-                class="data-table-cell"
+                class="data-table-cell has-[.inline-edit-cell.is-editing]:relative has-[.inline-edit-cell.is-editing]:z-[25] has-[.inline-edit-cell.is-editing]:overflow-visible"
                 :class="[
                   col.key === primaryColumnKey ? 'data-table-cell--primary' : '',
                   isDetailColumn(col) ? 'data-table-cell--detail' : '',
@@ -1721,6 +1818,7 @@ onBeforeUnmount(() => {
             :summary-preferences="effectiveSummaryPreferences"
             :total="total"
             :unit="props.summaryUnit ?? '条'"
+            :selected-rows="selectedRowsOnPage"
             @select-metric="handleSelectSummaryMetric"
             @retry="emit('summary-retry')"
           />
@@ -1729,6 +1827,13 @@ onBeforeUnmount(() => {
 
       <!-- 分页区（固定在卡片底部） -->
       <div
+        v-if="$slots['batch-bar'] && selectedRowsOnPage.length > 0 && !$slots['replacement'] && !embedded"
+        class="pointer-events-none sticky bottom-[52px] z-[65] my-space-2 hidden justify-center sm:flex"
+      >
+        <slot name="batch-bar" :selected-rows="selectedRowsOnPage" />
+      </div>
+
+      <div
         v-if="!$slots['replacement'] && !embedded && !isInitialLoading"
         class="data-table-footer"
         :class="{
@@ -1736,7 +1841,9 @@ onBeforeUnmount(() => {
           'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
         }"
       >
-        <span class="total-text">共 {{ total }} 条</span>
+        <span class="total-text">
+          共 {{ total }} 条<span v-if="selectionScopeHint" class="hidden text-muted-foreground sm:inline" data-testid="data-table-selection-scope-hint"> · {{ selectionScopeHint }}</span>
+        </span>
         <Pagination
           class="data-table-pagination"
           :page="page"

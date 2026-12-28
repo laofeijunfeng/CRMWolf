@@ -138,6 +138,33 @@ export function isPendingCommandResponse(payload: unknown): payload is {
   return typeof operationId === 'string' && operationId.length > 0
 }
 
+/**
+ * Parse a command endpoint response, normalizing FastAPI HTTP 202
+ * `{ detail: { operation_id, message } }` pending replies into a standard
+ * PENDING `CommandExecutionResponse` so callers poll `/v1/operations/{id}`.
+ */
+export function parseCommandExecutionResponse(payload: unknown): CommandExecutionResponse {
+  if (isPendingCommandResponse(payload)) {
+    return {
+      operation_id: payload.detail.operation_id,
+      status: 'PENDING',
+      command_type: 'PENDING',
+      resource: null,
+      data: null,
+      effects: [],
+      next_actions: [],
+      retryable: false,
+      queryable: true,
+      error: null,
+      correlation_id: null,
+      created_time: '',
+      updated_time: '',
+      completed_time: null,
+    }
+  }
+  return CommandExecutionResponseSchema.parse(payload)
+}
+
 function isNotFoundError(error: unknown): boolean {
   if (!axios.isAxiosError(error)) return false
   return error.response?.status === 404

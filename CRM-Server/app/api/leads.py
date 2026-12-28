@@ -18,6 +18,7 @@ from app.core.deps import (
     get_current_user_team,
     require_permission,
 )
+from app.core.exceptions import ConflictException
 from app.core.list_export import (
     LEADS_LIST_EXPORT_CATALOG,
     create_list_export_file,
@@ -47,8 +48,11 @@ from app.schemas.common import PaginatedResponse
 from app.schemas.customer import ConvertLeadToCustomer, ConvertResponse
 from app.schemas.lead import (
     LeadAssignRequest,
+    LeadBatchAssignRequest,
+    LeadBatchClaimRequest,
     LeadBatchImportRequest,
     LeadBatchImportResponse,
+    LeadBatchReturnRequest,
     LeadConversionResponse,
     LeadConvertRequest,
     LeadCreate,
@@ -73,6 +77,11 @@ from app.services.acquisition_source_service import (
     resolve_public_ids_to_ids,
 )
 from app.services.ai_parser.factory import EntityAIParserFactory
+from app.services.batch_transfer_service import (
+    execute_lead_batch_assign,
+    execute_lead_batch_claim,
+    execute_lead_batch_return,
+)
 from app.services.command_execution_service import (
     CommandAlreadyInProgress,
     CommandIdempotencyConflict,
@@ -699,6 +708,87 @@ def get_lead_statistics(
     return lead_crud.get_statistics(db, team_id, owner_id)
 
 
+@router.post(
+    "/batch/assign",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("lead:assign"))],
+    summary="批量分配线索",
+    description="批量将线索分配给指定负责人（单次上限 50 条），按条隔离校验并返回逐条回执。",
+)
+def batch_assign_leads(
+    request: LeadBatchAssignRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_lead_batch_assign(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
+@router.post(
+    "/batch/return",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("lead:return"))],
+    summary="批量退回公海线索",
+    description="批量将线索退回公海池（单次上限 50 条），按条校验权限与状态并返回逐条回执。",
+)
+def batch_return_leads(
+    request: LeadBatchReturnRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_lead_batch_return(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
+@router.post(
+    "/batch/claim",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("lead:claim"))],
+    summary="公海线索批量领取",
+    description="批量从公海领取线索至本人名下（单次上限 50 条），按条防重并返回逐条回执。",
+)
+def batch_claim_leads(
+    request: LeadBatchClaimRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_lead_batch_claim(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
 @router.get(
     "/{lead_id}",
     response_model=LeadDetailResponse,
@@ -798,6 +888,8 @@ def update_lead(
 ):
     try:
         updated = lead_crud.update(db, lead, lead_update)
+    except ConflictException as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except AcquisitionSourceError as exc:
         _raise_source_error(exc)
     except ProductNotFoundError as exc:
@@ -848,7 +940,12 @@ async def claim_lead(
             detail="该线索已被领取"
         )
 
-    claimed_lead = lead_crud.claim(db, lead.id, str(current_user.id), team_id)
+    try:
+        claimed_lead = lead_crud.claim(db, lead.id, str(current_user.id), team_id)
+    except ConflictException as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     outbound_notification_job_service.queue_committed(
         db,
         team_id=team_id,
@@ -892,7 +989,12 @@ async def assign_lead(
         )
 
     previous_owner_id = cast("str | None", lead.owner_id)
-    assigned_lead = lead_crud.assign(db, lead.id, request.owner_id)
+    try:
+        assigned_lead = lead_crud.assign(db, lead.id, request.owner_id, team_id=team_id)
+    except ConflictException as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     queue_lead_assignment_notifications(
         db,
         team_id=team_id,
@@ -924,7 +1026,13 @@ def return_lead(
             detail="该线索已在公海中"
         )
 
-    return _build_lead_response(db, lead_crud.return_to_pool(db, lead.id, team_id))
+    try:
+        returned_lead = lead_crud.return_to_pool(db, lead.id, team_id)
+    except ConflictException as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return _build_lead_response(db, returned_lead)
 
 
 @router.post(

@@ -71,6 +71,7 @@ export const CustomerResponseSchema = z.object({
   public_id: z.string().min(1),
   account_name: z.string().min(1).max(255),
   industry: z.string().max(100).nullable(),
+  industry_info: CustomerIndustryInfoSchema.nullable().optional(),
   city: z.string().min(1).max(100),
   address: z.string().max(500).nullable(),
   company_scale: z.string().max(50).nullable(),
@@ -141,6 +142,7 @@ export const CustomerListResponseSchema = PaginatedResponseSchema(
     default_procurement_method_info: ProcurementMethodInfoSchema.nullable().optional(),
     primary_contact_name: z.string().nullable().optional(),
     primary_contact_mobile: z.string().nullable().optional(),
+    current_user_access_level: z.string().nullable().optional(),
   })
 )
 

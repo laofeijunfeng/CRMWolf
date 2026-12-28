@@ -182,6 +182,11 @@ class OpportunityUpdate(BaseModel):
     )
     product_public_id: str | None = Field(None, min_length=1, description="关联产品对外ID")
     product_module_public_ids: list[str] | None = Field(None, description="关联产品模块对外ID列表")
+    expected_version: int | None = Field(
+        None,
+        ge=1,
+        description="客户端读取到的商机版本号，用于并发防覆盖",
+    )
 
     @field_validator("product_module_public_ids", mode="before")
     @classmethod

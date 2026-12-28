@@ -87,7 +87,8 @@ export type LeadCreate = z.infer<typeof LeadCreateSchema>
 
 // ===== 线索更新请求 =====
 export const LeadUpdateSchema = LeadCreateSchema.partial().extend({
-  status: LeadStatusSchema.optional()
+  status: LeadStatusSchema.optional(),
+  expected_version: z.number().int().positive().nullable().optional(),
 })
 
 export type LeadUpdate = z.infer<typeof LeadUpdateSchema>

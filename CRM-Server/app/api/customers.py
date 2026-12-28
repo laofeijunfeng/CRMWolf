@@ -40,9 +40,9 @@ from app.core.list_query import (
     optional_request_list_query,
     uses_unified_list_query,
 )
+from app.core.list_query.catalogs.customers import CUSTOMER_METRIC_FIELD_PERMISSIONS
 from app.core.list_query.http import run_or_400 as _untyped_run_or_400
 from app.core.list_query.license_status import classify_license_status, license_expiry_text
-from app.core.list_query.catalogs.customers import CUSTOMER_METRIC_FIELD_PERMISSIONS
 from app.core.list_query.types import ListQueryContext
 from app.core.list_summary import execute_list_summary
 from app.core.list_summary.catalogs import CUSTOMERS_SUMMARY_SPECS
@@ -81,6 +81,9 @@ from app.schemas.customer import (
     CustomerAssignmentResult,
     CustomerAssignRequest,
     CustomerAssignResponse,
+    CustomerBatchAssignRequest,
+    CustomerBatchClaimRequest,
+    CustomerBatchReturnRequest,
     CustomerClaimRequest,
     CustomerCreate,
     CustomerDetailResponse,
@@ -116,6 +119,11 @@ from app.services.acquisition_source_service import (
     get_by_id,
     map_sources_by_ids,
     resolve_public_ids_to_ids,
+)
+from app.services.batch_transfer_service import (
+    execute_customer_batch_assign,
+    execute_customer_batch_claim,
+    execute_customer_batch_return,
 )
 from app.services.command_execution_service import (
     CommandAlreadyInProgress,
@@ -450,6 +458,29 @@ def _derived_status_payload(db: Session, customer: Customer) -> dict[str, str | 
     }
 
 
+def _build_customer_industry_info(db: Session, industry_code: str | None) -> dict[str, Any] | None:
+    if not industry_code:
+        return None
+    from app.crud.industry import industry_crud
+
+    industry = industry_crud.get_by_code_with_parent(db, industry_code)
+    if not industry:
+        return None
+    if industry.level == 2 and industry.parent:
+        full_name = f"{industry.parent.name}/{industry.name}"
+        parent_code = industry.parent.code
+    else:
+        full_name = cast("str", industry.name)
+        parent_code = None
+    return {
+        "code": industry.code,
+        "name": full_name,
+        "primary_code": parent_code,
+        "primary_name": industry.parent.name if industry.parent else None,
+        "secondary_name": industry.name if industry.level == 2 else None,
+    }
+
+
 def _customer_response(db: Session, customer: Customer) -> CustomerResponse:
     source_lead_public_id = None
     if customer.source_lead_id:
@@ -461,6 +492,7 @@ def _customer_response(db: Session, customer: Customer) -> CustomerResponse:
         "public_id": customer.public_id,
         "account_name": customer.account_name,
         "industry": customer.industry,
+        "industry_info": _build_customer_industry_info(db, customer.industry),
         "city": customer.city,
         "address": customer.address,
         "company_scale": customer.company_scale,
@@ -1728,7 +1760,11 @@ def get_customers(
     ))
 
     result = _build_customer_list_responses(
-        db, customers, team_id, permission_codes=permission_codes
+        db,
+        customers,
+        team_id,
+        permission_codes=permission_codes,
+        current_user_id=current_user_id,
     )
 
     page = skip // limit + 1
@@ -1748,6 +1784,7 @@ def _build_customer_list_responses(
     team_id: int,
     *,
     permission_codes: set[str] | None = None,
+    current_user_id: str | None = None,
 ) -> list[CustomerListResponse]:
     """Batch-project customer ORM rows into list responses with display info."""
     result = []
@@ -1784,7 +1821,7 @@ def _build_customer_list_responses(
     if customer_ids:
         placeholders = ','.join(':customer_id_' + str(i) for i in range(len(customer_ids)))
         collaborators_query = text(f"""
-            SELECT customer_id, user_id
+            SELECT customer_id, user_id, access_level
             FROM crm_customer_members cm
             WHERE cm.team_id = :team_id
               AND cm.customer_id IN ({placeholders})
@@ -1815,12 +1852,19 @@ def _build_customer_list_responses(
                 'avatar_url': row[2]
             }
 
+    access_level_rank = {"VIEW": 1, "FOLLOW_UP": 2, "EDIT": 3}
     collaborators_by_customer: dict[int, list[dict[str, str | None]]] = {}
-    for customer_id, user_id in collaborator_member_rows:
-        user_info = collaborator_users_info.get(str(user_id))
+    current_user_access_by_customer: dict[int, str] = {}
+    for customer_id, user_id, access_level in collaborator_member_rows:
+        user_id_str = str(user_id)
+        user_info = collaborator_users_info.get(user_id_str)
         if user_info:
             collaborators_by_customer.setdefault(customer_id, []).append(user_info)
-
+        if current_user_id is not None and user_id_str == current_user_id and access_level:
+            level_str = str(access_level)
+            prev_level = current_user_access_by_customer.get(customer_id)
+            if prev_level is None or access_level_rank.get(level_str, 0) > access_level_rank.get(prev_level, 0):
+                current_user_access_by_customer[customer_id] = level_str
     source_lead_public_ids = {}
     if source_lead_ids:
         placeholders = ','.join(':lead_id_' + str(i) for i in range(len(source_lead_ids)))
@@ -1946,6 +1990,7 @@ def _build_customer_list_responses(
             'derived_status': derived.status.value if derived else None,
             'derived_status_label': CUSTOMER_DERIVED_STATUS_LABELS[derived.status] if derived else None,
             'derived_stage_hint': derived.stage_hint if derived else None,
+            'current_user_access_level': current_user_access_by_customer.get(customer.id),
             **(analysis_rollups.get(int(customer.id)) or CustomerAnalysisRollup()).to_response_dict(
                 include_opportunity=include_opportunity,
                 include_contract=include_contract,
@@ -2530,6 +2575,87 @@ async def update_customer_license_snapshot(
     return _customer_response(db, updated_customer)
 
 
+@router.post(
+    "/batch/assign",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("customer:assign"))],
+    summary="批量移交客户",
+    description="批量移交客户（单次上限 50 条），按条安全隔离执行并返回逐条回执与锁定合同跳过明细。",
+)
+def batch_assign_customers(
+    request: CustomerBatchAssignRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_customer_batch_assign(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
+@router.post(
+    "/batch/return-to-pool",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("customer:return"))],
+    summary="批量退回公海",
+    description="批量将客户退回公海池（单次上限 50 条），按条校验权限与版本并返回逐条回执。",
+)
+def batch_return_customers_to_pool(
+    request: CustomerBatchReturnRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_customer_batch_return(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
+@router.post(
+    "/batch/claim",
+    response_model=CommandExecutionResponse,
+    dependencies=[Depends(require_permission("customer:claim"))],
+    summary="公海客户批量领取",
+    description="批量领取公海客户至当前用户名下（单次上限 50 条），按条防重与版本校验。",
+)
+def batch_claim_customers(
+    request: CustomerBatchClaimRequest,
+    team_id: int = _team_dependency,
+    current_user: User = _user_dependency,
+    db: Session = _db_dependency,
+    operation_id: str | None = Header(None, alias="X-Operation-Id"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    correlation_id: str | None = Header(None, alias="X-Correlation-Id"),
+) -> object:
+    return execute_customer_batch_claim(
+        db,
+        team_id=team_id,
+        current_user=current_user,
+        request=request,
+        operation_id=operation_id,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_id,
+    )
+
+
 @router.get(
     "/{customer_id}", response_model=CustomerDetailResponse, summary="获取客户详情",
     description="返回客户信息及其所有联系人列表",
@@ -2578,28 +2704,7 @@ def get_customer(
                 'is_active': procurement_method.is_active
             }
     
-    industry_info = None
-    if customer.industry:
-        from app.crud.industry import industry_crud
-
-        # 从 crm_industries 表获取行业信息(含父行业)
-        industry = industry_crud.get_by_code_with_parent(db, customer.industry)
-        if industry:
-            # 构建完整路径:一级行业/二级行业
-            if industry.level == 2 and industry.parent:
-                full_name = f"{industry.parent.name}/{industry.name}"
-                parent_code = industry.parent.code
-            else:
-                full_name = cast("str", industry.name)
-                parent_code = None
-
-            industry_info = {
-                'code': industry.code,
-                'name': full_name,
-                'primary_code': parent_code,
-                'primary_name': industry.parent.name if industry.parent else None,
-                'secondary_name': industry.name if industry.level == 2 else None
-            }
+    industry_info = _build_customer_industry_info(db, customer.industry)
     
     permission_codes = _user_permission_codes(db, current_user.id, team_id)
     include_opportunity, include_contract, include_payment = _customer_metric_visibility(
@@ -3264,7 +3369,11 @@ def get_public_customers(
         items=cast(
             "list[CustomerResponse]",
             _build_customer_list_responses(
-                db, customers, team_id, permission_codes=permission_codes
+                db,
+                customers,
+                team_id,
+                permission_codes=permission_codes,
+                current_user_id=str(current_user.id),
             ),
         ),
         total=total,

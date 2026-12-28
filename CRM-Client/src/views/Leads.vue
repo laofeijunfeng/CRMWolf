@@ -21,8 +21,8 @@ import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, ArrowRightLeft, CircleCheck, XCircle, Trash2, Pencil, UserPlus, Phone } from 'lucide-vue-next'
-import { DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TextareaField, TopBarTabs } from '@/components/crmwolf'
-import type { MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
+import { BatchActionBar, DataTable, InlineEditCell, MobileMonogram, MobileStatusDot, PersonAvatar, SelectField, TableRowActions, TextareaField, TopBarTabs } from '@/components/crmwolf'
+import type { BatchActionBarItem, InlineEditOption, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
 import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
@@ -41,8 +41,12 @@ import { formatProductIntentName } from '@/utils/productIntent'
 import LeadFormDialog from '@/components/LeadFormDialog.vue'
 import LeadConvertDialog from '@/components/LeadConvertDialog.vue'
 import LeadDetailSheet from '@/components/panels/LeadDetailSheet.vue'
+import LeadBatchAssignDialog from '@/components/dialogs/LeadBatchAssignDialog.vue'
+import BatchConfirmReceiptDialog from '@/components/dialogs/BatchConfirmReceiptDialog.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { leadApi, type Lead, type LeadDetail, type LeadListParams, type LeadOwnerFilterOption, type LeadExportTab } from '@/api/lead'
+import { leadApi, type Lead, type LeadDetail, type LeadListParams, type LeadOwnerFilterOption, type LeadExportTab, type LeadUpdate } from '@/api/lead'
+import { useProductCatalog } from '@/composables/useProductCatalog'
+import { BATCH_ACTION_MAX_ITEMS } from '@/schemas/batchAction'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
@@ -83,9 +87,17 @@ const userOptions = ref<TeamMemberResponse[]>([])
 const ownerSelectOptions = computed(() => userOptions.value.map((user) => ({ value: String(user.id), label: user.name })))
 const ownerFilterOptions = ref<LeadOwnerFilterOption[]>([])
 const {
+  formOptions: sourceFormOptions,
   filterSelectOptions: sourceFilterSelectOptions,
+  loadFormOptions: loadSourceFormOptions,
   loadFilterOptions: loadSourceFilterOptions,
+  ensureOption: ensureSourceOption,
 } = useAcquisitionSourceOptions()
+const productCatalog = useProductCatalog()
+const selectedLeadIds = ref<(string | number)[]>([])
+const batchAssignDialogOpen = ref(false)
+const batchReturnDialogOpen = ref(false)
+const batchClaimDialogOpen = ref(false)
 
 // LeadDetailSheet 状态
 const sheetVisible = ref(false)
@@ -134,6 +146,10 @@ const leadStatusOptions = [
   { value: 1, label: '跟进中' },
   { value: 3, label: '无效' }
 ]
+const leadInlineStatusOptions: readonly InlineEditOption[] = [
+  { value: 0, label: '新建' },
+  { value: 1, label: '跟进中' },
+]
 const companyScaleOptions = [
   { value: '1-50人', label: '1-50人' },
   { value: '51-200人', label: '51-200人' },
@@ -162,19 +178,19 @@ const fields = computed<ListFieldDefinition[]>(() => {
       label: '来源',
       type: 'enum',
       options: sourceFilterSelectOptions.value,
-      column: { width: '108px' },
+      column: { width: '112px', inlineEditable: true },
       filter: true,
       sort: true,
       summary: { kind: 'enum', defaultMetric: 'none' },
     },
-    { key: 'product_name', label: '产品', type: 'text', column: { width: '120px' }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
-    { key: 'city', label: '城市', type: 'text', column: false, filter: true, sort: true, export: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'product_name', label: '产品', type: 'text', column: { width: '132px', inlineEditable: true }, filter: true, sort: true, summary: { kind: 'text', defaultMetric: 'none' } },
+    { key: 'city', label: '城市', type: 'text', column: { width: '104px', inlineEditable: true }, filter: true, sort: true, export: true, summary: { kind: 'text', defaultMetric: 'none' } },
     {
       key: 'company_scale',
       label: '规模',
       type: 'enum',
       options: companyScaleOptions,
-      column: false,
+      column: { width: '112px', inlineEditable: true },
       filter: true,
       sort: true,
       export: true,
@@ -185,7 +201,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       label: '状态',
       type: 'enum',
       options: leadStatusOptions,
-      column: { align: 'center', width: '108px' },
+      column: { align: 'center', width: '108px', inlineEditable: true },
       filter: true,
       sort: true,
       summary: { kind: 'enum', defaultMetric: 'none' },
@@ -276,6 +292,7 @@ const canAssignLead = computed(() => permissionStore.hasPermission('lead:assign'
 const canReturnLead = computed(() => permissionStore.hasPermission('lead:return'))
 const canConvertLead = computed(() => permissionStore.hasPermission('lead:convert'))
 const canAccessPublic = computed(() => permissionStore.hasAnyPermission(['lead:view:own', 'lead:view:all']))
+const canViewProducts = computed(() => permissionStore.hasPermission('product:view'))
 
 // 行级权限检查函数
 const canEditRow = (row: Lead): boolean => {
@@ -307,6 +324,184 @@ const canConvertRow = (row: Lead): boolean => {
   return false
 }
 
+const selectedLeads = computed<Lead[]>(() => {
+  const selectedSet = new Set(selectedLeadIds.value.map(String))
+  return tableData.value.filter((item) => selectedSet.has(String(item.id)))
+})
+
+const clearSelectedLeads = (): void => {
+  selectedLeadIds.value = []
+}
+
+const getLeadSelectDisabledReason = (row: Lead): string | undefined => {
+  if (activeTab.value === 'public') {
+    if (!canClaimLead.value) return '当前无公海线索领取权限'
+    if (row.owner_id !== undefined && row.owner_id !== null && String(row.owner_id).trim() !== '') {
+      return '该线索已有负责人，无法领取'
+    }
+    if (row.status === 2 || row.status === 3) return '已转化或无效线索不支持批量流转'
+    return undefined
+  }
+  if (row.status === 2 || row.status === 3) return '已转化或无效线索不支持批量流转'
+  if (!canAssignLead.value && !canReturnRow(row)) return '当前无该记录的批量操作权限'
+  return undefined
+}
+
+const leadBatchBarActions = computed<BatchActionBarItem[]>(() => {
+  if (activeTab.value === 'public') {
+    return canClaimLead.value
+      ? [{ key: 'claim', label: '批量领取', variant: 'primary' }]
+      : []
+  }
+  const items: BatchActionBarItem[] = []
+  if (canAssignLead.value) {
+    items.push({ key: 'assign', label: '批量分配', variant: 'primary' })
+  }
+  if (canReturnLead.value) {
+    items.push({ key: 'return', label: '批量退回公海', variant: items.length === 0 ? 'primary' : 'secondary' })
+  }
+  return items
+})
+
+const handleLeadBatchAction = (key: string): void => {
+  if (selectedLeads.value.length === 0) return
+  if (key === 'assign') {
+    batchAssignDialogOpen.value = true
+  } else if (key === 'return') {
+    batchReturnDialogOpen.value = true
+  } else if (key === 'claim') {
+    batchClaimDialogOpen.value = true
+  }
+}
+
+const handleLeadBatchCompleted = async (): Promise<void> => {
+  clearSelectedLeads()
+  await refreshLeadListAfterMutation('批量操作')
+}
+
+const handleLeadSelectionLimitExceeded = (): void => {
+  toast.warning('单次批量操作上限 50 条，请分批处理')
+}
+
+const getLeadGeneralInlineGuard = (row: Lead): { editable: boolean; locked: boolean; reason: string } => {
+  if (activeTab.value === 'public') {
+    return { editable: false, locked: false, reason: '公海线索请先领取后再编辑' }
+  }
+  if (!canEditRow(row)) {
+    return { editable: false, locked: false, reason: '仅线索负责人或管理员可编辑' }
+  }
+  return { editable: true, locked: false, reason: '' }
+}
+
+const getLeadStatusInlineGuard = (row: Lead): { editable: boolean; locked: boolean; reason: string } => {
+  if (activeTab.value === 'public') {
+    return { editable: false, locked: false, reason: '公海线索请先领取后再编辑' }
+  }
+  if (row.status === 2) {
+    return { editable: false, locked: true, reason: '已转化线索不支持直接修改状态' }
+  }
+  if (row.status === 3) {
+    return { editable: false, locked: true, reason: '无效线索不支持直接修改状态' }
+  }
+  if (!canEditRow(row)) {
+    return { editable: false, locked: false, reason: '仅线索负责人或管理员可编辑' }
+  }
+  return { editable: true, locked: false, reason: '' }
+}
+
+const getLeadProductInlineGuard = (row: Lead): { editable: boolean; locked: boolean; reason: string } => {
+  if (activeTab.value === 'public') {
+    return { editable: false, locked: false, reason: '公海线索请先领取后再编辑' }
+  }
+  if (!canEditRow(row)) {
+    return { editable: false, locked: false, reason: '仅线索负责人或管理员可编辑' }
+  }
+  if (!canViewProducts.value || productCatalog.forbidden.value) {
+    return { editable: false, locked: true, reason: '当前无产品查看权限，无法行内修改意向产品' }
+  }
+  return { editable: true, locked: false, reason: '' }
+}
+
+const prepareLeadSourceOptions = async (row: Lead): Promise<void> => {
+  if (sourceFormOptions.value.length === 0) {
+    await loadSourceFormOptions()
+  }
+  ensureSourceOption(row.source_info)
+}
+
+const getLeadSourceOptions = (row: Lead): InlineEditOption[] => {
+  const items: InlineEditOption[] = sourceFormOptions.value.map((option) => ({
+    value: option.public_id,
+    label: option.name,
+    inactive: !option.is_active,
+  }))
+  const currentSource = row.source_info
+  if (
+    currentSource !== undefined
+    && currentSource !== null
+    && currentSource.public_id !== ''
+    && !items.some((item) => String(item.value) === currentSource.public_id)
+  ) {
+    items.push({
+      value: currentSource.public_id,
+      label: currentSource.name,
+      inactive: !currentSource.is_active,
+    })
+  }
+  return items
+}
+
+const prepareLeadProductOptions = async (): Promise<void> => {
+  if (canViewProducts.value && productCatalog.products.value.length === 0 && !productCatalog.forbidden.value) {
+    await productCatalog.load()
+  }
+}
+
+const getLeadProductOptions = (row: Lead): InlineEditOption[] => {
+  const options = productCatalog.optionsFor(row.product_public_id).map((product) => ({
+    value: product.public_id,
+    label: product.name,
+    inactive: !product.is_active,
+  }))
+  const currentProductId = row.product_public_id
+  const currentProductName = row.product_name
+  if (
+    currentProductId !== undefined
+    && currentProductId !== null
+    && currentProductId !== ''
+    && currentProductName !== undefined
+    && currentProductName !== null
+    && currentProductName !== ''
+    && !options.some((item) => String(item.value) === currentProductId)
+  ) {
+    options.push({
+      value: currentProductId,
+      label: currentProductName,
+      inactive: true,
+    })
+  }
+  return options
+}
+
+const handleInlineUpdateLead = async (row: Lead, patch: LeadUpdate): Promise<void> => {
+  const updated = await leadApi.updateLead(row.id, {
+    ...patch,
+    expected_version: row.version,
+  })
+  const index = tableData.value.findIndex((item) => item.id === row.id)
+  if (index >= 0) {
+    const current = tableData.value[index]
+    if (current !== undefined) {
+      tableData.value[index] = {
+        ...current,
+        ...updated,
+        ...(updated.owner_info !== undefined ? { owner_info: updated.owner_info } : {}),
+      }
+    }
+  }
+  void listSummary.refresh({ force: true })
+}
+
 // ==================== Methods ====================
 const fetchLeadList = async (options?: { append?: boolean }): Promise<boolean> => {
   const append = options?.append === true
@@ -336,6 +531,10 @@ const fetchLeadList = async (options?: { append?: boolean }): Promise<boolean> =
       tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
     } else {
       tableData.value = normalized.items
+      if (selectedLeadIds.value.length > 0) {
+        const visibleIds = new Set(normalized.items.map((item) => String(item.id)))
+        selectedLeadIds.value = selectedLeadIds.value.filter((id) => visibleIds.has(String(id)))
+      }
     }
     pagination.total = normalized.total
     return true
@@ -396,6 +595,7 @@ const columnPreferenceMode = computed<'default' | 'custom'>(() =>
 )
 
 const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> => {
+  clearSelectedLeads()
   activeFilters.value = filters
   pagination.current = 1
   await customFilterViews.updateActiveCustomViewConfig()
@@ -404,6 +604,7 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
 }
 
 const handleReset = (): void => {
+  clearSelectedLeads()
   activeFilters.value = []
   pagination.current = 1
   void listSummary.refresh()
@@ -411,6 +612,7 @@ const handleReset = (): void => {
 }
 
 const handleSearchApply = (value: string): void => {
+  clearSelectedLeads()
   search.value = value.trim()
   pagination.current = 1
   void listSummary.refresh()
@@ -418,6 +620,7 @@ const handleSearchApply = (value: string): void => {
 }
 
 const handleSearchClear = (): void => {
+  clearSelectedLeads()
   search.value = ''
   pagination.current = 1
   void listSummary.refresh()
@@ -425,6 +628,7 @@ const handleSearchClear = (): void => {
 }
 
 const handleSortApply = (sorts: ListSortCondition[]): void => {
+  clearSelectedLeads()
   activeSorts.value = sorts
   pagination.current = 1
   void customFilterViews.updateActiveCustomViewConfig()
@@ -432,6 +636,7 @@ const handleSortApply = (sorts: ListSortCondition[]): void => {
 }
 
 const handleSortReset = (): void => {
+  clearSelectedLeads()
   activeSorts.value = []
   pagination.current = 1
   void customFilterViews.updateActiveCustomViewConfig()
@@ -468,11 +673,13 @@ const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => 
 }
 
 const handlePageChange = (page: number): void => {
+  clearSelectedLeads()
   pagination.current = page
   fetchLeadList()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
+  clearSelectedLeads()
   pagination.pageSize = pageSize
   pagination.current = 1
   fetchLeadList()
@@ -769,6 +976,7 @@ const handleTabChange = (key: string): void => {
 // Watch activeTab changes from headerStore
 watchEffect(() => {
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
+    clearSelectedLeads()
     pagination.current = 1
     if (customFilterViews.consumeFailedViewApply(headerStore.activeTab)) {
       headerStore.activeTab = activeTab.value
@@ -868,6 +1076,14 @@ watchEffect(() => {
       :mobile-summary-metrics="mobileSummaryMetrics"
       @summary-retry="void listSummary.retry()"
       @summary-change="handleSummaryChange"
+      selectable
+      v-model:selected-row-keys="selectedLeadIds"
+      :get-row-selectable="(row) => !getLeadSelectDisabledReason(row)"
+      :get-row-select-disabled-reason="getLeadSelectDisabledReason"
+      :max-selected-count="BATCH_ACTION_MAX_ITEMS"
+      selection-scope-hint="仅限当前页勾选，单次批量上限 50 条"
+      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
+      @selection-limit-exceeded="handleLeadSelectionLimitExceeded"
     >
       <template #toolbarLeft>
         <TopBarTabs
@@ -888,6 +1104,15 @@ watchEffect(() => {
           <Plus class="size-3.5" aria-hidden="true" />
           新增线索
         </Button>
+      </template>
+      <template #batch-bar>
+        <BatchActionBar
+          :selected-count="selectedLeads.length"
+          entity-label="条线索"
+          :actions="leadBatchBarActions"
+          @action="handleLeadBatchAction"
+          @clear="clearSelectedLeads"
+        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
@@ -963,39 +1188,103 @@ watchEffect(() => {
         <span v-else class="text-muted-foreground">-</span>
       </template>
 
-      <!-- 来源 -->
+      <!-- 来源（行内即改） -->
       <template #cell-source="{ row }">
-        <StatusBadge
-          v-if="getAcquisitionSourceDisplayName(row, '')"
-          :status="getAcquisitionSourceDisplayName(row, '')"
-          type="source"
-        />
-        <span v-else class="text-muted-foreground">-</span>
+        <InlineEditCell
+          type="select"
+          field-label="来源"
+          :model-value="row.source_info?.public_id ?? ''"
+          :options="getLeadSourceOptions(row)"
+          :on-prepare="() => prepareLeadSourceOptions(row)"
+          :editable="getLeadGeneralInlineGuard(row).editable"
+          :locked="getLeadGeneralInlineGuard(row).locked"
+          :disabled-reason="getLeadGeneralInlineGuard(row).reason"
+          :test-id="`lead-inline-source-${row.id}`"
+          :on-save="(val) => handleInlineUpdateLead(row, { source_public_id: String(val) })"
+        >
+          <StatusBadge
+            v-if="getAcquisitionSourceDisplayName(row, '')"
+            :status="getAcquisitionSourceDisplayName(row, '')"
+            type="source"
+          />
+          <span v-else class="text-muted-foreground">-</span>
+        </InlineEditCell>
       </template>
 
-      <!-- 产品 -->
+      <!-- 产品（行内即改，无 product:view 时锁定） -->
       <template #cell-product_name="{ row }">
-        {{ formatProductIntentName(row) }}
+        <InlineEditCell
+          type="select"
+          field-label="意向产品"
+          :model-value="row.product_public_id ?? ''"
+          :options="getLeadProductOptions(row)"
+          :on-prepare="prepareLeadProductOptions"
+          :editable="getLeadProductInlineGuard(row).editable"
+          :locked="getLeadProductInlineGuard(row).locked"
+          :disabled-reason="getLeadProductInlineGuard(row).reason"
+          :test-id="`lead-inline-product_name-${row.id}`"
+          :on-save="(val) => handleInlineUpdateLead(row, { product_public_id: String(val) })"
+        >
+          <span>{{ formatProductIntentName(row) }}</span>
+        </InlineEditCell>
       </template>
 
-      <!-- 城市 -->
+      <!-- 城市（行内即改） -->
       <template #cell-city="{ row }">
-        {{ row.city || '-' }}
+        <InlineEditCell
+          type="text"
+          field-label="所在城市"
+          :model-value="row.city"
+          :required="true"
+          empty-error-message="所在城市不能为空"
+          :editable="getLeadGeneralInlineGuard(row).editable"
+          :locked="getLeadGeneralInlineGuard(row).locked"
+          :disabled-reason="getLeadGeneralInlineGuard(row).reason"
+          :test-id="`lead-inline-city-${row.id}`"
+          :on-save="(val) => handleInlineUpdateLead(row, { city: String(val) })"
+        >
+          <span>{{ row.city || '-' }}</span>
+        </InlineEditCell>
       </template>
 
-      <!-- 规模 -->
+      <!-- 规模（行内即改） -->
       <template #cell-company_scale="{ row }">
-        <StatusBadge
-          v-if="row.company_scale"
-          :status="row.company_scale"
-          type="companyScale"
-        />
-        <span v-else class="text-muted-foreground">-</span>
+        <InlineEditCell
+          type="select"
+          field-label="公司规模"
+          :model-value="row.company_scale ?? ''"
+          :options="companyScaleOptions"
+          :editable="getLeadGeneralInlineGuard(row).editable"
+          :locked="getLeadGeneralInlineGuard(row).locked"
+          :disabled-reason="getLeadGeneralInlineGuard(row).reason"
+          :test-id="`lead-inline-company_scale-${row.id}`"
+          :on-save="(val) => handleInlineUpdateLead(row, { company_scale: String(val) })"
+        >
+          <StatusBadge
+            v-if="row.company_scale"
+            :status="row.company_scale"
+            type="companyScale"
+          />
+          <span v-else class="text-muted-foreground">-</span>
+        </InlineEditCell>
       </template>
 
-      <!-- 状态 -->
+      <!-- 状态（行内即改仅限 新建 ↔ 跟进中；已转化/无效锁定） -->
       <template #cell-status="{ row }">
-        <StatusBadge :status="mapLeadStatus(row.status)" type="lead" />
+        <InlineEditCell
+          type="select"
+          align="center"
+          field-label="线索状态"
+          :model-value="row.status"
+          :options="leadInlineStatusOptions"
+          :editable="getLeadStatusInlineGuard(row).editable"
+          :locked="getLeadStatusInlineGuard(row).locked"
+          :disabled-reason="getLeadStatusInlineGuard(row).reason"
+          :test-id="`lead-inline-status-${row.id}`"
+          :on-save="(val) => handleInlineUpdateLead(row, { status: Number(val) })"
+        >
+          <StatusBadge :status="mapLeadStatus(row.status)" type="lead" />
+        </InlineEditCell>
       </template>
 
       <!-- 负责人（含创建时间） -->
@@ -1095,6 +1384,43 @@ watchEffect(() => {
       v-model:open="showConvertDialog"
       :lead-id="convertLeadId"
       @success="handleLeadMutationSuccess('线索转化')"
+    />
+
+    <!-- 批量分配线索弹窗 -->
+    <LeadBatchAssignDialog
+      v-model:open="batchAssignDialogOpen"
+      :leads="selectedLeads"
+      @completed="handleLeadBatchCompleted"
+    />
+
+    <!-- 批量退回公海弹窗 -->
+    <BatchConfirmReceiptDialog
+      v-model:open="batchReturnDialogOpen"
+      :title="`批量退回 ${selectedLeads.length} 条线索到公海`"
+      description="退回后线索将清除负责人并恢复为新建状态，已转化或无权限线索将被安全跳过。"
+      confirm-label="确认批量退回"
+      success-summary-text="线索已退回公海"
+      unit="条"
+      :item-names="selectedLeads.map((item) => item.lead_name)"
+      :execute-command="(options) => leadApi.batchReturnLeads({
+        items: selectedLeads.map((item) => ({ id: item.id, expected_version: item.version })),
+      }, options)"
+      @completed="handleLeadBatchCompleted"
+    />
+
+    <!-- 公海线索批量领取弹窗 -->
+    <BatchConfirmReceiptDialog
+      v-model:open="batchClaimDialogOpen"
+      :title="`批量领取 ${selectedLeads.length} 条公海线索`"
+      description="领取后线索将归属至当前账号名下并进入跟进中；已被他人抢领的线索将安全跳过。"
+      confirm-label="确认批量领取"
+      success-summary-text="线索已领取到名下"
+      unit="条"
+      :item-names="selectedLeads.map((item) => item.lead_name)"
+      :execute-command="(options) => leadApi.batchClaimLeads({
+        items: selectedLeads.map((item) => ({ id: item.id, expected_version: item.version })),
+      }, options)"
+      @completed="handleLeadBatchCompleted"
     />
   </div>
 </template>

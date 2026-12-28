@@ -5,6 +5,7 @@ import type { ColumnSummaryStats, ListSummaryResponse } from '@/api/listSummary'
 import type { SummaryMetric } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   formatSummaryMetricValue,
   getAvailableSummaryMetrics,
@@ -26,10 +27,12 @@ interface Props {
   summaryPreferences: Record<string, SummaryMetric>
   total: number
   unit?: string | undefined
+  selectedRows?: readonly Record<string, unknown>[] | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   unit: '条',
+  selectedRows: () => [],
 })
 
 const emit = defineEmits<{
@@ -43,6 +46,72 @@ const isErrorState = computed(() => props.error !== null && props.error !== '')
 const isSkeletonState = computed(() => props.loading && props.summaryData === null && !isErrorState.value)
 const isRefreshing = computed(() => props.loading && props.summaryData !== null)
 const displayTotal = computed(() => props.summaryData?.total ?? props.total)
+const selectedRowCount = computed(() => props.selectedRows?.length ?? 0)
+const isSelectionMode = computed(() => selectedRowCount.value > 0)
+
+function extractSelectedCellValue(row: Record<string, unknown>, col: DataTableColumn, summary: DataTableColumnSummary): unknown {
+  if (row[col.key] !== undefined) return row[col.key]
+  if (summary.apiKey !== col.key && row[summary.apiKey] !== undefined) return row[summary.apiKey]
+  return null
+}
+
+function computeSelectedColumnStats(
+  rows: readonly Record<string, unknown>[],
+  col: DataTableColumn,
+  summary: DataTableColumnSummary,
+): ColumnSummaryStats {
+  const kind = summary.kind
+  if (kind === 'currency' || kind === 'number' || kind === 'percent') {
+    let sum = 0
+    let min = Number.POSITIVE_INFINITY
+    let max = Number.NEGATIVE_INFINITY
+    let filled = 0
+    let empty = 0
+    for (const row of rows) {
+      const raw = extractSelectedCellValue(row, col, summary)
+      const num =
+        typeof raw === 'number'
+          ? raw
+          : typeof raw === 'string' && raw.trim() !== ''
+            ? Number(raw)
+            : Number.NaN
+      if (Number.isFinite(num)) {
+        sum += num
+        if (num < min) min = num
+        if (num > max) max = num
+        filled += 1
+      } else {
+        empty += 1
+      }
+    }
+    return {
+      kind,
+      sum: filled > 0 ? sum : null,
+      avg: filled > 0 ? sum / filled : null,
+      max: filled > 0 ? max : null,
+      min: filled > 0 ? min : null,
+      empty_count: empty,
+      filled_count: filled,
+    }
+  }
+  let filled = 0
+  let empty = 0
+  for (const row of rows) {
+    const raw = extractSelectedCellValue(row, col, summary)
+    const hasValue = raw !== null && raw !== undefined && String(raw).trim() !== ''
+    if (hasValue) filled += 1
+    else empty += 1
+  }
+  return {
+    kind,
+    sum: null,
+    avg: null,
+    max: null,
+    min: null,
+    empty_count: empty,
+    filled_count: filled,
+  }
+}
 const errorColspan = computed(() => Math.max(props.columns.length, 1))
 const errorStickyLeft = computed(() => (props.selectable ? '44px' : '0px'))
 
@@ -72,9 +141,11 @@ interface ResolvedSummaryColumn {
   index: number
   summary: DataTableColumnSummary | undefined
   stats: ColumnSummaryStats | null
+  selectedStats: ColumnSummaryStats | null
   activeMetric: SummaryMetric
   activePrefix: string
   activeFormattedValue: string
+  selectedFormattedValue: string
   currencyHighlight: boolean
   warningHighlight: boolean
   options: ResolvedMetricOption[]
@@ -83,10 +154,12 @@ interface ResolvedSummaryColumn {
 const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
   props.columns.map((col, index) => {
     const summary = col.summary
-    const stats =
+    const isHiddenByPerm =
       summary !== undefined
       && props.summaryData !== null
-      && !props.summaryData.hidden_columns.includes(summary.apiKey)
+      && props.summaryData.hidden_columns.includes(summary.apiKey)
+    const stats =
+      summary !== undefined && props.summaryData !== null && !isHiddenByPerm
         ? (props.summaryData.columns[summary.apiKey] ?? null)
         : null
 
@@ -96,14 +169,20 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
         index,
         summary,
         stats: null,
+        selectedStats: null,
         activeMetric: 'none',
         activePrefix: '',
         activeFormattedValue: '',
+        selectedFormattedValue: '',
         currencyHighlight: false,
         warningHighlight: false,
         options: [],
       }
     }
+
+    const selectedStats = isSelectionMode.value
+      ? computeSelectedColumnStats(props.selectedRows, col, summary)
+      : null
 
     const activeMetric =
       props.summaryPreferences[col.key]
@@ -118,7 +197,7 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
 
     const warningHighlight =
       activeMetric === 'empty_count'
-      && stats.empty_count > 0
+      && (selectedStats ?? stats).empty_count > 0
       && summary.warnWhenEmpty !== false
 
     const options = getAvailableSummaryMetrics(stats.kind)
@@ -134,15 +213,28 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
       index,
       summary,
       stats,
+      selectedStats,
       activeMetric,
       activePrefix: SUMMARY_METRIC_PREFIXES[activeMetric],
       activeFormattedValue: formatSummaryMetricValue(stats, activeMetric, { unit: summary.unit }),
+      selectedFormattedValue: selectedStats
+        ? formatSummaryMetricValue(selectedStats, activeMetric, { unit: summary.unit })
+        : '',
       currencyHighlight,
       warningHighlight,
       options,
     }
   }),
 )
+
+const primaryFullComparison = computed<string>(() => {
+  if (!isSelectionMode.value) return ''
+  const candidate = resolvedColumns.value.find(
+    (item) => item.index > 0 && item.summary?.kind === 'currency' && item.stats !== null && item.stats.sum !== null,
+  )
+  if (!candidate || !candidate.stats) return ''
+  return formatSummaryMetricValue(candidate.stats, 'sum', { compact: true })
+})
 
 function getAlignClass(align?: 'left' | 'center' | 'right'): string {
   switch (align) {
@@ -219,7 +311,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 <template>
   <tfoot
     class="data-table-summary-footer"
-    :class="{ 'is-refreshing': isRefreshing }"
+    :class="{ 'is-refreshing': isRefreshing, 'is-selection-mode': isSelectionMode }"
     data-testid="data-table-summary-row"
   >
     <!-- Loading skeleton state (zero CLS, fixed 44px height) -->
@@ -300,20 +392,37 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
       <td
         v-if="selectable"
         class="data-table-summary-cell data-table-summary-selection-cell"
+        :class="{ '!bg-brand/5 !border-y-brand/25 first:!border-l-brand/25': isSelectionMode }"
         aria-hidden="true"
       />
       <td
         v-for="item in resolvedColumns"
         :key="item.col.key"
         class="data-table-summary-cell"
-        :class="getCellClasses(item.col, item.index)"
+        :class="[
+          getCellClasses(item.col, item.index),
+          isSelectionMode ? '!bg-brand/5 !border-y-brand/25 first:!border-l-brand/25 last:!border-r-brand/25' : '',
+        ]"
         :style="getCellStyle(item.col, item.index)"
       >
-        <!-- First visible column: dataset scope badge -->
+        <!-- First visible column: dataset scope badge / selected subtotal badge (4A) -->
         <div v-if="item.index === 0" class="summary-first-cell">
-          <span class="summary-brand-dot" aria-hidden="true" />
-          <strong class="summary-total-label">全部 {{ displayTotal }} {{ unit }}汇总</strong>
-          <span class="summary-page-hint">· 翻页不变</span>
+          <template v-if="isSelectionMode">
+            <span
+              class="inline-flex h-control-xs items-center rounded-pill bg-brand/15 px-space-2 text-caption font-semibold tabular-nums text-brand"
+              data-testid="data-table-selected-subtotal-badge"
+            >
+              已选 {{ selectedRowCount }} {{ unit }}小计
+            </span>
+            <span class="summary-page-hint">
+              · 全量 {{ displayTotal }} {{ unit }}<template v-if="primaryFullComparison"> {{ primaryFullComparison }}</template>
+            </span>
+          </template>
+          <template v-else>
+            <span class="summary-brand-dot" aria-hidden="true" />
+            <strong class="summary-total-label">全部 {{ displayTotal }} {{ unit }}汇总</strong>
+            <span class="summary-page-hint">· 翻页不变</span>
+          </template>
         </div>
 
         <!-- Subsequent columns -->
@@ -329,7 +438,38 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
             :open="openPopoverKey === item.col.key"
             @update:open="handlePopoverOpenChange(item.col.key, $event)"
           >
-            <PopoverTrigger as-child>
+            <TooltipProvider
+              v-if="isSelectionMode && item.activeMetric !== 'none'"
+              :delay-duration="150"
+            >
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <PopoverTrigger as-child>
+                    <button
+                      type="button"
+                      class="summary-metric-trigger !text-brand"
+                      :class="{
+                        'summary-metric-trigger--currency': item.currencyHighlight,
+                        'summary-metric-trigger--warning': item.warningHighlight,
+                        'is-open': openPopoverKey === item.col.key,
+                      }"
+                      :data-testid="`summary-cell-${item.col.key}`"
+                      :aria-label="`${item.col.title}已选小计与全量对照`"
+                    >
+                      <span class="summary-metric-prefix !text-brand/85">{{ item.activePrefix }}</span>
+                      <span class="summary-metric-value !font-semibold !text-brand">{{ item.selectedFormattedValue }}</span>
+                      <ChevronDown class="summary-metric-chevron" aria-hidden="true" />
+                    </button>
+                  </PopoverTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="top" class="flex flex-col gap-0.5 tabular-nums">
+                  <div>已选 {{ selectedRowCount }} {{ unit }}（{{ item.activePrefix }}）：{{ item.selectedFormattedValue }}</div>
+                  <div>全量 {{ displayTotal }} {{ unit }}（{{ item.activePrefix }}）：{{ item.activeFormattedValue }}</div>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+
+            <PopoverTrigger v-else as-child>
               <button
                 type="button"
                 class="summary-metric-trigger"
@@ -341,7 +481,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
                 }"
                 :data-testid="`summary-cell-${item.col.key}`"
                 :aria-label="`${item.col.title}汇总设置`"
-                :title="item.activeMetric === 'none' ? undefined : `${item.col.title}：${item.activePrefix}${item.activeFormattedValue}`"
               >
                 <template v-if="item.activeMetric === 'none'">
                   <span class="summary-metric-none-dash">—</span>
@@ -357,7 +496,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
                 </template>
               </button>
             </PopoverTrigger>
-
             <PopoverContent
               side="top"
               :align="getPopoverAlign(item.col.align)"
@@ -403,9 +541,12 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
       <td
         v-if="hasDesktopRowActions"
         class="data-table-summary-cell data-table-summary-actions-cell"
-        :class="{ 'has-shadow': showRightShadow }"
+        :class="[
+          { 'has-shadow': showRightShadow },
+          isSelectionMode ? '!bg-brand/5 !border-y-brand/25 last:!border-r-brand/25' : '',
+        ]"
       >
-        <span class="summary-actions-hint">点列切换</span>
+        <span class="summary-actions-hint">{{ isSelectionMode ? '含汇总' : '点列切换' }}</span>
       </td>
     </tr>
   </tfoot>

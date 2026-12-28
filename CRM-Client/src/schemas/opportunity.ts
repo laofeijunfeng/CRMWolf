@@ -162,6 +162,7 @@ export const OpportunityListItemApiSchema = z.object({
   approval_phase: OpportunityApprovalPhaseSchema,
   created_time: z.string(),
   last_modified_time: z.string(),
+  version: z.number().int().nonnegative().optional().default(1),
   customer_name: OptionalStringFromNullableSchema,
   owner_info: OpportunityOwnerInfoSchema.optional(),
   contract_unavailable_reason: z.string().nullable().optional(),

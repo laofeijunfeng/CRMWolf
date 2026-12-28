@@ -21,6 +21,7 @@ from app.core.deps import (
     require_view_scope_user_id,
     user_can_view_customer,
 )
+from app.core.exceptions import ConflictException
 from app.core.list_export import (
     OPPORTUNITIES_LIST_EXPORT_CATALOG,
     create_list_export_file,
@@ -910,6 +911,8 @@ async def update_opportunity(
         updated_opportunity = opportunity_crud.update(
             db, db_opportunity, opportunity, operator_id=str(current_user.id),
         )
+    except ConflictException as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return OpportunityResponse(**_opportunity_response_dict(db, updated_opportunity, db_opportunity.team_id))

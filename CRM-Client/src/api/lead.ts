@@ -1,5 +1,12 @@
 import request from '@/utils/request'
-import { CommandExecutionResponseSchema, type CommandExecutionResponse, type CommandRequestOptions } from '@/api/command'
+import {
+  CommandExecutionResponseSchema,
+  createCommandRequestOptions,
+  parseCommandExecutionResponse,
+  type CommandExecutionResponse,
+  type CommandRequestOptions,
+} from '@/api/command'
+import type { BatchItemRef } from '@/schemas/batchAction'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
 import type { AcquisitionSourceInfo } from '@/schemas/acquisition-source'
 import type { PaginatedResponse } from '@/types/pagination'
@@ -78,6 +85,7 @@ export interface LeadUpdate {
   company_scale?: string
   product_public_id?: string
   status?: number
+  expected_version?: number | null
 }
 
 export interface LeadListParams {
@@ -204,6 +212,30 @@ export const leadApi = {
     // eslint-disable-next-line crmwolf/require-zod-schema
     return request.post<Lead>(`/v1/leads/${id}/return`)
   },
+  batchAssignLeads: (
+    data: { items: BatchItemRef[]; owner_id: string },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/leads/batch/assign', data, commandOptions).then(parseCommandExecutionResponse)
+  },
+
+  batchReturnLeads: (
+    data: { items: BatchItemRef[] },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/leads/batch/return', data, commandOptions).then(parseCommandExecutionResponse)
+  },
+
+  batchClaimLeads: (
+    data: { items: BatchItemRef[] },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/leads/batch/claim', data, commandOptions).then(parseCommandExecutionResponse)
+  },
+
 
   getFollowUps: (id: string, params?: { skip?: number; limit?: number }): Promise<LeadFollowUp[]> => {
     // eslint-disable-next-line crmwolf/require-zod-schema

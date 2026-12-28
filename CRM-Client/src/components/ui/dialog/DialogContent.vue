@@ -28,6 +28,10 @@ import {
 } from "reka-ui"
 import { cn, omitUndefined } from "@/lib/utils"
 
+
+defineOptions({
+  inheritAttrs: false,
+})
 type DialogSize = "sm" | "md" | "lg" | "xl" | "full"
 
 // 宽度只取 5 档 --dialog-w-*（D-5）；页面不再写 max-w-[Npx]。
@@ -61,7 +65,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
     />
     <!-- DialogContent: Modal 主体 z-[1000]（最高层级） -->
     <DialogContent
-      v-bind="omitUndefined(forwarded)"
+      v-bind="omitUndefined({ ...forwarded, ...$attrs })"
       :class="
         cn(
           'crm-dialog-content',

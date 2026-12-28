@@ -405,7 +405,8 @@ class CustomerResponse(BaseModel):
     id: str = Field(..., validation_alias="public_id", description="客户对外ID")
     public_id: str = Field(..., description="客户对外ID")
     account_name: str = Field(..., description="客户公司名称")
-    industry: str | None = Field(None, description="所属行业\uff08AI自动匹配\uff09")
+    industry: str | None = Field(None, description="所属行业（AI自动匹配）")
+    industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息")
     city: str = Field(..., description="所在城市")
     address: str | None = Field(None, description="公司地址")
     company_scale: str | None = Field(None, description="公司规模")
@@ -577,7 +578,6 @@ class CustomerDetailLicenseItem(CustomerLicenseItem):
 
 
 class CustomerListResponse(CustomerResponse, CustomerAnalysisFieldsMixin):
-    industry_info: CustomerIndustryInfo | None = Field(None, description="行业信息")
     licenses: list[CustomerLicenseItem] = Field(
         default_factory=list, description="每个产品的当前授权, 按紧急度排序"
     )
@@ -598,6 +598,10 @@ class CustomerListResponse(CustomerResponse, CustomerAnalysisFieldsMixin):
     derived_status_label: str | None = Field(None, description="派生客户状态中文标签")
     derived_stage_hint: str | None = Field(
         None, description="进行中旅程进展小字,如「新购 · 初期交流」;终态为空"
+    )
+    current_user_access_level: str | None = Field(
+        None,
+        description="当前用户在客户协作团队中的访问级别：VIEW / FOLLOW_UP / EDIT",
     )
 
 class CustomerIdentityCandidateResponse(BaseModel):
@@ -951,6 +955,75 @@ class CustomerAssignResponse(BaseModel):
     transferred_opportunities: int = Field(..., description="已同步移交的商机数量")
     transferred_contracts: int = Field(..., description="已同步移交的合同数量")
     message: str = Field(..., description="响应消息")
+
+
+from app.schemas.batch import BatchItemsRequestBase  # noqa: E402
+
+
+class CustomerBatchAssignRequest(BatchItemsRequestBase):
+    owner_id: str = Field(..., min_length=1, description="新负责人系统用户ID")
+    opportunity_transfer_scope: Literal["none", "following", "all"] | None = Field(
+        None,
+        description="兼容字段：none=仅客户，following=跟进中商机，all=全部商机",
+    )
+    transfer_scope: CustomerTransferScope | None = Field(
+        None,
+        description="移交范围：仅客户、同步移交跟进中商机与可转合同、同步移交全部商机与可转合同",
+    )
+    reason: str | None = Field(None, max_length=500, description="移交备注")
+    remark: str | None = Field(None, max_length=500, description="兼容字段：移交备注")
+
+    @field_validator("owner_id")
+    @classmethod
+    def owner_id_must_not_be_empty(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("负责人ID不能为空")
+        return trimmed
+
+    @field_validator("reason", "remark")
+    @classmethod
+    def normalize_optional_text(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        trimmed = v.strip()
+        return trimmed or None
+
+    def normalized_transfer_scope(self) -> tuple[str, CustomerTransferScope]:
+        if self.transfer_scope is not None:
+            mapping = {
+                CustomerTransferScope.CUSTOMER_ONLY: "none",
+                CustomerTransferScope.CUSTOMER_AND_OPPORTUNITIES: "following",
+                CustomerTransferScope.CUSTOMER_OPPORTUNITIES_AND_CONTRACTS: "all",
+            }
+            return mapping[self.transfer_scope], self.transfer_scope
+        legacy_scope = self.opportunity_transfer_scope or "none"
+        scope = {
+            "none": CustomerTransferScope.CUSTOMER_ONLY,
+            "following": CustomerTransferScope.CUSTOMER_AND_OPPORTUNITIES,
+            "all": CustomerTransferScope.CUSTOMER_OPPORTUNITIES_AND_CONTRACTS,
+        }[legacy_scope]
+        return legacy_scope, scope
+
+    def normalized_reason(self) -> str | None:
+        return self.reason or self.remark
+
+
+class CustomerBatchReturnRequest(BatchItemsRequestBase):
+    return_reason: ReturnReasonEnum = Field(..., description="退回公海原因（必填）")
+    detailed_reason: str | None = Field(None, max_length=500, description="详细原因说明（选填）")
+
+    @field_validator("detailed_reason")
+    @classmethod
+    def normalize_detailed_reason(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        trimmed = v.strip()
+        return trimmed or None
+
+
+class CustomerBatchClaimRequest(BatchItemsRequestBase):
+    pass
 
 
 class CustomerAssignmentPreviewResponse(BaseModel):

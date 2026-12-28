@@ -110,14 +110,17 @@ const handleViewAll = (): void => {
 
     <section aria-label="客户业务旅程概览">
       <header class="flex items-start justify-between gap-space-3 p-space-3">
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <h3 class="min-w-0 truncate text-body font-semibold text-foreground">
-              {{ customerName }}
-            </h3>
-          </TooltipTrigger>
-          <TooltipContent>{{ customerName }}</TooltipContent>
-        </Tooltip>
+        <div class="min-w-0">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <h3 class="min-w-0 truncate text-body font-semibold text-foreground">
+                {{ customerName }}
+              </h3>
+            </TooltipTrigger>
+            <TooltipContent>{{ customerName }}</TooltipContent>
+          </Tooltip>
+          <p class="mt-0.5 text-caption text-muted-foreground">状态由业务旅程自动派生，不可手动修改</p>
+        </div>
         <Badge
           v-if="loaded"
           variant="status"

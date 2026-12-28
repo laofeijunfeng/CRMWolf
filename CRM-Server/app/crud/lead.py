@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import and_, case, exists, func, or_
 from sqlalchemy.orm import Query, Session, selectinload
 
+from app.core.exceptions import ConflictException
 from app.core.list_query import (
     FilterCondition,
     ListQueryContext,
@@ -365,39 +366,60 @@ class LeadCRUD:
 
         return db_obj
 
+    def _lock_lead(self, db: Session, lead_id: int, team_id: int | None = None) -> Lead | None:
+        query = db.query(Lead).filter(Lead.id == lead_id)
+        if team_id is not None:
+            query = query.filter(Lead.team_id == team_id)
+        return query.populate_existing().with_for_update().first()
+
     def update(self, db: Session, db_obj: Lead, obj_in: LeadUpdate) -> Lead:
-        update_data = obj_in.model_dump(exclude_unset=True, exclude={"source_public_id", "source", "product_public_id"})
+        locked = self._lock_lead(db, db_obj.id, team_id=int(db_obj.team_id))
+        if locked is None:
+            raise ValueError("线索不存在")
+
+        if obj_in.expected_version is not None and locked.version != obj_in.expected_version:
+            raise ConflictException("该记录已被他人修改，请刷新后重试")
+
         fields_set = obj_in.model_fields_set
+        if "status" in fields_set and obj_in.status is not None:
+            if obj_in.status != locked.status and obj_in.status in (LeadStatus.CONVERTED, LeadStatus.INVALID):
+                raise ValueError("已转化或无效状态请通过专用操作流转")
+            if locked.status in (LeadStatus.CONVERTED, LeadStatus.INVALID) and obj_in.status != locked.status:
+                raise ValueError("已转化或无效线索不支持直接修改状态")
+        update_data = obj_in.model_dump(
+            exclude_unset=True,
+            exclude={"source_public_id", "source", "product_public_id", "expected_version"},
+        )
         if "source_public_id" in fields_set or "source" in fields_set:
             source_row = resolve_source_for_entity_write(
                 db,
-                db_obj.team_id,
+                locked.team_id,
                 source_public_id=obj_in.source_public_id if "source_public_id" in fields_set else None,
                 legacy_source=obj_in.source if "source" in fields_set else None,
-                current_source_id=db_obj.source_id,
+                current_source_id=locked.source_id,
                 required=True,
             )
             update_data["source_id"] = source_row.id
             update_data["source"] = source_row.name
-        
+
         for field, value in update_data.items():
-            setattr(db_obj, field, value)
+            setattr(locked, field, value)
 
         if "product_public_id" in fields_set:
-            product = self._resolve_product_for_write(db, db_obj.team_id, obj_in.product_public_id)
+            product = self._resolve_product_for_write(db, locked.team_id, obj_in.product_public_id)
             replace_product_links(
                 db,
-                team_id=db_obj.team_id,
+                team_id=locked.team_id,
                 link_cls=LeadProduct,
-                owner_id=db_obj.id,
+                owner_id=locked.id,
                 owner_fk="lead_id",
                 product=product,
             )
-        
-        db_obj.version += 1
+
+        locked.version += 1
         db.commit()
-        db.refresh(db_obj)
-        return db_obj
+        db.refresh(locked)
+        return locked
 
     def _resolve_product_for_write(
         self, db: Session, team_id: int, product_public_id: str | None
@@ -433,37 +455,88 @@ class LeadCRUD:
         db.commit()
         return obj
 
-    def assign(self, db: Session, lead_id: int, owner_id: str) -> Lead | None:
-        lead = db.query(Lead).filter(Lead.id == lead_id).first()
-        if lead:
-            lead.owner_id = owner_id
-            lead.status = LeadStatus.FOLLOWING
-            lead.version += 1
+    def assign(
+        self,
+        db: Session,
+        lead_id: int,
+        owner_id: str,
+        *,
+        team_id: int | None = None,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ) -> Lead | None:
+        lead = self._lock_lead(db, lead_id, team_id=team_id)
+        if not lead:
+            return None
+        if expected_version is not None and lead.version != expected_version:
+            raise ConflictException("该记录已被他人修改，请刷新后重试")
+        if lead.status in (LeadStatus.CONVERTED, LeadStatus.INVALID):
+            raise ValueError("已转化或无效线索不支持分配")
+        lead.owner_id = owner_id
+        lead.status = LeadStatus.FOLLOWING
+        lead.version += 1
+        if commit:
             db.commit()
             db.refresh(lead)
+        else:
+            db.flush()
         return lead
 
-    def claim(self, db: Session, lead_id: int, user_id: str, team_id: int) -> Lead | None:
-        lead = db.query(Lead).filter(Lead.id == lead_id).first()
-        if lead:
-            lead.owner_id = user_id
-            lead.status = LeadStatus.FOLLOWING
-            lead.version += 1
+    def claim(
+        self,
+        db: Session,
+        lead_id: int,
+        user_id: str,
+        team_id: int,
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ) -> Lead | None:
+        lead = self._lock_lead(db, lead_id, team_id=team_id)
+        if not lead:
+            return None
+        if expected_version is not None and lead.version != expected_version:
+            raise ConflictException("该记录已被他人修改，请刷新后重试")
+        if lead.status in (LeadStatus.CONVERTED, LeadStatus.INVALID):
+            raise ValueError("已转化或无效线索不支持领取")
+        if lead.owner_id is not None:
+            raise ValueError("该线索已被领取")
+        lead.owner_id = user_id
+        lead.status = LeadStatus.FOLLOWING
+        lead.version += 1
+        if commit:
             db.commit()
             db.refresh(lead)
-
+        else:
+            db.flush()
         return lead
 
-    def return_to_pool(self, db: Session, lead_id: int, team_id: int) -> Lead | None:
-        lead = db.query(Lead).filter(Lead.id == lead_id).first()
-        if lead:
-            lead.owner_id = None
-            lead.status = LeadStatus.NEW
-            lead.version += 1
+    def return_to_pool(
+        self,
+        db: Session,
+        lead_id: int,
+        team_id: int,
+        *,
+        expected_version: int | None = None,
+        commit: bool = True,
+    ) -> Lead | None:
+        lead = self._lock_lead(db, lead_id, team_id=team_id)
+        if not lead:
+            return None
+        if expected_version is not None and lead.version != expected_version:
+            raise ConflictException("该记录已被他人修改，请刷新后重试")
+        if lead.status in (LeadStatus.CONVERTED, LeadStatus.INVALID):
+            raise ValueError("已转化或无效线索不支持退回公海")
+        if lead.owner_id is None:
+            raise ValueError("该线索已在公海中")
+        lead.owner_id = None
+        lead.status = LeadStatus.NEW
+        lead.version += 1
+        if commit:
             db.commit()
             db.refresh(lead)
-
-        return lead
+        else:
+            db.flush()
         return lead
 
     def convert(self, db: Session, lead_id: int) -> Lead | None:

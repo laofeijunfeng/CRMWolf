@@ -41,6 +41,7 @@
 | DataTableExportDialog | crmwolf | candidate | 表格导出 | — | 待补 |
 | DataTableSummaryRow | crmwolf | candidate | 表格底部全量汇总行（吸底 + 点击列切换指标） | — | 待补 |
 | MobileListSummaryBar | crmwolf | candidate | 移动端列表顶部全量汇总条 | — | 待补 |
+| InlineEditCell、BatchActionBar | crmwolf | candidate | 桌面端安全白名单行内即改单元格；底部居中悬浮深色胶囊批量操作栏 | — | 待补 |
 | TableToolbarButton | crmwolf | candidate | 表格工具栏按钮 | — | 待补 |
 | TableToolbarBuilderPanel | crmwolf | candidate | 工具栏配置面板 | — | 待补 |
 | TableRowActions | crmwolf | candidate | 行操作 | — | 待补 |

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Query, Session, selectinload
 
 from app.constants.business_types import BusinessType
 from app.constants.opportunity_loss import CONTRACT_LOSS_BLOCK_REASON
+from app.core.exceptions import ConflictException
 from app.core.list_query import (
     FilterCondition,
     ListQueryContext,
@@ -644,6 +645,7 @@ class OpportunityCRUD:
         self, db: Session, db_obj: Opportunity, obj_in: OpportunityUpdate, operator_id: str | None = None,
     ) -> Opportunity:
         update_data = obj_in.model_dump(exclude_unset=True)
+        expected_version = update_data.pop("expected_version", None)
         if "product_public_id" in update_data or "product_module_public_ids" in update_data:
             from app.crud.product import product_crud
 
@@ -651,6 +653,8 @@ class OpportunityCRUD:
         db_obj = _lock_opportunity(db, db_obj.id, team_id=int(db_obj.team_id))
         if db_obj is None:
             raise ValueError("商机不存在")
+        if expected_version is not None and db_obj.version != expected_version:
+            raise ConflictException("该记录已被他人修改，请刷新后重试")
         start_stage = None
         if (
             "procurement_method_id" in update_data

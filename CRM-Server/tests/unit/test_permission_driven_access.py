@@ -139,7 +139,7 @@ def assign_calls(monkeypatch):
     calls: list[str] = []
     lead = SimpleNamespace(id=7, public_id="lea_x", owner_id=None)
     monkeypatch.setattr(leads_api.lead_crud, "get_by_public_id", lambda db, lead_id, team_id: lead)
-    monkeypatch.setattr(leads_api.lead_crud, "assign", lambda db, lead_id, owner_id: calls.append(owner_id) or lead)
+    monkeypatch.setattr(leads_api.lead_crud, "assign", lambda db, lead_id, owner_id, **_kwargs: calls.append(owner_id) or lead)
     monkeypatch.setattr(leads_api, "queue_lead_assignment_notifications", lambda *args, **kwargs: None)
     monkeypatch.setattr(leads_api, "_build_lead_response", lambda db, assigned: assigned)
     return calls

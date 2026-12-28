@@ -20,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, DataTable, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, InlineEditCell, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
@@ -29,7 +29,7 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { confirmDialog } from '@/utils/confirmDialog'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
-import { opportunityApi, type Opportunity, type OpportunityListParams, type OpportunityListResponse, type OwnerFilterOption, type OpportunityExportTab } from '@/api/opportunity'
+import { opportunityApi, type Opportunity, type OpportunityListParams, type OpportunityListResponse, type OpportunityUpdate, type OwnerFilterOption, type OpportunityExportTab, type PurchaseType } from '@/api/opportunity'
 import { useDataTableExport } from '@/composables/useDataTableExport'
 import { buildDataTableExportFileName } from '@/utils/downloadBlob'
 import type { ListExportPayload } from '@/api/listExport'
@@ -154,7 +154,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       key: 'total_amount',
       label: '预计金额',
       type: 'number',
-      column: { align: 'right', width: '176px' },
+      column: { align: 'right', width: '164px', inlineEditable: true },
       filter: true,
       sort: true,
       summary: { kind: 'currency', defaultMetric: 'sum' }
@@ -163,7 +163,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       key: 'user_count',
       label: '用户数',
       type: 'number',
-      column: false,
+      column: { align: 'right', width: '92px', inlineEditable: true },
       filter: true,
       sort: true,
       export: true,
@@ -185,7 +185,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       label: '采购类型',
       type: 'enum',
       options: purchaseTypeOptions,
-      column: false,
+      column: { width: '96px', inlineEditable: true },
       filter: true,
       sort: true,
       export: true,
@@ -214,7 +214,7 @@ const fields = computed<ListFieldDefinition[]>(() => {
       key: 'expected_closing_date',
       label: '预计成交日期',
       type: 'date',
-      column: { width: '116px' },
+      column: { width: '124px', inlineEditable: true },
       filter: true,
       sort: true,
       summary: { kind: 'date', defaultMetric: 'empty_count', warnWhenEmpty: true }
@@ -386,6 +386,56 @@ const isApprovalPending = (row: OpportunityListResponse): boolean => {
 }
 
 const isApprovalApproved = (row: OpportunityListResponse): boolean => normalizeApprovalPhase(row.approval_phase) === 'approved'
+
+const getOpportunityInlineGuard = (row: OpportunityListResponse): { editable: boolean; locked: boolean; reason: string } => {
+  if (!canEditRow(row)) {
+    return { editable: false, locked: false, reason: '仅商机负责人或管理员可编辑' }
+  }
+  if (isApprovalPending(row)) {
+    return { editable: false, locked: true, reason: '审批中的商机暂不支持行内修改' }
+  }
+  if (row.status === 1) {
+    return { editable: false, locked: false, reason: '已赢单商机暂不支持行内修改' }
+  }
+  if (row.status === 2) {
+    return { editable: false, locked: false, reason: '已输单商机暂不支持行内修改' }
+  }
+  return { editable: true, locked: false, reason: '' }
+}
+
+const PURCHASE_TYPE_LABELS: Record<string, string> = {
+  NEW: '新购',
+  RENEWAL: '续购',
+  EXPANSION: '增购',
+}
+
+const handleInlineUpdateOpportunity = async (
+  row: OpportunityListResponse,
+  patch: OpportunityUpdate,
+): Promise<void> => {
+  const updated = await opportunityApi.updateOpportunity(row.id, {
+    ...patch,
+    expected_version: row.version,
+  })
+  const index = tableData.value.findIndex((item) => item.id === row.id)
+  if (index >= 0) {
+    const current = tableData.value[index]
+    if (current !== undefined) {
+      tableData.value[index] = {
+        ...current,
+        total_amount: updated.total_amount,
+        user_count: updated.user_count,
+        unit_price: updated.unit_price,
+        purchase_type: updated.purchase_type,
+        expected_closing_date: updated.expected_closing_date,
+        version: updated.version,
+        last_modified_time: updated.updated_time || current.last_modified_time,
+      }
+    }
+  }
+  void refreshOpportunityDetailIfOpen(row.id)
+  void listSummary.refresh({ force: true })
+}
 
 const getOpportunityStageName = (row: OpportunityListResponse): string => {
   return row.current_stage_snapshot?.stage_name
@@ -976,13 +1026,6 @@ const getApprovalPhaseText = (phase: string | undefined): string => {
   return normalized === '' ? '-' : (map[normalized] ?? String(phase))
 }
 
-const getOpportunityTermsMeta = (row: OpportunityListResponse): string => {
-  const licenseLabel = licenseTypeOptions.find((item) => item.value === row.license_type)?.label ?? ''
-  const purchaseLabel = purchaseTypeOptions.find((item) => item.value === row.purchase_type)?.label ?? ''
-  const usersLabel = row.user_count ? `${row.user_count}人` : ''
-  return [licenseLabel, purchaseLabel, usersLabel].filter(Boolean).join(' · ')
-}
-
 const getOpportunityProductLine = (row: OpportunityListResponse): string => {
   const product = getOpportunityProductName(row)
   const modules = getOpportunityModuleNames(row)
@@ -1113,6 +1156,7 @@ defineExpose({
       :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
       summary-unit="单"
       :mobile-summary-metrics="mobileSummaryMetrics"
+      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       v-model:search="search"
@@ -1236,22 +1280,73 @@ defineExpose({
         </span>
       </template>
 
-      <!-- 预计金额（含授权模式、采购类型与用户数） -->
+      <!-- 预计金额（行内即改，自动联动单价与页脚汇总） -->
       <template #cell-total_amount="{ row }">
-        <div class="data-table-stacked-cell">
+        <InlineEditCell
+          type="currency"
+          align="right"
+          field-label="预计金额"
+          :model-value="row.total_amount"
+          :editable="getOpportunityInlineGuard(row).editable"
+          :locked="getOpportunityInlineGuard(row).locked"
+          :disabled-reason="getOpportunityInlineGuard(row).reason"
+          invalid-number-message="预计金额须大于 0"
+          :test-id="`opp-inline-total_amount-${row.id}`"
+          :on-save="(val) => handleInlineUpdateOpportunity(row, { total_amount: Number(val) })"
+        >
           <AmountText :value="row.total_amount" tone="primary" />
-          <span
-            v-if="getOpportunityTermsMeta(row)"
-            class="block min-w-0 max-w-full truncate text-caption text-muted-foreground"
-          >
-            {{ getOpportunityTermsMeta(row) }}
-          </span>
-        </div>
+        </InlineEditCell>
       </template>
 
-      <!-- 预计成交日期 -->
+      <!-- 用户数（行内即改，自动联动单价） -->
+      <template #cell-user_count="{ row }">
+        <InlineEditCell
+          type="number"
+          align="right"
+          field-label="用户数"
+          :model-value="row.user_count"
+          :editable="getOpportunityInlineGuard(row).editable"
+          :locked="getOpportunityInlineGuard(row).locked"
+          :disabled-reason="getOpportunityInlineGuard(row).reason"
+          invalid-number-message="用户数须为大于 0 的整数"
+          :test-id="`opp-inline-user_count-${row.id}`"
+          :on-save="(val) => handleInlineUpdateOpportunity(row, { user_count: Number(val) })"
+        >
+          <span class="tabular-nums">{{ row.user_count ? `${row.user_count} 人` : '-' }}</span>
+        </InlineEditCell>
+      </template>
+
+      <!-- 采购类型（行内即改） -->
+      <template #cell-purchase_type="{ row }">
+        <InlineEditCell
+          type="select"
+          field-label="采购类型"
+          :model-value="row.purchase_type"
+          :options="purchaseTypeOptions"
+          :editable="getOpportunityInlineGuard(row).editable"
+          :locked="getOpportunityInlineGuard(row).locked"
+          :disabled-reason="getOpportunityInlineGuard(row).reason"
+          :test-id="`opp-inline-purchase_type-${row.id}`"
+          :on-save="(val) => handleInlineUpdateOpportunity(row, { purchase_type: String(val) as PurchaseType })"
+        >
+          <span>{{ PURCHASE_TYPE_LABELS[row.purchase_type] ?? row.purchase_type ?? '-' }}</span>
+        </InlineEditCell>
+      </template>
+
+      <!-- 预计成交日期（行内即改） -->
       <template #cell-expected_closing_date="{ row }">
-        <span class="tabular-nums">{{ formatDate(row.expected_closing_date) }}</span>
+        <InlineEditCell
+          type="date"
+          field-label="预计成交日期"
+          :model-value="row.expected_closing_date"
+          :editable="getOpportunityInlineGuard(row).editable"
+          :locked="getOpportunityInlineGuard(row).locked"
+          :disabled-reason="getOpportunityInlineGuard(row).reason"
+          :test-id="`opp-inline-expected_closing_date-${row.id}`"
+          :on-save="(val) => handleInlineUpdateOpportunity(row, { expected_closing_date: String(val) })"
+        >
+          <span class="tabular-nums">{{ formatDate(row.expected_closing_date) }}</span>
+        </InlineEditCell>
       </template>
 
       <!-- 销售阶段（含赢率） -->

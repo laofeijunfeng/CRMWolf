@@ -118,6 +118,7 @@ def queue_lead_assignment_notifications(
     new_owner_id: str,
     operator_id: int,
     operator_name: str | None,
+    idempotency_key: str | None = None,
 ) -> None:
     try:
         new_owner, previous_owner = _recipients(
@@ -152,6 +153,7 @@ def queue_lead_assignment_notifications(
                     "follow_up": follow_up,
                     "detail_path": "/leads",
                 },
+                idempotency_key=idempotency_key,
             )
         if previous_owner is not None:
             outbound_notification_job_service.queue_committed(
@@ -163,6 +165,7 @@ def queue_lead_assignment_notifications(
                 recipient_user_ids=[previous_owner],
                 actor_id=str(operator_id),
                 payload_json={**common, "new_owner_name": _user_name(db, new_owner_id)},
+                idempotency_key=f"{idempotency_key}:previous" if idempotency_key else None,
             )
     except Exception:
         logger.exception("线索分配飞书通知入队失败: team=%s lead=%s", team_id, getattr(lead, "id", None))

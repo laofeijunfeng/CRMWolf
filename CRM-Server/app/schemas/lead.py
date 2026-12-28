@@ -103,6 +103,7 @@ class LeadUpdate(BaseModel):
     company_scale: CompanyScale | None = Field(None, description="团队规模")
     product_public_id: str | None = Field(None, description="意向产品对外ID")
     status: LeadStatus | None = Field(None, description="线索状态")
+    expected_version: int | None = Field(None, ge=1, description="客户端读取到的线索版本号，用于并发防覆盖")
     
     @field_validator('lead_name')
     @classmethod
@@ -284,5 +285,28 @@ class LeadMarkInvalidRequest(BaseModel):
             raise ValueError('无效原因不能为空')
         return v.strip()
 
+
+
+from app.schemas.batch import BatchItemsRequestBase  # noqa: E402
+
+
+class LeadBatchAssignRequest(BatchItemsRequestBase):
+    owner_id: str = Field(..., min_length=1, description="目标负责人系统用户ID")
+
+    @field_validator("owner_id")
+    @classmethod
+    def owner_id_must_not_be_empty(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("负责人ID不能为空")
+        return trimmed
+
+
+class LeadBatchReturnRequest(BatchItemsRequestBase):
+    pass
+
+
+class LeadBatchClaimRequest(BatchItemsRequestBase):
+    pass
 
 LeadDetailResponse.model_rebuild()

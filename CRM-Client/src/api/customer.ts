@@ -2,6 +2,7 @@ import request from '@/utils/request'
 import {
   CommandExecutionResponseSchema,
   createCommandRequestOptions,
+  parseCommandExecutionResponse,
   type CommandExecutionResponse,
   type CommandRequestOptions,
 } from '@/api/command'
@@ -10,6 +11,7 @@ import { postListExport, type ListExportPayload } from '@/api/listExport'
 import type { PaginatedResponse } from '@/types/pagination'
 import { logger } from '@/utils/logger'
 import type { AcquisitionSourceInfo } from '@/schemas/acquisition-source'
+import type { BatchItemRef } from '@/schemas/batchAction'
 import type { CustomerDetailLicenseItem, CustomerLicenseItem } from '@/utils/licenseStatus'
 import {
   ConvertResponseSchema,
@@ -299,6 +301,7 @@ export interface CustomerResponse extends CustomerAnalysisFields {
   derived_status?: string | null
   derived_status_label?: string | null
   derived_stage_hint?: string | null
+  current_user_access_level?: string | null
 }
 
 export interface ContactResponse {
@@ -714,6 +717,42 @@ const customerApi = {
     commandOptions: CommandRequestOptions = createCommandRequestOptions(),
   ): Promise<CommandExecutionResponse> =>
     api.post('/v1/customers/' + customerId + '/assign', data, commandOptions, CommandExecutionResponseSchema),
+  batchAssignCustomers: (
+    data: {
+      items: BatchItemRef[]
+      owner_id: string
+      transfer_scope?: CustomerTransferScope
+      opportunity_transfer_scope?: 'none' | 'following' | 'all'
+      reason?: string | null
+      remark?: string | null
+    },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/customers/batch/assign', data, commandOptions).then(parseCommandExecutionResponse)
+  },
+
+  batchReturnCustomersToPool: (
+    data: {
+      items: BatchItemRef[]
+      return_reason: ReturnReasonEnum
+      detailed_reason?: string | null
+    },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/customers/batch/return-to-pool', data, commandOptions).then(parseCommandExecutionResponse)
+  },
+
+  batchClaimCustomers: (
+    data: {
+      items: BatchItemRef[]
+    },
+    commandOptions: CommandRequestOptions = createCommandRequestOptions(),
+  ): Promise<CommandExecutionResponse> => {
+    // eslint-disable-next-line crmwolf/require-zod-schema -- parsed via parseCommandExecutionResponse
+    return request.post('/v1/customers/batch/claim', data, commandOptions).then(parseCommandExecutionResponse)
+  },
 
   getAssignmentPreview: (
     customerId: string,
