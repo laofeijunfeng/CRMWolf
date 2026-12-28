@@ -27,6 +27,7 @@ interface Props {
   customerName?: string | undefined
   journeyId: string | null
   journeyName?: string | undefined
+  targetDiscussionId?: string | null | undefined
   visible: boolean
   elevated?: boolean
 }
@@ -34,6 +35,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   customerName: '',
   journeyName: '',
+  targetDiscussionId: null,
 })
 const emit = defineEmits<{
   'update:visible': [value: boolean]
@@ -85,6 +87,7 @@ watch(
         :customer-name="customerName"
         :journey-id="journeyId"
         :journey-name="journeyName ?? ''"
+        :target-discussion-id="targetDiscussionId ?? null"
         :layout="isMobile ? 'stack' : 'split'"
         :max-depth="isMobile ? 5 : 3"
         @close="closeSheet"

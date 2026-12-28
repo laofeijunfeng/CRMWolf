@@ -674,6 +674,99 @@ class FeishuNotificationService:
             "elements": elements,
         }
 
+    async def notify_internal_discussion(
+        self,
+        db: Session,
+        team_id: int,
+        user_ids: Iterable[int],
+        *,
+        mode: str,
+        notification_type: str,
+        author_name: str,
+        author_role_label: str = "",
+        entity_type_label: str,
+        customer_name: str,
+        content_excerpt: str,
+        deep_link_path: str,
+        entity_display: str | None = None,
+        scope_text: str | None = None,
+    ) -> dict[str, int]:
+        """发送单据内部讨论飞书个人定向卡片\uff08场景 A 有权直达 / 场景 B 无权脱敏\uff09。"""
+        action_verb = "回复了你" if notification_type == "REPLY" else "@ 了你"
+        author_display = f"{author_name}\uff08{author_role_label}\uff09" if author_role_label else author_name
+        button_url = self._absolute_frontend_url(db, team_id, deep_link_path)
+
+        if mode == "authorized":
+            header_title = (
+                "CRMWolf · 单据讨论回复了你"
+                if notification_type == "REPLY"
+                else "CRMWolf · 单据讨论 @ 了你"
+            )
+            template = "blue"
+            lead_line = f"**{author_display}** 在{entity_type_label}讨论中{action_verb}\uff1a"
+            fields: list[tuple[str, str]] = [
+                ("关联单据", entity_display or customer_name or "-"),
+                ("所属客户", customer_name or "-"),
+            ]
+            footer_note = f"点开直接落到该{entity_type_label}讨论区并高亮"
+            button_text = "前往 CRMWolf 回复"
+        else:
+            header_title = (
+                "CRMWolf · 协作讨论回复了你"
+                if notification_type == "REPLY"
+                else "CRMWolf · 协作讨论 @ 了你"
+            )
+            template = "orange"
+            lead_line = f"**{author_display}** 在一笔{entity_type_label}讨论中{action_verb}\uff1a"
+            fields = [
+                ("所属客户", customer_name or "-"),
+                ("查看范围", scope_text or "仅展示讨论正文\uff0c不显示合同金额与条款"),
+            ]
+            footer_note = "点开进独立回复浮层\uff0c绝不报无权限"
+            button_text = "查看并回复"
+
+        elements: list[dict[str, Any]] = [
+            {"tag": "div", "text": {"tag": "lark_md", "content": lead_line}},
+            {"tag": "div", "text": {"tag": "lark_md", "content": f"「{content_excerpt}」"}},
+        ]
+        for label, value in fields:
+            elements.append(
+                {
+                    "tag": "div",
+                    "text": {"tag": "lark_md", "content": f"**{label}**\uff1a{value or '-'}"},
+                }
+            )
+        elements.append(
+            {
+                "tag": "note",
+                "elements": [{"tag": "plain_text", "content": footer_note}],
+            }
+        )
+        if button_url:
+            elements.append(
+                {
+                    "tag": "action",
+                    "actions": [
+                        {
+                            "tag": "button",
+                            "text": {"tag": "plain_text", "content": button_text},
+                            "type": "primary",
+                            "url": button_url,
+                        }
+                    ],
+                }
+            )
+
+        content = {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "template": template,
+                "title": {"tag": "plain_text", "content": header_title},
+            },
+            "elements": elements,
+        }
+        return await self.send_to_users(db, team_id, user_ids, "interactive", content)
+
     @staticmethod
     def _title_separator(entity_type: str) -> str:
         # License 卡片标题按产品要求在中英文之间加空格,其他单据保持原写法

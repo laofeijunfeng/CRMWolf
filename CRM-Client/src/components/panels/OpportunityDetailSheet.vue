@@ -35,11 +35,14 @@ interface Props {
   embedded?: boolean
   /** 来源审批：设置后以只读方式查看，并提供返回审批详情入口 */
   sourceApproval?: ApprovalSourceContext | null
+  /** 从内部讨论直达（@提醒或 URL discussionId）打开时定位并高亮目标讨论 */
+  targetDiscussionId?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   embedded: false,
-  sourceApproval: null
+  sourceApproval: null,
+  targetDiscussionId: null,
 })
 const emit = defineEmits<{
   'update:visible': [value: boolean]
@@ -153,6 +156,7 @@ async function handleFocusRefresh(): Promise<void> {
           :show-breadcrumb="!isSourceMode"
           :readonly="isSourceMode"
           :hide-footer="splitMode !== 'single'"
+          :target-discussion-id="targetDiscussionId"
           @close="closeSheet"
           @refresh="emit('refresh')"
           @view-journey="handleViewJourney"

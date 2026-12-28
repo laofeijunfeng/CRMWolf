@@ -56,6 +56,8 @@ import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue
 import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
+import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 
 // Dialogs
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
@@ -113,6 +115,7 @@ import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '
 import { opportunityApi, PurchaseType, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
+import { internalDiscussionApi } from '@/api/internalDiscussion'
 
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
@@ -137,7 +140,7 @@ import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import CustomerTimelineReader from '@/components/panels/CustomerTimelineReader.vue'
 
 // ==================== Props & Emits ====================
-type CustomerDetailPanel = 'customer-info' | 'followup' | 'journeys'
+type CustomerDetailPanel = 'customer-info' | 'followup' | 'journeys' | 'collaboration'
 type CustomerDetailPanelTarget = CustomerDetailPanel | 'opportunities'
 
 interface Props {
@@ -149,6 +152,8 @@ interface Props {
   targetSection?: 'licenses' | null
   /** 从全站跟进内容检索打开时定位并高亮目标活动 */
   targetActivityId?: number | null
+  /** 从内部讨论直达（@提醒或 URL discussionId）打开时切到「内部协作」并高亮定位 */
+  targetDiscussionId?: string | null
   visible: boolean
   elevated?: boolean
   embedded?: boolean
@@ -162,6 +167,7 @@ const props = withDefaults(defineProps<Props>(), {
   targetPanel: null,
   targetSection: null,
   targetActivityId: null,
+  targetDiscussionId: null,
   embedded: false,
   sourceApproval: null,
 })
@@ -185,6 +191,7 @@ const detailError = ref<FeedbackError | null>(null)
 const activePanel = ref('customer-info')  // Sidebar 导航切换
 
 const searchHighlightedActivityId = ref<string | null>(null)
+const discussionCount = ref<number | undefined>(undefined)
 // ==================== Dialog States ====================
 const followUpDialogOpen = ref(false)
 /** 客户动态 inline composer holds an unsaved draft; it unmounts on tab switch, journey drill-down and close. */
@@ -332,7 +339,12 @@ interface NavTabItem {
 const navTabs = computed<NavTabItem[]>(() => [
   { key: 'customer-info', label: '客户信息' },
   { key: 'followup', label: '客户动态', count: timeline.unfilteredTotal.value },
-  { key: 'journeys', label: '业务旅程', count: journeys.value.length }
+  { key: 'journeys', label: '业务旅程', count: journeys.value.length },
+  {
+    key: 'collaboration',
+    label: '内部协作',
+    ...(discussionCount.value !== undefined ? { count: discussionCount.value } : {}),
+  },
 ])
 
 const handleCreateOpportunity = (): void => {
@@ -736,6 +748,19 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (!props.embedded && props.sourceApproval === null) {
       reportRecentViewSilently('customer', customerDetailResult.value.public_id)
     }
+    if (!isSourceMode.value && activePanel.value !== 'collaboration') {
+      const targetCustomerPublicId = customerDetailResult.value.public_id
+      void internalDiscussionApi
+        .list({ entityType: 'CUSTOMER', entityId: targetCustomerPublicId })
+        .then((resp) => {
+          if (loadRequestId === latestLoadRequestId && customer.value?.public_id === targetCustomerPublicId) {
+            discussionCount.value = resp.total_count
+          }
+        })
+        .catch(() => {
+          // 静默预取内部讨论数量失败不阻断客户详情展示
+        })
+    }
     if (props.targetSection === 'licenses') {
       await nextTick()
       licensesAnchor.value?.scrollIntoView({ block: 'start' })
@@ -818,11 +843,16 @@ defineExpose({
   }
 })
 
-const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
+const retryPanel = async (
+  panel: CustomerDetailPanelKey,
+  options?: { switchActivePanel?: boolean },
+): Promise<boolean> => {
   if (props.customerId === null) return false
-  activePanel.value = panel === 'followUps' ? 'followup'
-    : panel === 'journeys' || panel === 'tradePartyJourneys' ? 'journeys'
-      : 'customer-info'
+  if (options?.switchActivePanel !== false) {
+    activePanel.value = panel === 'followUps' ? 'followup'
+      : panel === 'journeys' || panel === 'tradePartyJourneys' ? 'journeys'
+        : 'customer-info'
+  }
   const customerId = props.customerId
   switch (panel) {
     case 'followUps':
@@ -853,6 +883,12 @@ const retryPanel = async (panel: CustomerDetailPanelKey): Promise<boolean> => {
 
 const refreshCustomerMembers = async (): Promise<void> => {
   const refreshed = await retryPanel('customerMembers')
+  warnIfCustomerDetailRefreshFailed(refreshed, '客户团队操作')
+  emit('refresh')
+}
+
+const handleDiscussionCollaboratorsGranted = async (): Promise<void> => {
+  const refreshed = await retryPanel('customerMembers', { switchActivePanel: false })
   warnIfCustomerDetailRefreshFailed(refreshed, '客户团队操作')
   emit('refresh')
 }
@@ -1200,6 +1236,12 @@ const applyNavigationTarget = (fromJourneysLoad = false): void => {
     return
   }
 
+  if (props.targetDiscussionId !== undefined && props.targetDiscussionId !== null && props.targetDiscussionId !== '') {
+    setActivePanel('collaboration')
+    navigationTargetPending = false
+    return
+  }
+
   if (props.targetPanel !== undefined && props.targetPanel !== null) {
     setActivePanel(resolveTargetPanel(props.targetPanel))
   }
@@ -1350,6 +1392,7 @@ watch(() => props.visible, (visible): void => {
     resetLocalNavigation()
     customer.value = null
     searchHighlightedActivityId.value = null
+    discussionCount.value = undefined
     timeline.reset()
     journeys.value = []
     tradePartyJourneys.value = []
@@ -1371,6 +1414,7 @@ watch(() => props.customerId, (customerId, previousCustomerId): void => {
     relationDialogOpen.value = false
     editingRelation.value = null
     clearFollowUpPollingTimer()
+    discussionCount.value = undefined
   }
   if (!props.visible || customerId === null || customerId === previousCustomerId) return
   timeline.reset()
@@ -1402,6 +1446,11 @@ watch(() => props.targetActivityId, (activityId): void => {
     const targetEl = document.querySelector<HTMLElement>(`[data-activity-id="${activityDomId}"]`)
     targetEl?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   })
+})
+
+watch(() => props.targetDiscussionId, (discussionId): void => {
+  if (!props.visible || isSourceMode.value || discussionId === null || discussionId === undefined || discussionId === '') return
+  setActivePanel('collaboration')
 })
 
 onBeforeUnmount(() => {
@@ -2071,6 +2120,7 @@ const focusAddLabel = computed<string>(() => {
           @back="emit('update:visible', false)"
         >
           <template v-if="customer" #right>
+            <DiscussionInboxTrigger variant="mobile-bar" />
             <Button
               type="button"
               variant="ghost"
@@ -2786,6 +2836,16 @@ const focusAddLabel = computed<string>(() => {
                 @view="handleViewJourney($event.public_id)"
               />
             </template>
+            <EntityDiscussionSection
+              v-if="activePanel === 'collaboration' && customer"
+              entity-type="CUSTOMER"
+              :entity-id="customer.public_id"
+              :target-discussion-id="targetDiscussionId"
+              :embedded="false"
+              :readonly="isSourceMode"
+              @count-change="discussionCount = $event"
+              @collaborators-granted="handleDiscussionCollaboratorsGranted"
+            />
           </div>
         </ScrollArea>
 

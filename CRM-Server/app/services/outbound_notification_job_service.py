@@ -966,6 +966,22 @@ class OutboundNotificationJobService:
                 customer_name=account_name,
                 loss_reason=_optional_str(payload.get("loss_reason")) or "",
             )
+        if event_type == OutboundNotificationEventType.DISCUSSION_NOTIFY:
+            return await feishu_notification_service.notify_internal_discussion(
+                db,
+                team_id,
+                recipients,
+                mode=_optional_str(payload.get("mode")) or "redacted",
+                notification_type=_optional_str(payload.get("notification_type")) or "MENTION",
+                author_name=_optional_str(payload.get("author_name")) or "同事",
+                author_role_label=_optional_str(payload.get("author_role_label")) or "",
+                entity_type_label=_optional_str(payload.get("entity_type_label")) or "单据",
+                customer_name=account_name,
+                content_excerpt=_optional_str(payload.get("content_excerpt")) or "",
+                deep_link_path=_optional_str(payload.get("deep_link_path")) or "/assistant",
+                entity_display=_optional_str(payload.get("entity_display")),
+                scope_text=_optional_str(payload.get("scope_text")),
+            )
         return None
 
     def _pending_skip_reason(self, db: Session, job_data: dict[str, Any]) -> str | None:

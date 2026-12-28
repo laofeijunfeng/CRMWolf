@@ -71,6 +71,8 @@ import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vu
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
 import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import approvalGenericApi from '@/api/approvalGeneric'
 import { usePermissionStore } from '@/stores/permissions'
@@ -109,6 +111,8 @@ interface Props {
   hideJourneyLink?: boolean
   /** 并排右栏开着时传 true：目录（这条商机）不带底栏 */
   hideFooter?: boolean
+  /** 从内部讨论直达（@提醒或 URL discussionId）打开时定位并高亮目标讨论 */
+  targetDiscussionId?: string | null | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -118,6 +122,7 @@ const props = withDefaults(defineProps<Props>(), {
   readonly: false,
   hideJourneyLink: false,
   hideFooter: false,
+  targetDiscussionId: null,
 })
 
 const emit = defineEmits<{
@@ -651,7 +656,15 @@ function handleOpportunityMobileAddSelect(id: string): void {
       @back="embedded ? emit('back') : emit('close')"
     >
       <template v-if="opportunity" #right>
-        <Button v-if="askAssistantTarget !== null" as-child variant="ghost" class="mobile-detail-bar-action" aria-label="问助手" data-ask-assistant>
+        <DiscussionInboxTrigger variant="mobile-bar" />
+        <Button
+          v-if="askAssistantTarget !== null"
+          as-child
+          variant="ghost"
+          class="mobile-detail-bar-action"
+          aria-label="问助手"
+          data-ask-assistant
+        >
           <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
             <Sparkles aria-hidden="true" />
           </RouterLink>
@@ -935,6 +948,14 @@ function handleOpportunityMobileAddSelect(id: string): void {
                 />
               </DetailGroup>
 
+              <EntityDiscussionSection
+                v-if="opportunity && !readonly"
+                entity-type="OPPORTUNITY"
+                :entity-id="opportunity.public_id"
+                :target-discussion-id="targetDiscussionId"
+                :readonly="readonly"
+              />
+
               <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
                   :key="`${opportunity.id}-${approvalProcessReloadKey}`"
@@ -1008,6 +1029,15 @@ function handleOpportunityMobileAddSelect(id: string): void {
                 />
               </div>
             </section>
+
+            <div v-if="opportunity && !readonly" class="rounded-[var(--mobile-card-radius)] bg-card px-space-4 pb-space-4 shadow-[var(--mobile-card-shadow)]">
+              <EntityDiscussionSection
+                entity-type="OPPORTUNITY"
+                :entity-id="opportunity.public_id"
+                :target-discussion-id="targetDiscussionId"
+                :readonly="readonly"
+              />
+            </div>
           </template>
         </template>
       </div>

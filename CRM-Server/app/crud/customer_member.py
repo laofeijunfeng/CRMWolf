@@ -89,6 +89,8 @@ class CustomerMemberCRUD:
         customer_id: int,
         obj_in: CustomerMemberCreate,
         created_by: str,
+        *,
+        commit: bool = True,
     ) -> CustomerMember:
         user_id = str(obj_in.user_id)
         existing = db.query(CustomerMember).filter(
@@ -110,8 +112,11 @@ class CustomerMemberCRUD:
                 setattr(existing, field, value)
             if changed:
                 existing.post_commit_revision = int(getattr(existing, "post_commit_revision", None) or 0) + 1
-            db.commit()
-            db.refresh(existing)
+            if commit:
+                db.commit()
+                db.refresh(existing)
+            else:
+                db.flush()
             return existing
 
         db_obj = CustomerMember(
@@ -124,8 +129,11 @@ class CustomerMemberCRUD:
             created_by=created_by,
         )
         db.add(db_obj)
-        db.commit()
-        db.refresh(db_obj)
+        if commit:
+            db.commit()
+            db.refresh(db_obj)
+        else:
+            db.flush()
         return db_obj
 
     def update(self, db: Session, db_obj: CustomerMember, obj_in: CustomerMemberUpdate) -> CustomerMember:

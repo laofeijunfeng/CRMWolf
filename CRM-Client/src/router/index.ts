@@ -323,6 +323,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '自动化写入确认', settingsContext: false },
       },
       {
+        path: 'discussions/open/:publicId',
+        name: 'DiscussionDeepLink',
+        component: () => import('@/views/DiscussionDeepLinkView.vue'),
+        meta: { requiresAuth: true, title: '内部讨论', settingsContext: false },
+      },
+      {
         path: 'settings/members',
         name: 'SettingsMembers',
         component: () => import('@/views/settings/SettingsMembersPage.vue'),

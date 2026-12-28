@@ -158,7 +158,8 @@ const deletingCustomerIds = ref<Set<string>>(new Set())
 const selectedCustomerId = ref<string | null>(null)
 const targetOpportunityId = ref<string | null>(null)
 const targetJourneyId = ref<string | null>(null)
-const targetCustomerDetailPanel = ref<'followup' | 'journeys' | null>(null)
+const targetDiscussionId = ref<string | null>(null)
+const targetCustomerDetailPanel = ref<'followup' | 'journeys' | 'collaboration' | null>(null)
 const targetCustomerDetailSection = ref<'licenses' | null>(null)
 
 const firstQueryValue = (value: unknown): string => {
@@ -170,6 +171,7 @@ const firstQueryValue = (value: unknown): string => {
 const clearCustomerDetailTargets = (): void => {
   targetOpportunityId.value = null
   targetJourneyId.value = null
+  targetDiscussionId.value = null
   targetCustomerDetailPanel.value = null
   targetCustomerDetailSection.value = null
 }
@@ -189,6 +191,7 @@ const openCustomerLicenses = (customerId: string): void => {
 const openCustomerJourney = (customerId: string, journeyPublicId: string): void => {
   targetOpportunityId.value = null
   targetJourneyId.value = journeyPublicId
+  targetDiscussionId.value = null
   targetCustomerDetailPanel.value = 'journeys'
   selectedCustomerId.value = customerId
 }
@@ -196,6 +199,7 @@ const openCustomerJourney = (customerId: string, journeyPublicId: string): void 
 const openCustomerJourneys = (customerId: string): void => {
   targetOpportunityId.value = null
   targetJourneyId.value = null
+  targetDiscussionId.value = null
   targetCustomerDetailPanel.value = 'journeys'
   selectedCustomerId.value = customerId
 }
@@ -207,12 +211,15 @@ const applyCustomerDetailFromRoute = (): void => {
   const tab = firstQueryValue(route.query['tab'])
   const journeyId = firstQueryValue(route.query['journeyId'])
   const opportunityId = firstQueryValue(route.query['opportunityId'])
+  const discussionId = firstQueryValue(route.query['discussionId'])
 
   selectedCustomerId.value = customerId
+  targetDiscussionId.value = discussionId.length > 0 ? discussionId : null
   targetCustomerDetailPanel.value = tab === 'journeys' || tab === 'opportunities' ? 'journeys'
     : tab === 'followup' ? 'followup'
-      : null
-
+      : tab === 'collaboration' ? 'collaboration'
+        : discussionId.length > 0 && tab.length === 0 ? 'collaboration'
+          : null
   if (isDealJourneyPublicId(journeyId)) {
     targetJourneyId.value = journeyId
     targetOpportunityId.value = null
@@ -229,6 +236,7 @@ watch(
     route.query['tab'],
     route.query['journeyId'],
     route.query['opportunityId'],
+    route.query['discussionId'],
   ],
   () => {
     applyCustomerDetailFromRoute()
@@ -2689,6 +2697,7 @@ defineExpose({
       :target-journey-id="targetJourneyId"
       :target-panel="targetCustomerDetailPanel"
       :target-section="targetCustomerDetailSection"
+      :target-discussion-id="targetDiscussionId"
       @refresh="handleSheetRefresh"
       @view-customer="openCustomerDetail"
     />

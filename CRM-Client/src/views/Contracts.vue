@@ -63,6 +63,7 @@ interface ContractDetailSheetExpose {
 // 自动从 route.meta.title 设置页面标题
 usePageTitle()
 
+const route = useRoute()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
 const headerStore = useHeaderStore()
@@ -86,6 +87,7 @@ const showCreateDialog = ref(false)
 const showEditDialog = ref(false)
 const editingContract = ref<ContractListResponse | null>(null)
 const viewingContractId = ref<number | null>(null)
+const targetDiscussionId = ref<string | null>(null)
 const contractDetailSheetRef = ref<ContractDetailSheetExpose | null>(null)
 const deletingContractIds = ref<Set<number>>(new Set())
 const submittingApprovalIds = ref<Set<number>>(new Set())
@@ -537,7 +539,46 @@ const handleCreateSuccess = async (_payload?: FormSuccessPayload): Promise<void>
   }
 }
 
+const parsePositiveIntQuery = (raw: unknown): number | null => {
+  const value: unknown = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+const parseNonEmptyQuery = (raw: unknown): string | null => {
+  const value: unknown = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+const openContractFromRoute = (): void => {
+  const contractId = parsePositiveIntQuery(route.query['contractId'])
+  if (contractId === null) return
+  viewingContractId.value = contractId
+  targetDiscussionId.value = parseNonEmptyQuery(route.query['discussionId'])
+}
+
+watch(
+  () => [route.query['contractId'], route.query['discussionId']] as const,
+  () => {
+    openContractFromRoute()
+  },
+  { immediate: true },
+)
+
+const handleContractSheetVisibleChange = (visible: boolean): void => {
+  if (!visible) {
+    viewingContractId.value = null
+    targetDiscussionId.value = null
+  }
+}
+
 const handleViewDetail = (record: ContractListResponse): void => {
+  targetDiscussionId.value = null
   viewingContractId.value = record.id
 }
 
@@ -603,6 +644,7 @@ const handleDelete = async (record: ContractListResponse): Promise<void> => {
     await contractApi.deleteContract(record.id)
     if (viewingContractId.value === record.id) {
       viewingContractId.value = null
+      targetDiscussionId.value = null
     }
     const refreshed = await refreshActiveContractView({ forceSummary: true })
     toast.success(`合同“${record.contract_name}”已删除`, refreshed ? undefined : {
@@ -734,18 +776,6 @@ const getContractLicenseSecondary = (row: ContractListResponse): string => {
 }
 
 // ==================== Lifecycle ====================
-const route = useRoute()
-watch(
-  () => route.query['contractId'],
-  (raw) => {
-    const text = Array.isArray(raw) ? raw[0] : raw
-    const id = typeof text === 'string' ? Number.parseInt(text, 10) : Number.NaN
-    if (Number.isFinite(id) && id > 0) {
-      viewingContractId.value = id
-    }
-  },
-  { immediate: true },
-)
 onMounted(() => {
   void fetchOwnerFilterOptions()
   void customFilterViews.loadCustomViews()
@@ -799,6 +829,7 @@ defineExpose({
   activeFilters,
   activeSorts,
   viewingContractId,
+  targetDiscussionId,
 })
 
 // ✅ 不调用 headerStore.clear()
@@ -1040,8 +1071,9 @@ defineExpose({
       ref="contractDetailSheetRef"
       :contract-id="viewingContractId"
       :visible="viewingContractId !== null"
+      :target-discussion-id="targetDiscussionId"
       :elevated="false"
-      @update:visible="(v: boolean) => { if (!v) viewingContractId = null }"
+      @update:visible="handleContractSheetVisibleChange"
       @refresh="handleContractSheetRefresh"
     />
   </div>

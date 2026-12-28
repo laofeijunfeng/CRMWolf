@@ -189,6 +189,18 @@ describe('contract change API boundary', () => {
     vi.mocked(request.post).mockResolvedValueOnce({ id: 31 })
     await expect(contractApi.createContractChange(11, { new_amount: '102000.00', reason: '客户扩容' })).rejects.toThrow()
   })
+
+  it('accepts a null financial_snapshot for read-only customer collaborators without payment or invoice permissions', async () => {
+    const readonlyContract = contract({ financial_snapshot: null, can_request_change: false, can_request_revoke: false })
+    vi.mocked(request.get).mockResolvedValueOnce(readonlyContract)
+    const parsed = await contractApi.getContract(11)
+    expect(parsed.financial_snapshot).toBeNull()
+
+    const wrapper = await renderDetail(parsed, true)
+    expect(wrapper.text()).toContain('华东物流年度合同')
+    expect(wrapper.text()).not.toContain('已回')
+    expect(wrapper.text()).not.toContain('已开')
+  })
 })
 
 describe('trade party', () => {

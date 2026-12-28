@@ -68,6 +68,8 @@ import LicensePanel from '@/components/panels/LicensePanel.vue'
 import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
+import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import MobileAttributeCard, {
@@ -126,6 +128,7 @@ interface Props {
   journeyId: string
   customerId: string
   journey?: DealJourney | null
+  targetDiscussionId?: string | null | undefined
   embedded?: boolean
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
@@ -143,6 +146,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   journey: null,
+  targetDiscussionId: null,
   embedded: false,
   showBreadcrumb: true,
   customerContext: null,
@@ -1629,8 +1633,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       title="业务旅程"
       @back="emit('close')"
     >
-      <template v-if="journeyDetail || opportunity" #right>
-        <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
+      <template #right>
+        <DiscussionInboxTrigger variant="mobile-bar" />
+        <DetailSheetAddMenu v-if="journeyDetail || opportunity" :items="mobileAddItems" @select="handleMobileAddSelect" />
       </template>
     </MobileDetailBar>
     <!-- 桌面顶栏：抽屉本体即唯一白卡（< 768px 由移动顶栏与移动摘要卡承担） -->
@@ -2093,6 +2098,16 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               @count-change="journeyTodoCounts = $event"
             />
 
+            <!-- 内部讨论（Q1=A：紧跟交易单据入口行与协作待办之后、审批进度之前） -->
+            <EntityDiscussionSection
+              v-if="journeyId"
+              entity-type="DEAL_JOURNEY"
+              :entity-id="journeyId"
+              :target-discussion-id="targetDiscussionId ?? null"
+              class="mt-space-3"
+              @collaborators-granted="emit('refresh')"
+            />
+
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
             <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
@@ -2342,6 +2357,19 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               @delete-application="handleDeleteLicenseApplication"
               @apply="handleApplyLicense"
             />
+
+            <!-- 内部讨论 -->
+            <div
+              v-if="journeyId"
+              class="min-w-0 rounded-[var(--mobile-card-radius)] bg-card p-space-4 shadow-[var(--mobile-card-shadow)]"
+            >
+              <EntityDiscussionSection
+                entity-type="DEAL_JOURNEY"
+                :entity-id="journeyId"
+                :target-discussion-id="targetDiscussionId ?? null"
+                @collaborators-granted="emit('refresh')"
+              />
+            </div>
           </div>
         </template>
       </div>
@@ -2600,8 +2628,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   flex-direction: column;
 }
 
-// 入口清单和审批进度是两段：清单最后一行的发丝线到分组标题留一个段落间距（分组自带 12px 上内边距）
-.deal-journey-approval-group {
+// 入口清单和后续分组是两段：清单最后一行的发丝线到紧随其后的分组标题留一个段落间距（分组自带 12px 上内边距）
+.deal-journey-entry + .deal-journey-approval-group {
   margin-top: $space-3;
 }
 

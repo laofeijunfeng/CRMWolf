@@ -94,6 +94,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
+import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import { DataViewStatePanel, FieldHelpTip, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
@@ -136,6 +138,8 @@ interface Props {
   hideJourneyLink?: boolean
   /** 并排右栏开着时传 true：目录（这份合同）不带底栏 */
   hideFooter?: boolean
+  /** 深链定位的内部讨论 ID */
+  targetDiscussionId?: string | null | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -145,6 +149,7 @@ const props = withDefaults(defineProps<Props>(), {
   readonly: false,
   hideJourneyLink: false,
   hideFooter: false,
+  targetDiscussionId: null,
 })
 
 const emit = defineEmits<{
@@ -836,7 +841,7 @@ const contractInfoItems = computed<DetailInfoItem[]>(() => {
   if (contract === null) return []
   const items: DetailInfoItem[] = []
   const snapshot = contract.financial_snapshot
-  if (snapshot !== undefined) {
+  if (snapshot !== undefined && snapshot !== null) {
     const total = Number.parseFloat(contract.total_amount)
     const ratio = (amount: string): number => {
       const value = Number.parseFloat(amount)
@@ -917,9 +922,10 @@ function handleContractMobileAddSelect(id: string): void {
       title="合同详情"
       @back="embedded ? emit('back') : closeSheet()"
     >
-      <template v-if="contractInfo" #right>
+      <template #right>
+        <DiscussionInboxTrigger variant="mobile-bar" />
         <Button
-          v-if="!contractReadOnlyByMembership"
+          v-if="contractInfo && !contractReadOnlyByMembership"
           type="button"
           variant="ghost"
           size="icon"
@@ -1169,6 +1175,14 @@ function handleContractMobileAddSelect(id: string): void {
                 @changed="emit('refresh')"
               />
 
+              <!-- 合同内部讨论：客户协作成员仍可阅读并参与讨论；仅审批下钻 readonly 时只读 -->
+              <EntityDiscussionSection
+                entity-type="CONTRACT"
+                :entity-id="String(contractInfo.id)"
+                :target-discussion-id="targetDiscussionId"
+                :readonly="readonly"
+              />
+
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
               <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
                 <ApprovalProcessGeneric
@@ -1360,6 +1374,15 @@ function handleContractMobileAddSelect(id: string): void {
 
           <!-- 移动端：分组卡皮肤与交互保持不变 -->
           <template v-else>
+            <section class="contract-mobile-card px-space-4 pb-space-4">
+              <EntityDiscussionSection
+                entity-type="CONTRACT"
+                :entity-id="String(contractInfo.id)"
+                :target-discussion-id="targetDiscussionId"
+                :readonly="readonly"
+              />
+            </section>
+
             <!-- 开票与回款：信息取自交易主体档案；没有抬头读取权限时后端不返回，卡片不展示 -->
             <section v-if="contractInfo.trade_party_billing" class="contract-mobile-card" data-testid="contract-billing-card">
               <header class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">

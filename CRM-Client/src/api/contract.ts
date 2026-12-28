@@ -246,7 +246,7 @@ export interface ContractResponse {
   change_disabled_reason?: string | null
   pending_change?: ContractChangeResponse | null
   change_history?: ContractChangeResponse[]
-  financial_snapshot?: ContractFinancialSnapshot
+  financial_snapshot?: ContractFinancialSnapshot | null
   can_request_revoke?: boolean
   revoke_disabled_reason?: string | null
   pending_revoke?: ContractRevokeResponse | null
@@ -372,7 +372,7 @@ const ContractResponseSchema = ContractListItemSchema.extend({
   change_disabled_reason: z.string().nullable().optional(),
   pending_change: ContractChangeResponseSchema.nullable().optional(),
   change_history: z.array(ContractChangeResponseSchema).optional(),
-  financial_snapshot: ContractFinancialSnapshotSchema.optional(),
+  financial_snapshot: ContractFinancialSnapshotSchema.nullable().optional(),
   can_request_revoke: z.boolean().optional(),
   revoke_disabled_reason: z.string().nullable().optional(),
   pending_revoke: ContractRevokeResponseSchema.nullable().optional(),
@@ -403,7 +403,7 @@ const ContractDetailResponseSchema = ContractResponseSchema.extend({
   change_disabled_reason: z.string().nullable(),
   pending_change: ContractChangeResponseSchema.nullable(),
   change_history: z.array(ContractChangeResponseSchema),
-  financial_snapshot: ContractFinancialSnapshotSchema,
+  financial_snapshot: ContractFinancialSnapshotSchema.nullable(),
   can_request_revoke: z.boolean().optional(),
   revoke_disabled_reason: z.string().nullable().optional(),
   pending_revoke: ContractRevokeResponseSchema.nullable().optional(),

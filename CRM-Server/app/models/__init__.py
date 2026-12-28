@@ -117,6 +117,12 @@ from app.models.global_search import (
     UserRecentView,
 )
 from app.models.im_bot import IMBotProvider
+from app.models.internal_discussion import (
+    DiscussionNotification,
+    DiscussionNotificationType,
+    InternalDiscussion,
+    InternalDiscussionEntityType,
+)
 from app.models.invoice import (
     InvoiceApplication,
     InvoiceApplicationStatus,
@@ -294,6 +300,8 @@ __all__ = [
     "DealJourneySourceType",
     "DealJourneyStatus",
     "DeploymentInfo",
+    "DiscussionNotification",
+    "DiscussionNotificationType",
     "DueAtGranularity",
     "EmailVerificationCode",
     "EventAction",
@@ -326,6 +334,8 @@ __all__ = [
     "GlobalSearchEntityType",
     "GlobalSearchEntry",
     "IMBotProvider",
+    "InternalDiscussion",
+    "InternalDiscussionEntityType",
     "InvoiceApplication",
     "InvoiceApplicationStatus",
     "InvoiceRedOffset",

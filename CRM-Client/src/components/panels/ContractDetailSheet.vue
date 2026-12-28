@@ -38,12 +38,14 @@ interface Props {
   elevated?: boolean
   embedded?: boolean
   sourceApproval?: ApprovalSourceContext | null
+  targetDiscussionId?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   canApprove: false,
   embedded: false,
-  sourceApproval: null
+  sourceApproval: null,
+  targetDiscussionId: null
 })
 
 const emit = defineEmits<{
@@ -163,6 +165,7 @@ async function handleFocusRefresh(): Promise<void> {
           :embedded="!!sourceApproval"
           :show-breadcrumb="!sourceApproval"
           :hide-footer="splitMode !== 'single'"
+          :target-discussion-id="targetDiscussionId"
           @close="closeSheet"
           @approve="emit('approve', $event)"
           @reject="emit('reject', $event)"

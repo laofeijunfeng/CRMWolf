@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, type LocationQueryValue } from 'vue-router'
 import { RefreshCw } from 'lucide-vue-next'
 import type { SummaryMetric, ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
@@ -34,10 +34,13 @@ import type { FeedbackError } from '@/types/feedback'
 import { serializeListQuery } from '@/utils/listQuery'
 import { handleApiError } from '@/utils/errorHandler'
 import { logger } from '@/utils/logger'
+import { isCustomerPublicId } from '@/utils/customerRoutes'
+import { isDealJourneyPublicId } from '@/utils/dealJourney'
 
 usePageTitle()
 
 const headerStore = useHeaderStore()
+const route = useRoute()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
 const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
@@ -74,6 +77,8 @@ const selectedJourneyCustomerId = ref<string | null>(null)
 const selectedJourneyCustomerName = ref<string | undefined>(undefined)
 const selectedJourneyName = ref<string | undefined>(undefined)
 const selectedJourneyId = ref<string | null>(null)
+const targetDiscussionId = ref<string | null>(null)
+let routeJourneyRequestSequence = 0
 const journeyDetailVisible = ref(false)
 let journeyDetailTrigger: HTMLElement | null = null
 const selectedCustomerId = ref<string | null>(null)
@@ -428,6 +433,8 @@ function findJourneyName(customerId: string, journeyPublicId: string): string | 
 
 function handleRowClick(payload: { customerId: string; journeyPublicId: string }): void {
   journeyDetailTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  routeJourneyRequestSequence += 1
+  targetDiscussionId.value = null
   selectedJourneyCustomerId.value = payload.customerId
   selectedJourneyCustomerName.value = findCustomerName(payload.customerId, payload.journeyPublicId)
   selectedJourneyName.value = findJourneyName(payload.customerId, payload.journeyPublicId)
@@ -437,10 +444,12 @@ function handleRowClick(payload: { customerId: string; journeyPublicId: string }
 
 function clearJourneyDetailSelection(): void {
   journeyDetailVisible.value = false
+  routeJourneyRequestSequence += 1
   selectedJourneyCustomerId.value = null
   selectedJourneyCustomerName.value = undefined
   selectedJourneyName.value = undefined
   selectedJourneyId.value = null
+  targetDiscussionId.value = null
 }
 
 async function restoreJourneyTriggerFocus(): Promise<void> {
@@ -458,6 +467,97 @@ async function handleJourneyDetailVisibleChange(visible: boolean): Promise<void>
   if (customerDetailVisible.value) return
   await restoreJourneyTriggerFocus()
 }
+
+function firstQueryValue(value: LocationQueryValue | LocationQueryValue[] | undefined): string {
+  if (typeof value === 'string') return value.trim()
+  if (Array.isArray(value)) {
+    const first = value[0]
+    return typeof first === 'string' ? first.trim() : ''
+  }
+  return ''
+}
+
+async function resolveRouteJourneyContext(
+  journeyPublicId: string,
+  queryCustomerId: string,
+): Promise<{ customerId: string; customerName?: string | undefined; journeyName?: string | undefined } | null> {
+  if (isCustomerPublicId(queryCustomerId)) {
+    return {
+      customerId: queryCustomerId,
+      customerName: findCustomerName(queryCustomerId, journeyPublicId),
+      journeyName: findJourneyName(queryCustomerId, journeyPublicId),
+    }
+  }
+
+  const tableMatch = tableItems.value.find(item => item.public_id === journeyPublicId)
+  if (tableMatch !== undefined && isCustomerPublicId(tableMatch.customer_id)) {
+    return {
+      customerId: tableMatch.customer_id,
+      customerName: tableMatch.customer_name,
+      journeyName: tableMatch.name,
+    }
+  }
+
+  const boardMatch = board.value?.columns
+    .flatMap(column => column.cards)
+    .find(card => card.public_id === journeyPublicId)
+  if (boardMatch !== undefined && isCustomerPublicId(boardMatch.customer_id)) {
+    return {
+      customerId: boardMatch.customer_id,
+      customerName: boardMatch.customer_name,
+      journeyName: boardMatch.journey_name,
+    }
+  }
+
+  try {
+    const detail = await dealJourneyApi.getDetail(journeyPublicId)
+    const customerId = detail.primary_opportunity?.customer_id ?? ''
+    if (!isCustomerPublicId(customerId)) return null
+    return {
+      customerId,
+      customerName: detail.primary_opportunity?.customer_info?.account_name
+        ?? detail.primary_opportunity?.customer_name,
+      journeyName: detail.journey.name,
+    }
+  } catch (error) {
+    logger.warn('[BusinessJourneys]', '根据路由参数加载业务旅程详情失败', { journeyPublicId, error })
+    return null
+  }
+}
+
+async function openJourneyFromRoute(): Promise<void> {
+  const journeyId = firstQueryValue(route.query['journeyId'])
+  if (!isDealJourneyPublicId(journeyId)) return
+
+  const requestId = ++routeJourneyRequestSequence
+  const discussionId = firstQueryValue(route.query['discussionId'])
+  const nextDiscussionId = discussionId !== '' ? discussionId : null
+  const queryCustomerId = firstQueryValue(route.query['customerId'])
+
+  const resolved = await resolveRouteJourneyContext(journeyId, queryCustomerId)
+  if (requestId !== routeJourneyRequestSequence || resolved === null) return
+
+  selectedJourneyCustomerId.value = resolved.customerId
+  selectedJourneyCustomerName.value = resolved.customerName
+  selectedJourneyName.value = resolved.journeyName
+  selectedJourneyId.value = journeyId
+  targetDiscussionId.value = nextDiscussionId
+  journeyDetailVisible.value = true
+}
+
+watch(
+  () => [route.query['journeyId'], route.query['customerId'], route.query['discussionId']] as const,
+  () => {
+    void openJourneyFromRoute()
+  },
+  { immediate: true },
+)
+
+watch(journeyDetailVisible, (visible) => {
+  if (!visible) {
+    targetDiscussionId.value = null
+  }
+})
 
 function handleViewCustomer(customerId: string): void {
   clearJourneyDetailSelection()
@@ -513,22 +613,6 @@ watchEffect(() => {
   void refreshActiveProjection()
 })
 
-const route = useRoute()
-watch(
-  () => [route.query['journeyId'], route.query['customerId']] as const,
-  ([rawJourney, rawCustomer]) => {
-    const journeyRaw = Array.isArray(rawJourney) ? rawJourney[0] : rawJourney
-    const customerRaw = Array.isArray(rawCustomer) ? rawCustomer[0] : rawCustomer
-    const journeyId = typeof journeyRaw === 'string' ? journeyRaw.trim() : ''
-    const customerId = typeof customerRaw === 'string' ? customerRaw.trim() : ''
-    if (journeyId !== '' && customerId !== '') {
-      selectedJourneyCustomerId.value = customerId
-      selectedJourneyId.value = journeyId
-      journeyDetailVisible.value = true
-    }
-  },
-  { immediate: true },
-)
 onMounted(() => {
   void fetchOwnerOptions()
   void customFilterViews.loadCustomViews()
@@ -643,6 +727,7 @@ onMounted(() => {
     :customer-name="selectedJourneyCustomerName"
     :journey-id="selectedJourneyId"
     :journey-name="selectedJourneyName"
+    :target-discussion-id="targetDiscussionId"
     :visible="journeyDetailVisible"
     @update:visible="handleJourneyDetailVisibleChange"
     @refresh="refreshJourneyProjection"

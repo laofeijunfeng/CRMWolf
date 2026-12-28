@@ -39,6 +39,7 @@ class OutboundNotificationEventType:
     OPPORTUNITY_LOST = "opportunity_lost"
     TODO_ASSIGNED = "todo_assigned"
     TODO_OVERDUE = "todo_overdue"
+    DISCUSSION_NOTIFY = "discussion_notify"
 
     APPROVAL = frozenset(
         {
@@ -66,6 +67,7 @@ class OutboundNotificationEventType:
             OPPORTUNITY_LOST,
             TODO_ASSIGNED,
             TODO_OVERDUE,
+            DISCUSSION_NOTIFY,
         }
     )
     ALL = APPROVAL | BUSINESS
@@ -131,7 +133,7 @@ class OutboundNotificationJob(Base):
             "'account_created', 'account_status_won', 'account_status_lost', "
             "'customer_returned', 'lead_claimed', 'lead_assigned', 'lead_assigned_previous', "
             "'customer_transferred', 'customer_transferred_previous', "
-            "'opportunity_won', 'opportunity_lost', 'todo_assigned', 'todo_overdue')",
+            "'opportunity_won', 'opportunity_lost', 'todo_assigned', 'todo_overdue', 'discussion_notify')",
             name="ck_outbound_notification_job_event_type",
         ),
         CheckConstraint(

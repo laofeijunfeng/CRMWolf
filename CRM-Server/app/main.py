@@ -35,6 +35,7 @@ from app.api import (
     follow_up_tasks,
     global_search,
     industry,
+    internal_discussions,
     invoices,
     leads,
     legacy_agent,
@@ -144,6 +145,7 @@ api_router.include_router(follow_up_tasks.router)
 api_router.include_router(follow_up_tasks.projection_router)
 api_router.include_router(follow_up_tasks.observability_router)
 api_router.include_router(global_search.router)
+api_router.include_router(internal_discussions.router)
 api_router.include_router(business_journeys.router)
 api_router.include_router(system_configs.router)
 api_router.include_router(view_preferences.router)

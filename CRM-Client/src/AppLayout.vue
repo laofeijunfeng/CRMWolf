@@ -94,6 +94,10 @@
             >
               <Search class="header-circle-icon" aria-hidden="true" />
             </Button>
+            <!-- 移动端 @我的讨论 入口（仅 <768px 显示，不占用底栏 5 槽） -->
+            <div class="header-discussion-wrap">
+              <DiscussionInboxTrigger variant="mobile-bar" />
+            </div>
 
             <!-- 移动端保留最高优先级操作，其余进入更多菜单 -->
             <div v-if="visibleHeaderActions.length > 0" class="header-actions-mobile">
@@ -187,6 +191,7 @@
     <MobileBottomNav v-show="!mobileBottomNavHidden" />
     <GlobalSearchModal />
     <GlobalSearchDetailHost />
+    <RedactedDiscussionDialog />
 
 
   </SidebarProvider>
@@ -233,6 +238,8 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import GlobalSearchModal from '@/components/global-search/GlobalSearchModal.vue'
 import GlobalSearchDetailHost from '@/components/global-search/GlobalSearchDetailHost.vue'
 import { useGlobalSearchStore } from '@/stores/globalSearch'
+import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import RedactedDiscussionDialog from '@/components/discussions/RedactedDiscussionDialog.vue'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
 
 const router = useRouter()
@@ -674,7 +681,8 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
 }
 
 // Header Buttons
-.header-search-btn {
+.header-search-btn,
+.header-discussion-wrap {
   display: none;
 }
 
@@ -894,6 +902,11 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     &:active {
       transform: scale(var(--press-scale));
     }
+  }
+
+  .header-discussion-wrap {
+    display: inline-flex;
+    align-items: center;
   }
 
   .header-circle-icon {

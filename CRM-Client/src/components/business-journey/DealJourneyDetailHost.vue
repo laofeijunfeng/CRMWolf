@@ -42,6 +42,7 @@ interface Props {
   journeyId: string
   journeyName?: string
   journey?: DealJourney | null
+  targetDiscussionId?: string | null | undefined
   embedded?: boolean
   canEditCustomerBilling?: boolean | null
   /** 当前用户在旅程客户的协作成员级别 (CRM-302)：null = 已确认不是成员；不传 = 未知，由旅程内容自己拉成员列表 */
@@ -113,6 +114,7 @@ const props = withDefaults(defineProps<Props>(), {
   customerName: '',
   journeyName: '',
   journey: null,
+  targetDiscussionId: null,
   embedded: false,
   canEditCustomerBilling: null,
   customerMemberLevel: undefined,
@@ -678,6 +680,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :customer-id="customerId"
         :journey-id="journeyId"
         :journey="journey ?? null"
+        :target-discussion-id="targetDiscussionId ?? null"
         :embedded="embedded ?? false"
         :show-breadcrumb="false"
         :hide-footer="hideJourneyFooter"
