@@ -643,18 +643,6 @@ const isSummaryRowVisible = computed(() =>
   )
 )
 
-const paginationSummaryText = computed(() => {
-  if (!props.summaryEnabled) {
-    return `共 ${props.total} 条`
-  }
-  if (props.total <= 0) {
-    return '共 0 条匹配记录'
-  }
-  const pageStart = (props.page - 1) * props.pageSize + 1
-  const pageEnd = Math.min(props.total, props.page * props.pageSize)
-  return `共 ${props.total} 条匹配记录 · 当前第 ${pageStart}–${pageEnd} 条（列底汇总按全部 ${props.total} 条计算）`
-})
-
 const defaultResolvedColumns = computed<ProcessedColumn[]>(() => resolveColumns(tableColumns.value))
 const defaultVisibleByKey = computed(() => {
   const result: Record<string, boolean> = {}
@@ -1748,8 +1736,9 @@ onBeforeUnmount(() => {
           'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
         }"
       >
-        <span class="total-text">{{ paginationSummaryText }}</span>
+        <span class="total-text">共 {{ total }} 条</span>
         <Pagination
+          class="data-table-pagination"
           :page="page"
           :items-per-page="pageSize"
           :total="total"
@@ -2846,6 +2835,9 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         right: auto;
         bottom: auto;
         transform: none;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
         width: 100%;
         max-width: 100%;
         height: auto;
@@ -2860,6 +2852,20 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         backdrop-filter: none;
         -webkit-backdrop-filter: none;
         box-shadow: var(--shadow-1);
+
+        .total-text {
+          justify-self: start;
+        }
+
+        .data-table-pagination {
+          width: auto;
+          margin: 0;
+          justify-self: center;
+        }
+
+        .page-size-field {
+          justify-self: end;
+        }
       }
     }
     &.data-table-card--compact {

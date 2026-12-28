@@ -292,7 +292,7 @@ describe('DataTable summary integration', () => {
     { id: 1, opportunity_name: '项目 A', total_amount: 100000, owner_name: '张三' },
   ]
 
-  it('renders docked full-dataset pagination copy when summaryEnabled is true', () => {
+  it('renders concise total copy and centered pagination slot when summaryEnabled is true', () => {
     const wrapper = trackMount(
       mount(DataTable, {
         props: {
@@ -308,9 +308,8 @@ describe('DataTable summary integration', () => {
       }),
     )
 
-    expect(wrapper.get('.total-text').text()).toBe(
-      '共 120 条匹配记录 · 当前第 21–40 条（列底汇总按全部 120 条计算）',
-    )
+    expect(wrapper.get('.total-text').text()).toBe('共 120 条')
+    expect(wrapper.find('.data-table-pagination').exists()).toBe(true)
   })
 
   it('preserves columns when saving summary preference and preserves summaries when saving columns (Edge Case #8)', async () => {
