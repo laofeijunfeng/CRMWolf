@@ -6,6 +6,7 @@
       type="button"
       size="sm"
       :variant="action.type === 'retry' ? 'outline' : 'secondary'"
+      class="max-[767px]:min-h-touch-target"
       :disabled="disabled === true"
       @click="emit('action', action.action_id)"
     >

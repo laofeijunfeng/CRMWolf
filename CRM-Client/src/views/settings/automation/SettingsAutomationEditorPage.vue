@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { ArrowLeft, Info, Play, Save, Send } from 'lucide-vue-next'
 import automationApi from '@/api/automation'
@@ -17,23 +17,35 @@ import AutomationConditionList from '@/components/automation/AutomationCondition
 import AutomationRecipientPicker from '@/components/automation/AutomationRecipientPicker.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import {
   CheckboxField,
+  CopyableText,
   ErrorState,
+  FieldHelpTip,
+  FormErrorSummary,
   InputField,
   LoadingSkeleton,
   SelectField,
+  TableToolbarButton,
   TextareaField,
 } from '@/components/crmwolf'
 import { usePageTitle } from '@/composables/usePageTitle'
+import { useRouteLeaveGuard } from '@/composables/useRouteLeaveGuard'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
-import { confirmDiscardChanges } from '@/utils/confirmDialog'
 import { handleApiError } from '@/utils/errorHandler'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
+
+interface EditorValidationItem {
+  field: string
+  label: string
+  message: string
+  targetId?: string
+}
 
 usePageTitle()
 
@@ -41,7 +53,7 @@ const route = useRoute()
 const router = useRouter()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess, permissionsPending } = useSettingsAccess()
+const { canAccess, permissionsPending, permissionsUnavailable } = useSettingsAccess()
 const settingsItem = getSettingsNavigationItem('automation')
 const automationPublicId = computed(() => {
   const param = route.params['id']
@@ -56,9 +68,16 @@ const hasPermission = computed(() => {
     : permissionStore.hasPermission('automation:create')
 })
 const canPublish = computed(() => permissionStore.hasPermission('automation:publish'))
+const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
+
+const retryPermissions = async (): Promise<void> => {
+  await teamStore.retryPermissionSync()
+}
 
 const loading = ref(false)
 const saving = ref(false)
+const savingAction = ref<'draft' | 'publish' | 'dry-run' | null>(null)
+const submitAttempted = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const catalog = ref<AutomationCatalog | null>(null)
 const recipientsData = ref<AutomationRecipients | null>(null)
@@ -77,13 +96,17 @@ const config = ref<AutomationConfig>({
   allowed_writes: [],
 })
 const initialSnapshot = ref('')
-const bypassLeaveGuard = ref(false)
 
 const currentSnapshot = computed(() =>
   JSON.stringify({ name: name.value, templateKey: templateKey.value, config: config.value }),
 )
+
 const isDirty = computed(() => initialSnapshot.value !== '' && currentSnapshot.value !== initialSnapshot.value)
 
+const { allowNextNavigation } = useRouteLeaveGuard({
+  isDirty: () => isDirty.value,
+  isSubmitting: () => saving.value,
+})
 const selectedObjectCatalog = computed(() =>
   catalog.value?.objects.find((obj) => obj.object_type === config.value.object_type) ?? null,
 )
@@ -129,22 +152,50 @@ const previewSentence = computed(() => {
   return `${trigText}，检查${objLabel}并${hasAgent ? '由只读 Agent 分析、发送飞书通知' : '发送飞书通知'}${writePart}。`
 })
 
-const validationErrors = computed(() => {
-  const errs: string[] = []
-  if (name.value.trim().length === 0) errs.push('请填写自动化名称')
-  if (config.value.recipients.length === 0) errs.push('请至少选择一位通知接收人')
+const validationItems = computed<EditorValidationItem[]>(() => {
+  const errs: EditorValidationItem[] = []
+  if (name.value.trim().length === 0) {
+    errs.push({ field: 'name', label: '自动化名称', message: '请填写自动化名称', targetId: 'automation-name' })
+  }
+  if (config.value.recipients.length === 0) {
+    errs.push({ field: 'recipients', label: '通知接收人', message: '请至少选择一位通知接收人', targetId: 'automation-recipients' })
+  }
   if (config.value.allowed_writes.length > 0 && config.value.confirmers.length === 0) {
-    errs.push('已勾选需要确认的写入动作，请配置至少一位确认人')
+    errs.push({ field: 'confirmers', label: '写入确认人', message: '已勾选需要确认的写入动作，请配置至少一位确认人', targetId: 'automation-confirmers' })
   }
-  for (const step of config.value.steps) {
+  config.value.steps.forEach((step, idx) => {
     if (step.kind === 'agent') {
-      if ((step.goal ?? '').trim() === '') errs.push(`步骤「${step.title}」的目标说明不能为空`)
-      if (!step.tools || step.tools.length === 0) errs.push(`步骤「${step.title}」至少选择一个只读工具`)
+      if ((step.goal ?? '').trim() === '') {
+        errs.push({
+          field: `step-${idx}-goal`,
+          label: `步骤「${step.title || idx + 1}」目标说明`,
+          message: '目标说明不能为空',
+          targetId: `automation-step-goal-${idx}`,
+        })
+      }
+      if (!step.tools || step.tools.length === 0) {
+        errs.push({
+          field: `step-${idx}-tools`,
+          label: `步骤「${step.title || idx + 1}」只读工具`,
+          message: '请至少选择一个只读工具',
+        })
+      }
     }
-  }
+  })
   return errs
 })
 
+const visibleValidationItems = computed<EditorValidationItem[]>(() =>
+  submitAttempted.value ? validationItems.value : [],
+)
+
+const fieldErrorMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {}
+  for (const item of visibleValidationItems.value) {
+    if (!(item.field in map)) map[item.field] = item.message
+  }
+  return map
+})
 const loadInitialData = async (): Promise<void> => {
   loading.value = true
   loadError.value = null
@@ -190,11 +241,6 @@ watch(
   },
   { immediate: true },
 )
-onBeforeRouteLeave(async () => {
-  if (bypassLeaveGuard.value || !isDirty.value) return true
-  return confirmDiscardChanges('leave')
-})
-
 const toggleStepTool = (step: AutomationStepConfig, toolKey: string, checked: boolean): void => {
   const next = new Set(step.tools ?? [])
   if (checked) next.add(toolKey)
@@ -210,8 +256,9 @@ const toggleTriggerEvent = (eventKey: string, checked: boolean): void => {
 }
 
 const persistDraft = async (): Promise<AutomationDetail | null> => {
-  if (validationErrors.value.length > 0) {
-    toast.error(validationErrors.value[0] ?? '请检查配置项')
+  submitAttempted.value = true
+  if (validationItems.value.length > 0) {
+    toast.error(validationItems.value[0]?.message ?? '请检查配置项')
     return null
   }
   if (existingDetail.value) {
@@ -236,55 +283,75 @@ const persistDraft = async (): Promise<AutomationDetail | null> => {
 
 const handleSaveDraft = async (): Promise<void> => {
   saving.value = true
+  savingAction.value = 'draft'
   try {
     const saved = await persistDraft()
     if (!saved) return
     toast.success('草稿已保存')
-    bypassLeaveGuard.value = true
+    allowNextNavigation()
     void router.push(`/settings/automation/${saved.public_id}`)
   } catch (err) {
     handleApiError(err, '保存草稿失败')
   } finally {
     saving.value = false
+    savingAction.value = null
   }
 }
 
 const handleSaveAndPublish = async (): Promise<void> => {
   saving.value = true
+  savingAction.value = 'publish'
   try {
     const saved = await persistDraft()
     if (!saved) return
     await automationApi.publish(saved.public_id)
     toast.success('已保存并发布')
-    bypassLeaveGuard.value = true
+    allowNextNavigation()
     void router.push(`/settings/automation/${saved.public_id}`)
   } catch (err) {
     handleApiError(err, '发布失败')
   } finally {
     saving.value = false
+    savingAction.value = null
   }
 }
 
 const handleSaveAndDryRun = async (): Promise<void> => {
   saving.value = true
+  savingAction.value = 'dry-run'
   try {
     const saved = await persistDraft()
     if (!saved) return
     const run = await automationApi.dryRun(saved.public_id)
     toast.success('试运行已完成')
-    bypassLeaveGuard.value = true
+    allowNextNavigation()
     void router.push(`/settings/automation/${saved.public_id}/runs/${run.public_id}`)
   } catch (err) {
     handleApiError(err, '试运行失败')
   } finally {
     saving.value = false
+    savingAction.value = null
   }
 }
 </script>
 
 <template>
   <SettingsContent ariaLabel="配置自动化">
-    <LoadingSkeleton v-if="permissionsPending" :rows="6" />
+    <ErrorState
+      v-if="permissionsUnavailable"
+      variant="error"
+      title="权限信息暂不可用"
+      description="暂时无法确认你的自动化权限，请重试权限同步。"
+    >
+      <template #action>
+        <Button type="button" variant="outline" size="sm" :loading="retryingPermissions" @click="retryPermissions">
+          重试权限同步
+        </Button>
+      </template>
+    </ErrorState>
+
+    <LoadingSkeleton v-else-if="permissionsPending" :rows="6" />
+
     <ErrorState
       v-else-if="!hasPermission"
       variant="forbidden"
@@ -296,45 +363,55 @@ const handleSaveAndDryRun = async (): Promise<void> => {
       v-else-if="loadError"
       :title="loadError.title"
       :description="loadError.description"
-      @retry="loadInitialData"
-    />
+    >
+      <template #action>
+        <Button type="button" variant="outline" size="sm" @click="loadInitialData">
+          重新加载
+        </Button>
+      </template>
+    </ErrorState>
 
     <LoadingSkeleton v-else-if="loading" :rows="6" />
 
     <template v-else>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="-ml-2 mb-1"
+      <div class="flex flex-col gap-space-2 md:flex-row md:items-center md:justify-between">
+        <div class="flex min-w-0 items-center gap-space-3">
+          <TableToolbarButton
+            icon-only
+            tooltip="返回"
+            aria-label="返回"
             @click="router.push(existingDetail ? `/settings/automation/${existingDetail.public_id}` : '/settings/automation')"
           >
-            <ArrowLeft class="mr-1 size-4" aria-hidden="true" />
-            返回
-          </Button>
-          <div class="flex items-center gap-2">
-            <h1 class="text-xl font-semibold tracking-tight text-foreground">
-              {{ isEditMode ? '编辑自动化' : '新建自动化' }}
-            </h1>
-            <Badge v-if="existingDetail" variant="secondary">{{ existingDetail.code }}</Badge>
-          </div>
+            <ArrowLeft class="size-4" aria-hidden="true" />
+          </TableToolbarButton>
+          <span class="truncate text-body-strong text-foreground">
+            {{ isEditMode ? '编辑自动化' : '新建自动化' }}
+          </span>
+          <CopyableText
+            v-if="existingDetail"
+            :value="existingDetail.code"
+            label="规则编号"
+            class="text-caption"
+          />
         </div>
       </div>
 
-      <form class="flex flex-col gap-5" @submit.prevent="handleSaveDraft">
-        <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-sm font-semibold text-foreground">1. 基本信息与触发方式</h2>
-            <Badge variant="outline">草稿可随时试运行</Badge>
+      <FormErrorSummary :items="visibleValidationItems" />
+
+      <form class="flex flex-col gap-space-4" @submit.prevent="handleSaveDraft">
+        <Card class="flex flex-col gap-space-4 p-space-4">
+          <div class="flex items-center justify-between gap-space-2">
+            <h2 class="text-body-strong text-foreground">1. 基本信息与触发方式</h2>
+            <Badge variant="outline" class="font-medium">草稿可随时试运行</Badge>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div class="grid grid-cols-1 gap-space-4 md:grid-cols-2">
             <InputField
+              id="automation-name"
               v-model="name"
               label="自动化名称"
               placeholder="例如：商机阶段停留提醒"
+              :error="fieldErrorMap['name'] ?? ''"
               required
             />
             <SelectField
@@ -346,7 +423,14 @@ const handleSaveAndDryRun = async (): Promise<void> => {
             />
           </div>
 
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div
+            :class="[
+              'grid grid-cols-1 gap-space-4',
+              config.trigger.kind === 'schedule' && config.trigger.frequency === 'weekly'
+                ? 'md:grid-cols-4'
+                : 'md:grid-cols-3',
+            ]"
+          >
             <SelectField
               :model-value="config.trigger.kind"
               label="触发方式"
@@ -384,9 +468,9 @@ const handleSaveAndDryRun = async (): Promise<void> => {
             </template>
           </div>
 
-          <div v-if="config.trigger.kind === 'event'" class="flex flex-col gap-2">
-            <div class="text-xs font-medium text-foreground">监听的业务事件</div>
-            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div v-if="config.trigger.kind === 'event'" class="flex flex-col gap-space-2">
+            <div class="text-caption font-medium text-foreground">监听的业务事件</div>
+            <div class="grid grid-cols-1 gap-space-2 sm:grid-cols-2">
               <CheckboxField
                 v-for="ev in eventOptions"
                 :key="ev.value"
@@ -396,23 +480,23 @@ const handleSaveAndDryRun = async (): Promise<void> => {
               />
             </div>
           </div>
-        </section>
+        </Card>
 
-        <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
+        <Card class="flex flex-col gap-space-4 p-space-4">
           <div>
-            <h2 class="text-sm font-semibold text-foreground">2. 过滤条件</h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">所有条件同时满足时才会进入后续步骤。</p>
+            <h2 class="text-body-strong text-foreground">2. 过滤条件</h2>
+            <p class="mt-space-1 text-caption text-muted-foreground">所有条件同时满足时才会进入后续步骤。</p>
           </div>
           <AutomationConditionList
             v-model="config.conditions"
             :object-catalog="selectedObjectCatalog"
           />
-        </section>
+        </Card>
 
-        <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
+        <Card class="flex flex-col gap-space-4 p-space-4">
           <div>
-            <h2 class="text-sm font-semibold text-foreground">3. 做什么（执行步骤）</h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">
+            <h2 class="text-body-strong text-foreground">3. 做什么（执行步骤）</h2>
+            <p class="mt-space-1 text-caption text-muted-foreground">
               Agent 步骤仅允许调用只读工具查数，并受单次步数和估算成本上限保护。
             </p>
           </div>
@@ -420,12 +504,12 @@ const handleSaveAndDryRun = async (): Promise<void> => {
           <div
             v-for="(step, idx) in config.steps"
             :key="step.key || idx"
-            class="flex flex-col gap-4 rounded-lg border border-border bg-muted/20 p-4"
+            class="flex flex-col gap-space-4 rounded-lg border border-hairline bg-muted/20 p-space-4"
           >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <Badge variant="secondary">步骤 {{ idx + 1 }}</Badge>
-                <span class="text-sm font-medium text-foreground">
+            <div class="flex flex-wrap items-center justify-between gap-space-2">
+              <div class="flex items-center gap-space-2">
+                <Badge variant="secondary" class="font-medium tabular-nums">步骤 {{ idx + 1 }}</Badge>
+                <span class="text-body font-medium text-foreground">
                   {{ step.kind === 'agent' ? '只读 Agent 分析与起草' : '固定规则飞书通知' }}
                 </span>
               </div>
@@ -439,16 +523,23 @@ const handleSaveAndDryRun = async (): Promise<void> => {
 
             <template v-if="step.kind === 'agent'">
               <TextareaField
+                :id="`automation-step-goal-${idx}`"
                 :model-value="step.goal ?? ''"
                 label="目标说明（告诉助手要查什么、起草什么）"
                 placeholder="例如：查看该商机近 30 天客户时间线，总结停留原因并起草下一步跟进任务"
+                :error="fieldErrorMap[`step-${idx}-goal`] ?? ''"
                 required
                 @update:model-value="(val) => { step.goal = String(val ?? '') }"
               />
 
-              <div class="flex flex-col gap-2">
-                <div class="text-xs font-medium text-foreground">允许调用的只读工具</div>
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <div class="flex flex-col gap-space-2">
+                <div class="flex items-center gap-space-1 text-caption font-medium text-foreground">
+                  <span>允许调用的只读工具</span>
+                  <FieldHelpTip label="只读工具说明">
+                    Agent 仅可调用勾选的只读工具查数，不会自动修改任何 CRM 业务记录。
+                  </FieldHelpTip>
+                </div>
+                <div class="grid grid-cols-1 gap-space-2 sm:grid-cols-2 md:grid-cols-3">
                   <CheckboxField
                     v-for="tool in catalog?.tools ?? []"
                     :key="tool.key"
@@ -458,20 +549,25 @@ const handleSaveAndDryRun = async (): Promise<void> => {
                     @update:model-value="(val) => toggleStepTool(step, tool.key, Boolean(val))"
                   />
                 </div>
+                <p v-if="fieldErrorMap[`step-${idx}-tools`]" class="m-0 text-caption font-medium text-tone-danger" role="alert">
+                  {{ fieldErrorMap[`step-${idx}-tools`] }}
+                </p>
               </div>
 
-              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div class="grid grid-cols-1 gap-space-4 sm:grid-cols-2">
                 <InputField
                   :model-value="step.max_steps ?? 6"
                   type="number"
                   label="单次最大工具步数（1–12）"
+                  suffix="步"
                   @update:model-value="(val) => { step.max_steps = Math.max(1, Math.min(12, Number(val) || 6)) }"
                 />
                 <InputField
                   :model-value="step.cost_limit ?? 0.5"
                   type="number"
                   step="0.1"
-                  label="单次成本上限（元，估算）"
+                  label="单次成本上限（估算）"
+                  suffix="元"
                   @update:model-value="(val) => { step.cost_limit = Math.max(0.05, Number(val) || 0.5) }"
                 />
               </div>
@@ -487,65 +583,66 @@ const handleSaveAndDryRun = async (): Promise<void> => {
               />
             </template>
           </div>
-        </section>
+        </Card>
 
-        <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
+        <Card class="flex flex-col gap-space-4 p-space-4">
           <div>
-            <h2 class="text-sm font-semibold text-foreground">4. 结果给谁与谁来确认</h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">通知接收人会收到飞书卡片；若允许写入草稿，需要指定确认人。</p>
+            <h2 class="text-body-strong text-foreground">4. 结果给谁与谁来确认</h2>
+            <p class="mt-space-1 text-caption text-muted-foreground">通知接收人会收到飞书卡片；若允许写入草稿，需要指定确认人。</p>
           </div>
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div class="grid grid-cols-1 gap-space-4 md:grid-cols-2">
             <AutomationRecipientPicker
+              id="automation-recipients"
               v-model="config.recipients"
               :preset-tokens="catalog?.recipients ?? []"
               :recipients-data="recipientsData"
               label="通知接收人"
               placeholder="选择接收飞书卡片的对象"
+              :error="fieldErrorMap['recipients'] ?? ''"
               required
             />
             <AutomationRecipientPicker
+              id="automation-confirmers"
               v-model="config.confirmers"
               :preset-tokens="catalog?.recipients ?? []"
               :recipients-data="recipientsData"
               label="写入确认人"
               placeholder="勾选写入动作后必填"
               helper-text="确认时还会再次校验确认人本人对目标客户/联系人的写入权限。"
+              :error="fieldErrorMap['confirmers'] ?? ''"
               :required="config.allowed_writes.length > 0"
             />
           </div>
-        </section>
+        </Card>
 
-        <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
+        <Card class="flex flex-col gap-space-4 p-space-4">
           <div>
-            <h2 class="text-sm font-semibold text-foreground">5. 动作与风险边界</h2>
-            <p class="mt-0.5 text-xs text-muted-foreground">明确区分自动执行、需人确认、首版不允许三类能力。</p>
+            <h2 class="text-body-strong text-foreground">5. 动作与风险边界</h2>
+            <p class="mt-space-1 text-caption text-muted-foreground">明确区分自动执行、需人确认、首版不允许三类能力。</p>
           </div>
           <AutomationActionRiskList
             v-if="catalog"
             v-model="config.allowed_writes"
             :actions="catalog.actions"
           />
-        </section>
+        </Card>
 
-        <section class="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 shadow-xs">
-          <h2 class="text-sm font-semibold text-foreground">6. 一句话规则预览</h2>
-          <p class="rounded-lg bg-muted/40 px-4 py-3 text-sm text-foreground">
+        <Card class="flex flex-col gap-space-3 p-space-4">
+          <h2 class="text-body-strong text-foreground">6. 一句话规则预览</h2>
+          <p class="rounded-lg bg-muted/40 px-space-4 py-space-3 text-body text-foreground">
             {{ previewSentence }}
           </p>
-          <ul v-if="validationErrors.length > 0" class="flex flex-col gap-1 text-xs text-destructive">
-            <li v-for="(err, idx) in validationErrors" :key="idx">• {{ err }}</li>
-          </ul>
-        </section>
+        </Card>
 
-        <footer class="settings-form-actions flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2 text-xs text-muted-foreground">
+        <footer class="settings-form-actions flex-wrap items-center justify-between gap-space-3">
+          <div class="flex items-center gap-space-2 text-caption text-muted-foreground">
             <Info class="size-4 shrink-0" aria-hidden="true" />
             <span>保存草稿不会影响当前已发布版本；点击「发布」后才会按新规则生效。</span>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-space-2">
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               :disabled="saving"
               @click="router.push(existingDetail ? `/settings/automation/${existingDetail.public_id}` : '/settings/automation')"
             >
@@ -554,23 +651,30 @@ const handleSaveAndDryRun = async (): Promise<void> => {
             <Button
               type="button"
               variant="outline"
+              :loading="savingAction === 'dry-run'"
               :disabled="saving"
               @click="handleSaveAndDryRun"
             >
-              <Play class="mr-1.5 size-3.5" aria-hidden="true" />
+              <Play class="size-3.5" aria-hidden="true" />
               保存并试运行
             </Button>
-            <Button type="submit" variant="outline" :disabled="saving">
-              <Save class="mr-1.5 size-3.5" aria-hidden="true" />
+            <Button
+              type="submit"
+              :variant="canPublish ? 'outline' : 'default'"
+              :loading="savingAction === 'draft'"
+              :disabled="saving"
+            >
+              <Save class="size-3.5" aria-hidden="true" />
               保存为草稿
             </Button>
             <Button
               v-if="canPublish"
               type="button"
+              :loading="savingAction === 'publish'"
               :disabled="saving"
               @click="handleSaveAndPublish"
             >
-              <Send class="mr-1.5 size-3.5" aria-hidden="true" />
+              <Send class="size-3.5" aria-hidden="true" />
               发布
             </Button>
           </div>

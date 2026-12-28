@@ -1929,25 +1929,29 @@ onBeforeUnmount((): void => {
                       </span>
                     </template>
                     <template #actions>
-                      <button
+                      <Button
                         v-if="canPreviewFile(invoiceFile)"
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         :aria-label="`预览${invoiceFile.name}`"
                         @click="openDesktopPreview(invoiceFile, handleDownloadWithFeedback)"
                       >
                         <Eye class="size-icon-sm" aria-hidden="true" />
-                      </button>
-                      <button v-if="originalInvoiceBlocked" type="button" disabled aria-label="不能下载">
+                      </Button>
+                      <Button v-if="originalInvoiceBlocked" type="button" variant="ghost" size="icon-sm" disabled aria-label="不能下载">
                         <Download class="size-icon-sm" aria-hidden="true" />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         v-else
                         type="button"
+                        variant="ghost"
+                        size="icon-sm"
                         :aria-label="`下载${invoiceFile.name}`"
                         @click="handleDownloadWithFeedback(invoiceFile)"
                       >
                         <Download class="size-icon-sm" aria-hidden="true" />
-                      </button>
+                      </Button>
                     </template>
                   </FileRow>
                 </DetailGroup>
@@ -1972,13 +1976,15 @@ onBeforeUnmount((): void => {
                           </template>
                           <template #status><span /></template>
                           <template v-if="!isSourceMode && canCompleteReissue(item.card.reissue)" #actions>
-                            <button
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               aria-label="完成重开"
                               @click="handleOpenCompleteReissue(item.card.reissue)"
                             >
                               <Stamp class="size-icon-sm" aria-hidden="true" />
-                            </button>
+                            </Button>
                           </template>
                         </PlanRow>
                         <SpecTable :items="buildReissueDetailItems(item.card)" class="px-space-2">
@@ -2014,21 +2020,25 @@ onBeforeUnmount((): void => {
                             </span>
                           </template>
                           <template #actions>
-                            <button
+                            <Button
                               v-if="canPreviewFile(file)"
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               :aria-label="`预览${file.name}`"
                               @click="openDesktopPreview(file, (target) => handleDownloadReissueAttachment(item.card.reissue, target))"
                             >
                               <Eye class="size-icon-sm" aria-hidden="true" />
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               :aria-label="`下载${file.name}`"
                               @click="handleDownloadReissueAttachment(item.card.reissue, file)"
                             >
                               <Download class="size-icon-sm" aria-hidden="true" />
-                            </button>
+                            </Button>
                           </template>
                         </FileRow>
                         <ApprovalProcessGeneric
@@ -2082,21 +2092,25 @@ onBeforeUnmount((): void => {
                             </span>
                           </template>
                           <template #actions>
-                            <button
+                            <Button
                               v-if="canPreviewFile(file)"
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               :aria-label="`预览${file.name}`"
                               @click="openDesktopPreview(file, (target) => handleDownloadRedOffsetAttachment(redOffset, target))"
                             >
                               <Eye class="size-icon-sm" aria-hidden="true" />
-                            </button>
-                            <button
+                            </Button>
+                            <Button
                               type="button"
+                              variant="ghost"
+                              size="icon-sm"
                               :aria-label="`下载${file.name}`"
                               @click="handleDownloadRedOffsetAttachment(redOffset, file)"
                             >
                               <Download class="size-icon-sm" aria-hidden="true" />
-                            </button>
+                            </Button>
                           </template>
                         </FileRow>
                       </div>

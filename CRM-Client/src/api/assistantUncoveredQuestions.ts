@@ -17,6 +17,7 @@ export interface ListUncoveredQuestionsParams {
   reason?: UncoveredReason
   object?: string
   field?: string
+  q?: string
   limit?: number
   offset?: number
 }
@@ -24,9 +25,15 @@ export interface ListUncoveredQuestionsParams {
 export async function listUncoveredQuestions(
   params?: ListUncoveredQuestionsParams
 ): Promise<UncoveredListResponse> {
+  let requestParams: ListUncoveredQuestionsParams | undefined
+  if (params !== undefined) {
+    const { q, ...rest } = params
+    const trimmedQ = q?.trim()
+    requestParams = trimmedQ !== undefined && trimmedQ.length > 0 ? { ...rest, q: trimmedQ } : rest
+  }
   // eslint-disable-next-line crmwolf/require-zod-schema -- parsed below
   const payload: unknown = await request.get('/v1/assistant/uncovered-questions', {
-    params
+    params: requestParams
   })
   return UncoveredListResponseSchema.parse(payload)
 }

@@ -611,7 +611,7 @@ watch(() => props.open, (open) => {
 
           <div v-else-if="preferencesFailed" class="grid justify-items-start gap-space-2" role="alert">
             <p class="m-0 text-caption text-tone-danger">{{ PREFERENCE_LOAD_FAILED }}</p>
-            <Button type="button" variant="outline" size="sm" @click="loadPreferences">重试</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" @click="loadPreferences">重试</Button>
           </div>
 
           <form v-else class="grid gap-space-4" novalidate @submit.prevent="savePreferences">
@@ -633,13 +633,13 @@ watch(() => props.open, (open) => {
             />
 
             <div role="group" class="grid gap-space-2" :aria-labelledby="MEANINGS_LABEL_ID">
-              <div class="flex min-h-5 items-center justify-between gap-space-2">
+              <div class="flex min-h-control-xs items-center justify-between gap-space-2">
                 <span :id="MEANINGS_LABEL_ID" class="text-caption font-medium text-foreground">常用说法的默认含义</span>
                 <Button
                   v-if="canAddMeaning"
                   type="button"
                   variant="ghost"
-                  class="h-5 w-5 shrink-0 px-space-1 max-[767px]:h-touch-target max-[767px]:w-touch-target"
+                  class="h-space-6 w-space-6 shrink-0 px-space-1 max-[767px]:h-touch-target max-[767px]:min-w-touch-target"
                   aria-label="添加一条默认含义"
                   @click="addMeaning"
                 >
@@ -712,7 +712,7 @@ watch(() => props.open, (open) => {
             >{{ preferenceError }}</p>
 
             <div>
-              <Button type="submit" :loading="saving">保存</Button>
+              <Button type="submit" class="max-[767px]:min-h-touch-target" :loading="saving">保存</Button>
             </div>
           </form>
         </section>
@@ -735,7 +735,7 @@ watch(() => props.open, (open) => {
 
           <div v-else-if="conventionsState === 'error'" class="grid justify-items-start gap-space-2" role="alert">
             <p class="m-0 text-caption text-tone-danger">{{ CONVENTION_LOAD_FAILED }}</p>
-            <Button type="button" variant="outline" size="sm" @click="loadConventions">重试</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" @click="loadConventions">重试</Button>
           </div>
 
           <template v-else>
@@ -751,6 +751,7 @@ watch(() => props.open, (open) => {
                 type="button"
                 variant="outline"
                 size="sm"
+                class="max-[767px]:min-h-touch-target"
                 @click="startCreate"
               >
                 <Plus aria-hidden="true" />
@@ -792,17 +793,19 @@ watch(() => props.open, (open) => {
                 tabindex="-1"
               >{{ editorError }}</p>
               <div class="flex flex-wrap items-center justify-end gap-space-2">
-                <Button type="button" variant="ghost" size="sm" :disabled="editorBusy !== null" @click="closeEditor">取消</Button>
+                <Button type="button" variant="ghost" size="sm" class="max-[767px]:min-h-touch-target" :disabled="editorBusy !== null" @click="closeEditor">取消</Button>
                 <Button
                   type="submit"
                   variant="outline"
                   size="sm"
+                  class="max-[767px]:min-h-touch-target"
                   :loading="editorBusy === 'save'"
                   :disabled="editorBusy !== null"
                 >保存草稿</Button>
                 <Button
                   type="button"
                   size="sm"
+                  class="max-[767px]:min-h-touch-target"
                   :loading="editorBusy === 'publish'"
                   :disabled="editorBusy !== null"
                   @click="publishEditor"
@@ -852,12 +855,13 @@ watch(() => props.open, (open) => {
                 >{{ conventionError.message }}</p>
 
                 <div v-if="canManageConventions" class="flex flex-wrap items-center gap-space-1">
-                  <Button type="button" variant="ghost" size="sm" :disabled="busyConventionId !== null" @click="startEdit(item)">编辑</Button>
+                  <Button type="button" variant="ghost" size="sm" class="max-[767px]:min-h-touch-target" :disabled="busyConventionId !== null" @click="startEdit(item)">编辑</Button>
                   <Button
                     v-if="item.status === 'draft' || hasUnpublishedChanges(item)"
                     type="button"
                     variant="ghost"
                     size="sm"
+                    class="max-[767px]:min-h-touch-target"
                     :loading="busyConventionId === item.public_id"
                     :disabled="busyConventionId !== null"
                     @click="publishConvention(item)"
@@ -867,6 +871,7 @@ watch(() => props.open, (open) => {
                     type="button"
                     variant="ghost"
                     size="sm"
+                    class="max-[767px]:min-h-touch-target"
                     :loading="busyConventionId === item.public_id"
                     :disabled="busyConventionId !== null"
                     @click="toggleConvention(item)"
@@ -875,7 +880,7 @@ watch(() => props.open, (open) => {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    class="text-tone-danger"
+                    class="text-tone-danger max-[767px]:min-h-touch-target"
                     :loading="busyConventionId === item.public_id"
                     :disabled="busyConventionId !== null"
                     @click="deleteConvention(item)"
@@ -903,7 +908,7 @@ watch(() => props.open, (open) => {
 
           <div v-else-if="metricRequestsState === 'error'" class="grid justify-items-start gap-space-2" role="alert">
             <p class="m-0 text-caption text-tone-danger">{{ METRIC_REQUEST_LOAD_FAILED }}</p>
-            <Button type="button" variant="outline" size="sm" @click="loadMetricRequests">重试</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" @click="loadMetricRequests">重试</Button>
           </div>
 
           <p

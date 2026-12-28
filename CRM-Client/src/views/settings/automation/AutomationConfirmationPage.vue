@@ -10,9 +10,9 @@ import { ErrorState, LoadingSkeleton } from '@/components/crmwolf'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { usePermissionStore } from '@/stores/permissions'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
+import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
-
 const route = useRoute()
 const permissionStore = usePermissionStore()
 
@@ -46,49 +46,56 @@ const handleUpdated = (updated: AutomationConfirmation): void => {
 </script>
 
 <template>
-  <main class="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-6 sm:px-6">
-    <div class="flex flex-wrap items-center justify-between gap-3">
-      <RouterLink to="/assistant">
-        <Button type="button" variant="ghost" size="sm" class="-ml-2">
-          <ArrowLeft class="mr-1 size-4" aria-hidden="true" />
-          返回工作台
+  <SettingsContent ariaLabel="自动化写入确认">
+    <div class="mx-auto flex w-full max-w-2xl flex-col gap-space-4">
+      <div class="flex flex-wrap items-center justify-between gap-space-3">
+        <Button as-child variant="ghost" size="sm">
+          <RouterLink to="/assistant">
+            <ArrowLeft class="size-4" aria-hidden="true" />
+            返回工作台
+          </RouterLink>
         </Button>
-      </RouterLink>
 
-      <RouterLink
-        v-if="canViewAutomation && card?.automation_public_id && card?.run_public_id"
-        :to="`/settings/automation/${card.automation_public_id}/runs/${card.run_public_id}`"
-        class="text-xs font-medium text-primary hover:underline"
+        <RouterLink
+          v-if="canViewAutomation && card?.automation_public_id && card?.run_public_id"
+          :to="`/settings/automation/${card.automation_public_id}/runs/${card.run_public_id}`"
+          class="text-caption font-medium text-brand hover:underline"
+        >
+          查看完整运行记录
+        </RouterLink>
+      </div>
+
+      <div class="flex items-start gap-space-3">
+        <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-inset text-muted-foreground">
+          <ShieldCheck class="size-5" aria-hidden="true" />
+        </div>
+        <div>
+          <h2 class="text-body-strong text-foreground">自动化写入确认</h2>
+          <p class="mt-space-1 text-body text-muted-foreground">
+            {{ card?.automation_name ? `来自「${card.automation_name}」的待确认写入草稿，请核对后决定是否写入 CRM。` : '请核对以下草稿内容与依据，确认后才会写入 CRM。' }}
+          </p>
+        </div>
+      </div>
+
+      <ErrorState
+        v-if="loadError"
+        :title="loadError.title"
+        :description="loadError.description"
       >
-        查看完整运行记录
-      </RouterLink>
+        <template #action>
+          <Button type="button" variant="outline" size="sm" @click="loadCard">
+            重新加载
+          </Button>
+        </template>
+      </ErrorState>
+
+      <LoadingSkeleton v-else-if="loading || !card" :rows="5" />
+
+      <AutomationConfirmationCard
+        v-else
+        :card="card"
+        @updated="handleUpdated"
+      />
     </div>
-
-    <header class="flex items-start gap-3">
-      <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground">
-        <ShieldCheck class="size-5" aria-hidden="true" />
-      </div>
-      <div>
-        <h1 class="text-lg font-semibold text-foreground">自动化写入确认</h1>
-        <p class="mt-0.5 text-sm text-muted-foreground">
-          {{ card?.automation_name ? `来自「${card.automation_name}」的待确认写入草稿，请核对后决定是否写入 CRM。` : '请核对以下草稿内容与依据，确认后才会写入 CRM。' }}
-        </p>
-      </div>
-    </header>
-
-    <ErrorState
-      v-if="loadError"
-      :title="loadError.title"
-      :description="loadError.description"
-      @retry="loadCard"
-    />
-
-    <LoadingSkeleton v-else-if="loading || !card" :rows="5" />
-
-    <AutomationConfirmationCard
-      v-else
-      :card="card"
-      @updated="handleUpdated"
-    />
-  </main>
+  </SettingsContent>
 </template>

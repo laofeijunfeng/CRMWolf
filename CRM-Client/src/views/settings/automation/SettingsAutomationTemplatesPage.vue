@@ -5,8 +5,9 @@ import { ArrowLeft, Info } from 'lucide-vue-next'
 import automationApi from '@/api/automation'
 import type { AutomationTemplate } from '@/schemas/automation'
 import AutomationTemplateCard from '@/components/automation/AutomationTemplateCard.vue'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { ErrorState, LoadingSkeleton } from '@/components/crmwolf'
+import { ErrorState, LoadingSkeleton, TableToolbarButton } from '@/components/crmwolf'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
@@ -14,13 +15,12 @@ import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
-
 usePageTitle()
 
 const router = useRouter()
 const teamStore = useTeamStore()
 const permissionStore = usePermissionStore()
-const { canAccess, permissionsPending } = useSettingsAccess()
+const { canAccess, permissionsPending, permissionsUnavailable } = useSettingsAccess()
 const settingsItem = getSettingsNavigationItem('automation')
 const canCreate = computed(
   () =>
@@ -28,7 +28,11 @@ const canCreate = computed(
     && canAccess(settingsItem)
     && permissionStore.hasPermission('automation:create'),
 )
+const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
 
+const retryPermissions = async (): Promise<void> => {
+  await teamStore.retryPermissionSync()
+}
 const templates = ref<AutomationTemplate[]>([])
 const loading = ref(false)
 const loadError = ref<FeedbackError | null>(null)
@@ -63,9 +67,22 @@ const selectTemplate = (tpl: AutomationTemplate): void => {
 </script>
 
 <template>
-
   <SettingsContent ariaLabel="选择自动化模板">
-    <LoadingSkeleton v-if="permissionsPending" :rows="4" />
+    <ErrorState
+      v-if="permissionsUnavailable"
+      variant="error"
+      title="权限信息暂不可用"
+      description="暂时无法确认你的自动化权限，请重试权限同步。"
+    >
+      <template #action>
+        <Button type="button" variant="outline" size="sm" :loading="retryingPermissions" @click="retryPermissions">
+          重试权限同步
+        </Button>
+      </template>
+    </ErrorState>
+
+    <LoadingSkeleton v-else-if="permissionsPending" :rows="4" />
+
     <ErrorState
       v-else-if="!canCreate"
       variant="forbidden"
@@ -74,45 +91,50 @@ const selectTemplate = (tpl: AutomationTemplate): void => {
     />
 
     <template v-else>
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            class="-ml-2 mb-1"
+      <div class="flex flex-col gap-space-2 md:flex-row md:items-center md:justify-between">
+        <div class="flex min-w-0 items-center gap-space-3">
+          <TableToolbarButton
+            icon-only
+            tooltip="返回自动化列表"
+            aria-label="返回自动化列表"
             @click="router.push('/settings/automation')"
           >
-            <ArrowLeft class="mr-1 size-4" aria-hidden="true" />
-            返回自动化列表
-          </Button>
-          <h1 class="text-xl font-semibold tracking-tight text-foreground">选择一个助手型流程模板</h1>
-          <p class="mt-1 text-sm text-muted-foreground">
-            首版自动化以结构化模板配置为主，先跑通关键业务场景，所有 CRM 写入动作都会先交由人工确认。
-          </p>
+            <ArrowLeft class="size-4" aria-hidden="true" />
+          </TableToolbarButton>
+          <div class="min-w-0">
+            <div class="text-body-strong text-foreground">选择一个助手型流程模板</div>
+            <p class="mt-space-1 text-caption text-muted-foreground">
+              首版自动化以结构化模板配置为主，先跑通关键业务场景，所有 CRM 写入动作都会先交由人工确认。
+            </p>
+          </div>
         </div>
       </div>
 
-      <div class="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
-        <Info class="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden="true" />
-        <span>
+      <Alert variant="info">
+        <Info class="size-4" aria-hidden="true" />
+        <AlertDescription>
           范围说明：助手型流程支持只读查数、发送飞书卡片，以及需人工确认的新增客户动态、新建跟进任务、补充联系人资料；暂不开放修改合同/回款/发票或自动发起审批。
-        </span>
-      </div>
+        </AlertDescription>
+      </Alert>
 
       <ErrorState
         v-if="loadError"
         :title="loadError.title"
         :description="loadError.description"
-        @retry="loadTemplates"
-      />
+      >
+        <template #action>
+          <Button type="button" variant="outline" size="sm" @click="loadTemplates">
+            重新加载
+          </Button>
+        </template>
+      </ErrorState>
 
       <LoadingSkeleton v-else-if="loading" :rows="4" />
 
       <template v-else>
-        <section class="flex flex-col gap-3">
-          <h2 class="text-sm font-semibold text-foreground">业务场景模板</h2>
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <section class="flex flex-col gap-space-3">
+          <h2 class="text-body-strong text-foreground">业务场景模板</h2>
+          <div class="grid grid-cols-1 gap-space-4 md:grid-cols-2">
             <AutomationTemplateCard
               v-for="tpl in businessTemplates"
               :key="tpl.key"
@@ -122,9 +144,9 @@ const selectTemplate = (tpl: AutomationTemplate): void => {
           </div>
         </section>
 
-        <section v-if="baseTemplates.length > 0" class="flex flex-col gap-3">
-          <h2 class="text-sm font-semibold text-foreground">基础定时提醒</h2>
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <section v-if="baseTemplates.length > 0" class="flex flex-col gap-space-3">
+          <h2 class="text-body-strong text-foreground">基础定时提醒</h2>
+          <div class="grid grid-cols-1 gap-space-4 md:grid-cols-2">
             <AutomationTemplateCard
               v-for="tpl in baseTemplates"
               :key="tpl.key"

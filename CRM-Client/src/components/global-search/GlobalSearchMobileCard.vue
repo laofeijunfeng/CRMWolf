@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Building2, FileText, Receipt, TrendingUp, UserRound } from 'lucide-vue-next'
-import { Badge } from '@/components/ui/badge'
+import { MobileMonogram, StatusBadge } from '@/components/crmwolf'
 import type { QuickSearchItem } from '@/schemas/globalSearch'
+import { getEntityIcon } from '@/utils/entityIcons'
+import GlobalSearchHighlight from './GlobalSearchHighlight.vue'
 import { splitTextByRanges, type TextHighlightChunk } from './highlightText'
+import { resolveSearchBadgeProps } from './useGlobalSearchSession'
 
 interface MobileMetaSegment {
   chunks: TextHighlightChunk[]
@@ -18,31 +20,17 @@ const emit = defineEmits<{
   select: []
 }>()
 
-const titleChunks = computed(() => splitTextByRanges(props.item.title, props.item.title_highlights))
-
 const isMonogramEntity = computed(
   () => props.item.entity_type === 'customer' || props.item.entity_type === 'contact',
 )
 
-const avatarTone = computed<string>(() => {
-  switch (props.item.entity_type) {
-    case 'customer':
-      return 'brand'
-    case 'opportunity':
-      return 'warning'
-    case 'contract':
-      return 'info'
-    case 'invoice':
-      return 'success'
-    default:
-      return 'neutral'
-  }
-})
+const entityIcon = computed(() => getEntityIcon(props.item.entity_type))
+const badgeProps = computed(() => (props.item.badge ? resolveSearchBadgeProps(props.item.badge) : null))
 
 /**
  * Curate a strict single-line mobile subtitle:
  * - Contacts keep the masked phone pinned on the right so a long customer name never clips the number.
- * - Contracts & invoices lead with their document code inline (matching Mockup 4) and omit duplicated title text.
+ * - Contracts & invoices lead with their document code inline and omit duplicated title text.
  * - Customers surface matched alias inline only when the alias carried the match.
  * - Opportunities omit a leading customer segment already contained in the title.
  */
@@ -78,6 +66,7 @@ const mobileSubtitle = computed<{
       item.code !== null && item.code !== undefined && item.code !== ''
         ? splitTextByRanges(item.code, item.code_highlights)
         : null
+
     const titleLower = item.title.trim().toLowerCase()
     const nonDuplicate = rawSegments.filter(seg => {
       const segLower = seg.rawText.toLowerCase()
@@ -159,31 +148,25 @@ const mobileSubtitle = computed<{
     class="gs-m-card flex w-full items-center gap-space-3 px-space-3 py-space-3 text-left"
     @click="emit('select')"
   >
-    <!-- Leading soft-tinted avatar -->
+    <!-- Leading neutral monogram or unified entity icon -->
+    <MobileMonogram
+      v-if="isMonogramEntity"
+      :name="item.title"
+      tone="neutral"
+    />
     <span
-      class="gs-m-card__avatar tone-surface flex shrink-0 items-center justify-center font-semibold select-none"
-      :class="item.entity_type === 'contact' ? 'rounded-full' : 'rounded-xl'"
-      :data-tone="avatarTone"
+      v-else
+      class="gs-m-card__icon flex shrink-0 items-center justify-center bg-surface-inset text-muted-foreground select-none"
       aria-hidden="true"
     >
-      <template v-if="isMonogramEntity && item.monogram">
-        {{ item.monogram }}
-      </template>
-      <Building2 v-else-if="item.entity_type === 'customer'" class="size-4" />
-      <UserRound v-else-if="item.entity_type === 'contact'" class="size-4" />
-      <TrendingUp v-else-if="item.entity_type === 'opportunity'" class="size-4" />
-      <FileText v-else-if="item.entity_type === 'contract'" class="size-4" />
-      <Receipt v-else class="size-4" />
+      <component :is="entityIcon" class="size-icon-lg" />
     </span>
 
     <!-- Strict 2-line content column -->
     <span class="min-w-0 flex-1">
-      <span class="flex min-w-0 items-center gap-1.5">
+      <span class="flex min-w-0 items-center gap-space-2">
         <span class="min-w-0 truncate text-body font-semibold text-foreground">
-          <template v-for="(chunk, idx) in titleChunks" :key="idx">
-            <mark v-if="chunk.highlighted" class="gs-m-mark">{{ chunk.text }}</mark>
-            <template v-else>{{ chunk.text }}</template>
-          </template>
+          <GlobalSearchHighlight :text="item.title" :ranges="item.title_highlights" />
         </span>
         <span
           v-if="item.title_tag"
@@ -200,16 +183,13 @@ const mobileSubtitle = computed<{
           mobileSubtitle.primarySegments.length > 0 ||
           mobileSubtitle.pinnedPhone !== null
         "
-        class="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-muted-foreground"
+        class="mt-0.5 flex min-w-0 items-center gap-space-1 text-caption text-muted-foreground"
       >
         <span
           v-if="mobileSubtitle.leadingCode !== null"
           class="shrink-0 font-mono tabular-nums"
         >
-          <template v-for="(chunk, idx) in mobileSubtitle.leadingCode" :key="idx">
-            <mark v-if="chunk.highlighted" class="gs-m-mark">{{ chunk.text }}</mark>
-            <template v-else>{{ chunk.text }}</template>
-          </template>
+          <GlobalSearchHighlight :chunks="mobileSubtitle.leadingCode" />
         </span>
 
         <span
@@ -227,10 +207,7 @@ const mobileSubtitle = computed<{
           <template v-for="(seg, segIdx) in mobileSubtitle.primarySegments" :key="segIdx">
             <span v-if="segIdx > 0" class="text-muted-foreground/50" aria-hidden="true"> · </span>
             <span :class="seg.mono ? 'font-mono tabular-nums' : ''">
-              <template v-for="(chunk, idx) in seg.chunks" :key="idx">
-                <mark v-if="chunk.highlighted" class="gs-m-mark">{{ chunk.text }}</mark>
-                <template v-else>{{ chunk.text }}</template>
-              </template>
+              <GlobalSearchHighlight :chunks="seg.chunks" />
             </span>
           </template>
         </span>
@@ -247,27 +224,23 @@ const mobileSubtitle = computed<{
           v-if="mobileSubtitle.pinnedPhone !== null"
           class="shrink-0 font-mono tabular-nums"
         >
-          <template v-for="(chunk, idx) in mobileSubtitle.pinnedPhone" :key="idx">
-            <mark v-if="chunk.highlighted" class="gs-m-mark">{{ chunk.text }}</mark>
-            <template v-else>{{ chunk.text }}</template>
-          </template>
+          <GlobalSearchHighlight :chunks="mobileSubtitle.pinnedPhone" />
         </span>
       </span>
     </span>
 
     <!-- Trailing compact status badge or contact 所属客户 pill -->
     <span class="flex shrink-0 items-center">
-      <Badge
-        v-if="item.badge"
-        variant="status"
-        :data-tone="item.badge.tone"
-        class="gs-m-card__badge"
-      >
-        {{ item.badge.label }}
-      </Badge>
+      <StatusBadge
+        v-if="badgeProps"
+        :type="badgeProps.type"
+        :status="badgeProps.status"
+        :label="badgeProps.label"
+        size="small"
+      />
       <span
         v-else-if="item.open_hint"
-        class="tone-surface inline-flex shrink-0 items-center rounded-pill px-space-2 py-1 text-caption font-medium"
+        class="tone-surface inline-flex shrink-0 items-center rounded-pill px-space-2 py-space-1 text-caption font-medium"
         data-tone="brand"
       >
         所属客户
@@ -279,7 +252,7 @@ const mobileSubtitle = computed<{
 <style scoped lang="scss">
 .gs-m-card {
   min-height: 60px;
-  border-radius: var(--mobile-panel-radius, var(--radius-lg));
+  border-radius: var(--mobile-card-radius, var(--radius-xl));
   border: 1px solid var(--hairline);
   background: hsl(var(--card));
   box-shadow: var(--mobile-card-shadow, var(--shadow-1));
@@ -292,26 +265,13 @@ const mobileSubtitle = computed<{
 
   &:active {
     transform: scale(var(--press-scale));
-    background: hsl(var(--accent));
+    background: var(--wash-hover);
   }
 }
 
-.gs-m-card__avatar {
-  width: 38px;
-  height: 38px;
-  font-size: var(--font-size-body);
-}
-
-.gs-m-card__badge {
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
-.gs-m-mark {
-  background-color: color-mix(in srgb, hsl(var(--brand)) 16%, transparent);
-  color: hsl(var(--brand));
-  font-weight: 600;
-  border-radius: 3px;
-  padding: 0 2px;
+.gs-m-card__icon {
+  width: var(--mobile-avatar-size, 44px);
+  height: var(--mobile-avatar-size, 44px);
+  border-radius: 13px;
 }
 </style>

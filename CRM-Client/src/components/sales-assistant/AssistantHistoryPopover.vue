@@ -5,6 +5,7 @@ import type { ConversationSummary } from '@/schemas/assistantConversations'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 import { formatLocalDate } from '@/utils/format'
 
 type HistoryBucket = 'today' | 'yesterday' | 'week' | 'earlier'
@@ -201,14 +202,17 @@ onBeforeUnmount(() => window.clearTimeout(debounceTimer))
       <div ref="panelRef" class="grid gap-space-2" data-assistant-history>
         <Input v-model="query" type="search" placeholder="搜索会话" aria-label="搜索会话" @keydown="onSearchKeydown" />
 
-        <p v-if="loading && items.length === 0" class="m-0 py-space-3 text-center text-caption text-muted-foreground" role="status">
-          正在加载…
-        </p>
+        <div v-if="loading && items.length === 0" class="grid gap-space-2 py-space-1" role="status" aria-busy="true" aria-label="正在加载历史会话">
+          <span class="sr-only">正在加载…</span>
+          <Skeleton class="h-control" />
+          <Skeleton class="h-control" />
+          <Skeleton class="h-control" />
+        </div>
 
-        <div v-else-if="items.length === 0" class="py-space-3 text-center text-caption text-muted-foreground" role="status">
+        <div v-else-if="items.length === 0" class="flex flex-wrap items-center justify-center gap-space-2 py-space-3 text-center text-caption text-muted-foreground" role="status">
           <template v-if="failedMode === 'replace'">
             <span>会话加载失败</span>
-            <Button type="button" variant="outline" size="sm" class="ml-space-2" @click="retry">重试</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" @click="retry">重试</Button>
           </template>
           <template v-else>{{ debouncedQuery === '' ? '还没有其他会话' : '没有找到相关的会话' }}</template>
         </div>
@@ -230,7 +234,7 @@ onBeforeUnmount(() => window.clearTimeout(debounceTimer))
               type="button"
               role="option"
               :aria-selected="entry.item.public_id === currentId ? 'true' : 'false'"
-              class="flex w-full min-w-0 items-center gap-space-2 rounded-md px-space-2 py-space-1 text-left hover:bg-accent max-[767px]:min-h-touch-target"
+              class="flex w-full min-w-0 items-center gap-space-2 rounded-md px-space-2 py-space-1 text-left hover:bg-wash-hover max-[767px]:min-h-touch-target"
               :class="entry.item.public_id === currentId ? 'bg-accent' : ''"
               @click="select(entry.item.public_id)"
             >
@@ -245,7 +249,7 @@ onBeforeUnmount(() => window.clearTimeout(debounceTimer))
 
         <div v-if="failedMode !== null && items.length > 0" class="flex items-center justify-between gap-space-2" role="alert">
           <span class="text-caption text-tone-danger">会话加载失败</span>
-          <Button type="button" variant="ghost" size="sm" @click="retry">重试</Button>
+          <Button type="button" variant="ghost" size="sm" class="max-[767px]:min-h-touch-target" @click="retry">重试</Button>
         </div>
 
         <Button
@@ -253,7 +257,7 @@ onBeforeUnmount(() => window.clearTimeout(debounceTimer))
           type="button"
           variant="ghost"
           size="sm"
-          class="w-full"
+          class="w-full max-[767px]:min-h-touch-target"
           :loading="loadingMore"
           @click="load('append')"
         >显示更多会话</Button>

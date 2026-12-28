@@ -39,7 +39,7 @@ const pickSuggestion = (suggestion: string): void => {
   >
     <div
       v-if="field.read_only"
-      class="grid gap-space-1.5"
+      class="grid gap-space-1"
       data-agent-ui-readonly-field
     >
       <div class="flex items-center justify-between gap-space-2">
@@ -72,7 +72,7 @@ const pickSuggestion = (suggestion: string): void => {
         type="button"
         variant="outline"
         size="sm"
-        class="min-h-11 max-[767px]:min-h-touch-target"
+        class="min-h-control max-[767px]:min-h-touch-target"
         :aria-pressed="currentValue === suggestion"
         :disabled="controlsDisabled"
         @click="pickSuggestion(suggestion)"

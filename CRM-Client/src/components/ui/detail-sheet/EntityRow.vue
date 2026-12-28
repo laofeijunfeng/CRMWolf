@@ -172,9 +172,20 @@ const handleKeydown = (event: KeyboardEvent): void => {
       color var(--duration-base) var(--ease-standard),
       opacity var(--duration-base) var(--ease-standard);
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
       background: var(--wash-hover);
       color: hsl(var(--foreground));
+    }
+
+    &:focus-visible {
+      outline: 2px solid hsl(var(--ring) / 0.5);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+      pointer-events: none;
     }
   }
 }
@@ -186,10 +197,19 @@ const handleKeydown = (event: KeyboardEvent): void => {
   opacity: 1;
 }
 
+.entity-row:hover .entity-row__acts :deep(button:disabled),
+.entity-row:focus-within .entity-row__acts :deep(button:disabled) {
+  opacity: var(--disabled-opacity);
+}
+
 @media (hover: none) {
   .entity-row__acts :deep(button),
   .entity-row__acts :deep(a) {
     opacity: 1;
+  }
+
+  .entity-row__acts :deep(button:disabled) {
+    opacity: var(--disabled-opacity);
   }
 }
 

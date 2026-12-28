@@ -48,7 +48,7 @@ const copyAnswer = (): void => {
       type="button"
       variant="ghost"
       size="sm"
-      class="px-space-1"
+      class="px-space-1 max-[767px]:min-h-touch-target"
       :disabled="busy"
       data-assistant-feedback="useful"
       @click="emit('feedback', 'useful')"
@@ -58,7 +58,7 @@ const copyAnswer = (): void => {
       type="button"
       variant="ghost"
       size="sm"
-      class="px-space-1"
+      class="px-space-1 max-[767px]:min-h-touch-target"
       :disabled="busy"
       data-assistant-feedback="not_useful"
       @click="emit('feedback', 'not_useful')"
@@ -67,14 +67,14 @@ const copyAnswer = (): void => {
       type="button"
       variant="ghost"
       size="sm"
-      class="px-space-1"
+      class="px-space-1 max-[767px]:min-h-touch-target"
       :disabled="busy || copyText === ''"
       data-assistant-copy
       @click="copyAnswer"
     >复制</Button>
     <DropdownMenu v-if="reanswerActions.length > 0">
       <DropdownMenuTrigger as-child>
-        <Button type="button" variant="ghost" size="sm" class="px-space-1" :disabled="busy">重新回答</Button>
+        <Button type="button" variant="ghost" size="sm" class="px-space-1 max-[767px]:min-h-touch-target" :disabled="busy">重新回答</Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
         <DropdownMenuItem
@@ -89,7 +89,7 @@ const copyAnswer = (): void => {
       type="button"
       variant="ghost"
       size="sm"
-      class="px-space-1"
+      class="px-space-1 max-[767px]:min-h-touch-target"
       :disabled="busy"
       data-assistant-edit-reask
       @click="emit('edit-reask')"
@@ -98,7 +98,7 @@ const copyAnswer = (): void => {
       type="button"
       variant="ghost"
       size="sm"
-      class="px-space-1"
+      class="px-space-1 max-[767px]:min-h-touch-target"
       :disabled="busy"
       data-assistant-open-trace
       @click="emit('open-trace')"

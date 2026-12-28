@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -9,9 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
+import {
+  CheckboxField,
+  FieldHelpTip,
+  InputField,
+  TextareaField,
+} from '@/components/crmwolf'
+import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import type { DashboardWidgetConfig } from '@/schemas/dashboard'
 import { useDashboardStore } from '@/stores/dashboard'
 import { toast } from 'vue-sonner'
@@ -35,23 +39,51 @@ const dashboardStore = useDashboardStore()
 const name = ref('')
 const description = ref('')
 const shareToTeam = ref(false)
+const initialName = ref('')
+const nameError = ref('')
 const saving = ref(false)
+
+const isDirty = computed<boolean>(
+  () =>
+    name.value !== initialName.value ||
+    description.value !== '' ||
+    shareToTeam.value !== false,
+)
+
+const closeGuard = useDialogCloseGuard({
+  isDirty,
+  submitting: saving,
+  emitOpen: (open) => emit('update:open', open),
+})
+
+watch(name, () => {
+  if (nameError.value !== '' && name.value.trim() !== '') {
+    nameError.value = ''
+  }
+})
 
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
-      name.value = props.defaultName.trim() !== '' ? props.defaultName : '我的自定义图表'
+      closeGuard.reset()
+      const resolvedName = props.defaultName.trim() !== '' ? props.defaultName : '我的自定义图表'
+      initialName.value = resolvedName
+      name.value = resolvedName
       description.value = ''
       shareToTeam.value = false
+      nameError.value = ''
+    } else {
+      closeGuard.handleParentClose()
     }
   },
+  { immediate: true },
 )
 
 async function handleSave(): Promise<void> {
   const trimmed = name.value.trim()
   if (trimmed === '') {
-    toast.warning('请输入模板名称')
+    nameError.value = '请输入模板名称'
     return
   }
   saving.value = true
@@ -64,6 +96,7 @@ async function handleSave(): Promise<void> {
     })
     toast.success(shareToTeam.value ? '已保存到团队模板库' : '已保存到我的模板')
     emit('saved')
+    closeGuard.approveClose()
     emit('update:open', false)
   } catch {
     toast.error('保存模板失败，请稍后重试')
@@ -74,7 +107,7 @@ async function handleSave(): Promise<void> {
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="emit('update:open', $event)">
+  <Dialog :open="open" @update:open="closeGuard.handleOpenChange">
     <DialogContent size="sm">
       <DialogHeader data-testid="dashboard-save-template-dialog">
         <DialogTitle>另存为图表模板</DialogTitle>
@@ -82,44 +115,47 @@ async function handleSave(): Promise<void> {
       </DialogHeader>
 
       <div class="flex flex-col gap-space-4 py-space-2">
-        <div class="flex flex-col gap-1.5">
-          <Label for="tpl-name-input">模板名称</Label>
-          <Input
-            id="tpl-name-input"
-            v-model="name"
-            placeholder="如：按产品月度签约额趋势"
-            maxlength="120"
-          />
-        </div>
+        <InputField
+          id="tpl-name-input"
+          :model-value="name"
+          label="模板名称"
+          placeholder="如：按产品月度签约额趋势"
+          :error="nameError"
+          required
+          maxlength="120"
+          @update:model-value="name = String($event)"
+        />
 
-        <div class="flex flex-col gap-1.5">
-          <Label for="tpl-desc-input">简短说明（可选）</Label>
-          <Input
-            id="tpl-desc-input"
-            v-model="description"
-            placeholder="一句话说明分析对象和口径"
-            maxlength="255"
-          />
-        </div>
+        <TextareaField
+          id="tpl-desc-input"
+          :model-value="description"
+          label="简短说明（可选）"
+          placeholder="一句话说明分析对象和口径"
+          maxlength="255"
+          :rows="2"
+          @update:model-value="description = String($event ?? '')"
+        />
 
         <!-- Q1=A: strictly hidden for regular members without team_owner / sales_director role -->
-        <div
+        <CheckboxField
           v-if="canShareTeamTemplate"
-          class="flex items-center justify-between gap-space-3 rounded-lg border border-hairline bg-surface-inset px-space-3 py-space-3"
+          id="tpl-share-team"
+          v-model="shareToTeam"
+          label="共享为团队模板"
           data-testid="share-team-template-row"
         >
-          <div>
-            <p class="m-0 text-body font-medium text-foreground">共享为团队模板</p>
-            <p class="m-0 text-caption text-muted-foreground">开启后全团队成员均可在「团队模板」中使用</p>
-          </div>
-          <Switch :model-value="shareToTeam" @update:model-value="shareToTeam = Boolean($event)" />
-        </div>
+          <template #label-action>
+            <FieldHelpTip label="团队模板说明">
+              开启后全团队成员均可在「团队模板」中使用
+            </FieldHelpTip>
+          </template>
+        </CheckboxField>
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" @click="emit('update:open', false)">取消</Button>
-        <Button type="button" :disabled="saving" @click="handleSave">
-          {{ saving ? '保存中…' : '保存模板' }}
+        <Button type="button" variant="outline" @click="closeGuard.requestClose()">取消</Button>
+        <Button type="button" :loading="saving" :disabled="saving" @click="handleSave">
+          保存模板
         </Button>
       </DialogFooter>
     </DialogContent>

@@ -13,6 +13,8 @@ import {
   VisXYContainer,
 } from '@unovis/vue'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
+import { getDashboardSeriesColor } from './dashboardPalette'
+import { formatCompactCurrency, formatCompactNumber } from '@/utils/format'
 import type {
   ChartDrilldownPayload,
   DashboardChartType,
@@ -42,18 +44,7 @@ const emit = defineEmits<{
   'hover-bucket': [bucketKey: string | null]
 }>()
 
-// Ordered palette matching CRMWolf design mockups (Cobalt -> Indigo -> Muted Slate -> Green -> Amber -> Red)
-const SERIES_PALETTE = [
-  'hsl(var(--brand-indicator))',
-  'hsl(var(--status-info-indicator))',
-  'hsl(var(--muted-foreground))',
-  'hsl(var(--status-success-indicator))',
-  'hsl(var(--status-warning-indicator))',
-  'hsl(var(--status-danger-indicator))',
-] as const
-
-const seriesColor = (index: number): string =>
-  SERIES_PALETTE[index % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))'
+const seriesColor = getDashboardSeriesColor
 
 function toneIndicatorColor(tone: DashboardTone | null | undefined): string {
   if (tone === 'danger') return 'hsl(var(--status-danger-indicator))'
@@ -390,9 +381,8 @@ const formatYTick = (val: number): string => {
   if (!Number.isFinite(val)) return '0'
   if (props.data.value_format === 'ratio') return `${Math.round(val * 100)}%`
   if (isStageDuration.value) return `${Number(val.toFixed(1))}天`
-  if (Math.abs(val) >= 100000000) return `${(val / 100000000).toFixed(1)}亿`
-  if (Math.abs(val) >= 10000) return `${Math.round(val / 10000)}万`
-  return Math.round(val).toLocaleString('zh-CN')
+  if (props.data.value_format === 'money') return formatCompactCurrency(val)
+  return formatCompactNumber(val)
 }
 const escapeHtml = (input: string): string =>
   input
@@ -657,7 +647,7 @@ const horizontalRows = computed<HorizontalBarRow[]>(() => {
     const barColor = isStageDuration.value
       ? toneIndicatorColor(r.tone)
       : r.bucketLabel === '已赢单' || r.bucketLabel === '已完成' || r.bucketLabel === '签约中'
-        ? seriesColor(3)
+        ? 'hsl(var(--status-success-indicator))'
         : seriesColor(0)
     return {
       bucketKey: r.bucketKey,
@@ -794,7 +784,7 @@ const snapshotSvgModel = computed(() => {
   const n = datums.length
   const W = 540
   const H = Math.max(200, props.height)
-  const padLeft = 54
+  const padLeft = 60
   const padRight = 24
   const padTop = 18
   const padBottom = 34
@@ -970,9 +960,9 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
     @click="handleKpiClick"
     @keydown.enter.prevent="handleKpiClick"
   >
-    <div class="flex flex-col items-start gap-space-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-space-3">
+    <div class="flex flex-col items-start gap-space-2 sm:flex-row sm:items-center sm:justify-between sm:gap-space-3">
       <div class="min-w-0 max-w-full">
-        <div class="text-title font-display font-bold tabular-nums tracking-tight text-foreground sm:text-kpi truncate">
+        <div class="truncate font-display text-title tabular-nums text-foreground sm:text-kpi">
           {{ kpi.display }}
         </div>
       </div>
@@ -1009,7 +999,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
           aria-hidden="true"
         >
           <div
-            class="h-full rounded-pill transition-all"
+            class="h-full rounded-pill transition-[width]"
             :style="{
               width: `${kpiProgressPercent}%`,
               backgroundColor:
@@ -1349,7 +1339,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
 
     <div
       v-if="highlightBandStyle !== null"
-      class="pointer-events-none absolute bottom-8 top-2 z-0 rounded-lg bg-brand/10 transition-all"
+      class="pointer-events-none absolute bottom-8 top-2 z-0 rounded-lg bg-wash-selected transition-[left,width]"
       :style="highlightBandStyle"
       aria-hidden="true"
     />
@@ -1420,7 +1410,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
   >
     <div
       v-if="highlightBandStyle !== null"
-      class="pointer-events-none absolute bottom-8 top-2 z-0 rounded-lg bg-brand/10 transition-all"
+      class="pointer-events-none absolute bottom-8 top-2 z-0 rounded-lg bg-wash-selected transition-[left,width]"
       :style="highlightBandStyle"
       aria-hidden="true"
     />
@@ -1548,7 +1538,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
   <!-- 6. Stage Duration Horizontal Bar Chart (strict stagnation scale matching Figure 1 & AC #3) -->
   <div
     v-else-if="isStageDuration"
-    class="flex flex-col gap-space-2.5 py-space-1"
+    class="flex flex-col gap-space-2 py-space-1"
     data-testid="dashboard-dwell-horizontal-chart"
   >
     <button
@@ -1578,7 +1568,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
           class="relative h-2.5 w-full overflow-hidden rounded-pill bg-muted/60"
         >
           <div
-            class="h-full rounded-pill transition-all"
+            class="h-full rounded-pill transition-[width]"
             :style="{ width: `${Math.max(seg.value > 0 ? 6 : 0, seg.percentOfMax)}%`, backgroundColor: seg.color }"
           />
         </div>
@@ -1592,7 +1582,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
 
       <div v-else class="relative h-3 w-full overflow-hidden rounded-pill bg-muted/60">
         <div
-          class="h-full rounded-pill transition-all"
+          class="h-full rounded-pill transition-[width]"
           :style="{
             width: `${Math.max(row.value > 0 ? 6 : 0, row.percentOfMax)}%`,
             backgroundColor: row.color,
@@ -1632,7 +1622,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
       <div class="h-6 w-full overflow-hidden rounded-md bg-muted/60">
         <div
           v-if="data.series.length > 1 && config.stacked"
-          class="flex h-full overflow-hidden rounded-md transition-all"
+          class="flex h-full overflow-hidden rounded-md transition-[width]"
           :style="{ width: `${Math.max(4, row.percentOfMax)}%` }"
         >
           <div
@@ -1644,7 +1634,7 @@ function handleRowDrilldown(bucketKey: string, bucketLabel: string): void {
         </div>
         <div
           v-else
-          class="flex h-full items-center rounded-md px-space-2 transition-all"
+          class="flex h-full items-center rounded-md px-space-2 transition-[width]"
           :style="{
             width: `${Math.max(6, row.percentOfMax)}%`,
             backgroundColor: row.color,

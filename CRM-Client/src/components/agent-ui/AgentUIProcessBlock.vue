@@ -134,7 +134,7 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
   <Collapsible
     :open="isOpen"
     :unmount-on-hide="false"
-    class="min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
+    class="min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     @update:open="onOpenChange"
   >
     <CollapsibleTrigger as-child>
@@ -185,7 +185,7 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
               <CollapsibleTrigger as-child>
                 <button
                   type="button"
-                  class="inline-flex min-w-0 items-center gap-space-1 rounded-sm text-left text-body text-foreground transition-colors hover:bg-wash-hover"
+                  class="inline-flex min-w-0 items-center gap-space-1 rounded-sm text-left text-body text-foreground transition-colors hover:bg-wash-hover max-[767px]:min-h-touch-target"
                 >
                   <span class="truncate" :class="{ 'text-shimmer': item.status === 'RUNNING' }">{{ item.title }}</span>
                   <component
@@ -202,7 +202,7 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
               >{{ itemMeta(item).text }}</span>
             </div>
             <CollapsibleContent>
-              <div class="pb-space-2 pl-[calc(var(--icon-sm)+var(--space-2))] text-caption text-muted-foreground">
+              <div class="pb-space-2 pl-[calc(var(--icon-sm)+8px)] text-caption text-muted-foreground">
                 <AgentUIProcessCallDetail v-if="hasCalls(item)" :calls="item.calls ?? []" />
                 <p v-else class="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ item.description }}</p>
               </div>

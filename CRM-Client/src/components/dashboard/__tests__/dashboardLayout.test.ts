@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { formatCompactCurrency, formatCompactNumber } from '@/utils/format'
 import {
   buildSummaryCsvBlob,
   groupWidgetsIntoRows,
@@ -160,5 +161,17 @@ describe('dashboardLayout 12-column row engine', () => {
     expect(text).toContain("'=CMD|calc")
     expect(text).toContain("'+120万")
     expect(text).toContain('"普通""分组"",测试"')
+  })
+
+  it('formats compact numbers and currency cleanly across rounding boundaries without -¥0 or ¥10,000万', () => {
+    expect(formatCompactCurrency(0)).toBe('¥0')
+    expect(formatCompactCurrency(-0.4)).toBe('¥0')
+    expect(formatCompactNumber(-0.4)).toBe('0')
+    expect(formatCompactCurrency(9999.99)).toBe('¥1万')
+    expect(formatCompactCurrency(480000)).toBe('¥48万')
+    expect(formatCompactCurrency(18450000)).toBe('¥1,845万')
+    expect(formatCompactCurrency(99999999)).toBe('¥1亿')
+    expect(formatCompactCurrency(-99999999)).toBe('-¥1亿')
+    expect(formatCompactCurrency(125000000)).toBe('¥1.3亿')
   })
 })

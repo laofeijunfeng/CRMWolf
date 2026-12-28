@@ -150,8 +150,8 @@ watch([(): boolean => props.open, (): string => props.initialContent], ([open]):
         >{{ serverError }}</p>
 
         <DialogFooter>
-          <Button type="button" variant="outline" :disabled="saving" @click="handleDialogOpenChange(false)">取消</Button>
-          <Button type="submit" :loading="saving">保存</Button>
+          <Button type="button" variant="outline" class="max-[767px]:min-h-touch-target" :disabled="saving" @click="handleDialogOpenChange(false)">取消</Button>
+          <Button type="submit" class="max-[767px]:min-h-touch-target" :loading="saving">保存</Button>
         </DialogFooter>
       </form>
     </DialogContent>

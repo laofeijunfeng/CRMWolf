@@ -79,13 +79,13 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
 <template>
   <div
     class="grid min-w-0"
-    :class="block.provenance ? 'overflow-hidden rounded-lg border border-hairline bg-card shadow-1' : 'gap-space-2'"
+    :class="block.provenance ? 'overflow-hidden rounded-lg border border-hairline bg-card' : 'gap-space-2'"
     data-agent-ui-table
   >
     <p
       v-if="block.caption"
       class="m-0 text-body font-medium text-foreground"
-      :class="block.provenance ? 'border-b border-hairline px-space-4 py-space-2.5' : ''"
+      :class="block.provenance ? 'border-b border-hairline px-space-4 py-space-3' : ''"
     >
       {{ block.caption }}
     </p>
@@ -107,7 +107,7 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
           <button
             v-if="getOpenableEntityRef(row, column.key)"
             type="button"
-            class="inline-flex items-center whitespace-nowrap text-left font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+            class="inline-flex items-center whitespace-nowrap text-left font-medium text-brand hover:underline disabled:pointer-events-none disabled:opacity-disabled"
             :disabled="disabled === true"
             data-table-entity-link
             @click="emit('open-entity', getOpenableEntityRef(row, column.key)!)"
@@ -128,7 +128,6 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
         v-for="row in block.rows"
         :key="row.id"
         class="rounded-lg border border-hairline bg-card p-space-3"
-        :class="block.provenance ? 'shadow-1' : ''"
       >
         <div
           v-for="(cell, cellIndex) in row.cells"
@@ -140,7 +139,7 @@ const pageSize = computed(() => Math.max(props.block.rows.length, 1))
           <button
             v-if="getOpenableEntityRef({ __rowId: row.id }, cell.column_key)"
             type="button"
-            class="min-w-0 truncate text-right font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50 max-[767px]:min-h-touch-target"
+            class="min-w-0 truncate text-right font-medium text-brand hover:underline disabled:pointer-events-none disabled:opacity-disabled max-[767px]:min-h-touch-target"
             :disabled="disabled === true"
             data-agent-ui-table-card-link
             @click="emit('open-entity', getOpenableEntityRef({ __rowId: row.id }, cell.column_key)!)"

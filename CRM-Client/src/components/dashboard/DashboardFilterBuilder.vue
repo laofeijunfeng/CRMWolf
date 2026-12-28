@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Plus, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { DatePicker } from '@/components/ui/date-picker'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -10,6 +11,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { SegmentedChoiceControl } from '@/components/crmwolf'
+import { parseLocalDate, serializeLocalDate } from './dashboardPalette'
 import {
   CURRENT_USER_SENTINEL,
   type DashboardFieldMeta,
@@ -52,6 +55,11 @@ const OP_LABELS: Record<DashboardFilterOp, string> = {
   ever_entered: '曾经进入过',
 }
 
+
+const LOGIC_OPTIONS: { value: DashboardFilterLogic; label: string }[] = [
+  { value: 'and', label: '且' },
+  { value: 'or', label: '或' },
+]
 const filterableFields = computed<DashboardFieldMeta[]>(() =>
   props.fields.filter((f) => f.filterable),
 )
@@ -315,30 +323,13 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
     <div class="flex items-center justify-between gap-space-2">
       <span class="text-caption font-medium text-muted-foreground">筛选条件</span>
       <div class="flex items-center gap-space-2">
-        <div
+        <SegmentedChoiceControl
           v-if="modelValue.conditions.length > 1"
-          class="inline-flex rounded-pill bg-[var(--surface-segmented)] p-0.5"
-          role="group"
+          :model-value="modelValue.logic"
+          :options="LOGIC_OPTIONS"
           aria-label="筛选组合逻辑"
-        >
-          <button
-            type="button"
-            class="rounded-pill px-space-2 py-0.5 text-caption transition-colors"
-            :class="modelValue.logic === 'and' ? 'bg-card font-medium text-foreground shadow-1' : 'text-muted-foreground'"
-            @click="setLogic('and')"
-          >
-            且
-          </button>
-          <button
-            type="button"
-            class="rounded-pill px-space-2 py-0.5 text-caption transition-colors"
-            :class="modelValue.logic === 'or' ? 'bg-card font-medium text-foreground shadow-1' : 'text-muted-foreground'"
-            @click="setLogic('or')"
-          >
-            或
-          </button>
-        </div>
-
+          @update:model-value="setLogic($event as DashboardFilterLogic)"
+        />
         <button
           type="button"
           class="inline-flex items-center gap-1 text-caption font-medium text-brand hover:underline"
@@ -368,7 +359,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             :model-value="cond.field"
             @update:model-value="updateConditionField(idx, String($event))"
           >
-            <SelectTrigger class="h-control-sm flex-1 bg-card text-caption">
+            <SelectTrigger class="h-control flex-1 bg-card text-caption" aria-label="筛选字段">
               <SelectValue placeholder="字段" />
             </SelectTrigger>
             <SelectContent>
@@ -389,7 +380,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             :model-value="cond.operator"
             @update:model-value="updateConditionOp(idx, String($event))"
           >
-            <SelectTrigger class="h-control-sm w-28 shrink-0 bg-card text-caption">
+            <SelectTrigger class="h-control w-28 shrink-0 bg-card text-caption" aria-label="筛选条件">
               <SelectValue placeholder="条件" />
             </SelectTrigger>
             <SelectContent>
@@ -406,12 +397,12 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            class="h-control-sm w-7 shrink-0 text-muted-foreground hover:text-destructive"
-            aria-label="删除筛选条件"
+            size="icon-sm"
+            class="shrink-0 text-muted-foreground hover:text-tone-danger"
+            aria-label="删除条件"
             @click="removeCondition(idx)"
           >
-            <X class="h-3.5 w-3.5" aria-hidden="true" />
+            <X class="size-icon-xs" aria-hidden="true" />
           </Button>
         </div>
 
@@ -423,37 +414,45 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             class="flex items-center gap-1.5"
             data-testid="filter-between-group"
           >
-            <Input
-              :type="
-                fieldByKey(cond.field)?.temporal
-                  ? 'date'
-                  : isNumericField(fieldByKey(cond.field))
-                    ? 'number'
-                    : 'text'
-              "
-              :model-value="betweenValues(cond.value)[0]"
-              :placeholder="fieldByKey(cond.field)?.temporal ? '' : '最小值'"
-              class="h-control-sm min-w-0 flex-1 bg-card text-caption"
-              data-testid="filter-between-start"
-              @update:model-value="updateBetweenValue(idx, 0, $event)"
-            />
-            <span class="shrink-0 text-caption text-muted-foreground">至</span>
-            <Input
-              :type="
-                fieldByKey(cond.field)?.temporal
-                  ? 'date'
-                  : isNumericField(fieldByKey(cond.field))
-                    ? 'number'
-                    : 'text'
-              "
-              :model-value="betweenValues(cond.value)[1]"
-              :placeholder="fieldByKey(cond.field)?.temporal ? '' : '最大值'"
-              class="h-control-sm min-w-0 flex-1 bg-card text-caption"
-              data-testid="filter-between-end"
-              @update:model-value="updateBetweenValue(idx, 1, $event)"
-            />
+            <template v-if="fieldByKey(cond.field)?.temporal">
+              <div class="min-w-0 flex-1" data-testid="filter-between-start">
+                <DatePicker
+                  :model-value="parseLocalDate(betweenValues(cond.value)[0])"
+                  placeholder="开始日期"
+                  class="h-control bg-card text-caption"
+                  @update:model-value="updateBetweenValue(idx, 0, serializeLocalDate($event) ?? '')"
+                />
+              </div>
+              <span class="shrink-0 text-caption text-muted-foreground">至</span>
+              <div class="min-w-0 flex-1" data-testid="filter-between-end">
+                <DatePicker
+                  :model-value="parseLocalDate(betweenValues(cond.value)[1])"
+                  placeholder="结束日期"
+                  class="h-control bg-card text-caption"
+                  @update:model-value="updateBetweenValue(idx, 1, serializeLocalDate($event) ?? '')"
+                />
+              </div>
+            </template>
+            <template v-else>
+              <Input
+                :type="isNumericField(fieldByKey(cond.field)) ? 'number' : 'text'"
+                :model-value="betweenValues(cond.value)[0]"
+                placeholder="最小值"
+                class="h-control min-w-0 flex-1 bg-card text-caption"
+                data-testid="filter-between-start"
+                @update:model-value="updateBetweenValue(idx, 0, $event)"
+              />
+              <span class="shrink-0 text-caption text-muted-foreground">至</span>
+              <Input
+                :type="isNumericField(fieldByKey(cond.field)) ? 'number' : 'text'"
+                :model-value="betweenValues(cond.value)[1]"
+                placeholder="最大值"
+                class="h-control min-w-0 flex-1 bg-card text-caption"
+                data-testid="filter-between-end"
+                @update:model-value="updateBetweenValue(idx, 1, $event)"
+              />
+            </template>
           </div>
-
           <!-- Multi-select toggle pills for in / not_in -->
           <div
             v-else-if="
@@ -476,6 +475,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
                   : 'border border-hairline bg-surface-inset text-foreground hover:bg-wash-hover'
               "
               :data-tone="multiValues(cond.value).includes(opt.value) ? 'brand' : undefined"
+              :aria-pressed="multiValues(cond.value).includes(opt.value)"
               data-testid="filter-multi-option"
               @click="toggleMultiOption(idx, opt.value)"
             >
@@ -488,7 +488,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             type="text"
             :model-value="multiValues(cond.value).join(', ')"
             placeholder="多个值用逗号分隔…"
-            class="h-control-sm bg-card text-caption"
+            class="h-control bg-card text-caption"
             data-testid="filter-multi-text"
             @update:model-value="updateMultiText(idx, $event)"
           />
@@ -499,7 +499,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             :model-value="valueAsString(cond.value)"
             @update:model-value="updateConditionValue(idx, String($event))"
           >
-            <SelectTrigger class="h-control-sm bg-card text-caption">
+            <SelectTrigger class="h-control bg-card text-caption" aria-label="筛选值">
               <SelectValue placeholder="选择值" />
             </SelectTrigger>
             <SelectContent>
@@ -514,14 +514,14 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
           </Select>
 
           <!-- Single date input (gte / lte / eq / neq on temporal fields) -->
-          <Input
-            v-else-if="fieldByKey(cond.field)?.temporal"
-            type="date"
-            :model-value="valueAsString(cond.value)"
-            class="h-control-sm bg-card text-caption"
-            data-testid="filter-date-input"
-            @update:model-value="updateConditionValue(idx, $event)"
-          />
+          <div v-else-if="fieldByKey(cond.field)?.temporal" data-testid="filter-date-input">
+            <DatePicker
+              :model-value="parseLocalDate(valueAsString(cond.value))"
+              placeholder="选择日期"
+              class="h-control bg-card text-caption"
+              @update:model-value="updateConditionValue(idx, serializeLocalDate($event) ?? '')"
+            />
+          </div>
 
           <!-- Numeric or plain text input -->
           <Input
@@ -529,7 +529,7 @@ function valueAsString(val: DashboardFilterCondition['value']): string {
             :type="isNumericField(fieldByKey(cond.field)) ? 'number' : 'text'"
             :model-value="valueAsString(cond.value)"
             placeholder="输入筛选值…"
-            class="h-control-sm bg-card text-caption"
+            class="h-control bg-card text-caption"
             @update:model-value="updateConditionValue(idx, $event)"
           />
         </template>

@@ -1,18 +1,37 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ArrowRight,
   ArrowUpRight,
   Clock,
-  RefreshCw,
   Search,
+  SearchX,
   Sparkles,
   X,
 } from 'lucide-vue-next'
-import { Badge } from '@/components/ui/badge'
+import {
+  ErrorState,
+  LoadingSkeleton,
+  PersonAvatar,
+  StatusBadge,
+} from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
+import {
+  Command,
+  CommandGroup,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
-import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
+import { Kbd } from '@/components/ui/kbd'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import GlobalSearchActivityRow from './GlobalSearchActivityRow.vue'
 import GlobalSearchMobilePage from './GlobalSearchMobilePage.vue'
@@ -20,7 +39,7 @@ import GlobalSearchResultRow from './GlobalSearchResultRow.vue'
 import { formatRelativeRecentTime } from './highlightText'
 import {
   CATEGORY_TABS,
-  TAB_CYCLE,
+  resolveSearchBadgeProps,
   useGlobalSearchSession,
 } from './useGlobalSearchSession'
 
@@ -44,6 +63,7 @@ const {
   activityLoading,
   activityShowSkeleton,
   activityError,
+  lastActivityQuery,
   recentShowSkeleton,
   trimmedQuery,
   isZeroInput,
@@ -54,8 +74,7 @@ const {
   flatQuickItems,
   activityItems,
   currentItemCount,
-  isTier1ZeroHit,
-  canTriggerPrimaryAction,
+  primaryAction,
   tabCount,
   flatIndexFor,
   loadRecentViewsOnOpen,
@@ -70,32 +89,110 @@ const {
   askSalesAssistant,
   triggerPrimaryAction,
   recentEntityIcon,
-  recentAvatarTone,
 } = session
 
 const inputRef = ref<HTMLInputElement | null>(null)
-const listContainerRef = ref<HTMLElement | null>(null)
+const listContainerRef = ref<{ $el?: HTMLElement } | HTMLElement | null>(null)
+const LISTBOX_ID = 'global-search-listbox'
+let compositionEndTimer: ReturnType<typeof setTimeout> | null = null
+
+const activeOptionId = computed<string | undefined>(() => {
+  if (currentItemCount.value === 0) return undefined
+  const idx = activeIndex.value
+  if (isZeroInput.value) {
+    if (idx < recentViews.value.length) return `gs-opt-recent-${idx}`
+    const pageIdx = idx - recentViews.value.length
+    if (pageIdx >= 0 && pageIdx < quickPages.value.length) return `gs-opt-page-${pageIdx}`
+    return undefined
+  }
+  if (isActivitiesTab.value) {
+    return idx >= 0 && idx < activityItems.value.length ? `gs-opt-activity-${idx}` : undefined
+  }
+  return idx >= 0 && idx < flatQuickItems.value.length ? `gs-opt-quick-${idx}` : undefined
+})
+
+const activeCommandValue = computed<string>(() => {
+  if (currentItemCount.value === 0) return ''
+  const idx = activeIndex.value
+  if (isZeroInput.value) {
+    if (idx < recentViews.value.length) {
+      const recent = recentViews.value[idx]
+      return recent ? `recent:${recent.entity_type}:${recent.entity_id}` : ''
+    }
+    const page = quickPages.value[idx - recentViews.value.length]
+    return page ? `page:${page.path}` : ''
+  }
+  if (isActivitiesTab.value) {
+    const activity = activityItems.value[idx]
+    return activity ? `activity:${activity.activity_id}` : ''
+  }
+  const quick = flatQuickItems.value[idx]
+  return quick ? `quick:${quick.entity_type}:${quick.entity_id}` : ''
+})
+
+function handleCompositionStart(): void {
+  if (compositionEndTimer !== null) {
+    clearTimeout(compositionEndTimer)
+    compositionEndTimer = null
+  }
+  isComposing.value = true
+}
+
+function handleCompositionEnd(): void {
+  if (compositionEndTimer !== null) clearTimeout(compositionEndTimer)
+  compositionEndTimer = setTimeout(() => {
+    isComposing.value = false
+    compositionEndTimer = null
+  }, 0)
+}
+
+onBeforeUnmount(() => {
+  if (compositionEndTimer !== null) {
+    clearTimeout(compositionEndTimer)
+    compositionEndTimer = null
+  }
+})
+
+function focusSearchInput(selectAll = false): void {
+  const el = inputRef.value
+  if (el === null) return
+  el.focus()
+  if (selectAll) {
+    el.select()
+  }
+}
 
 function clearQueryAndFocus(): void {
   session.clearQuery()
   void nextTick(() => {
-    inputRef.value?.focus()
+    focusSearchInput(false)
   })
 }
 
 function scrollActiveIntoView(): void {
   void nextTick(() => {
-    const activeEl = listContainerRef.value?.querySelector<HTMLElement>('[aria-selected="true"]')
-    activeEl?.scrollIntoView({ block: 'nearest' })
+    const raw = listContainerRef.value
+    const container =
+      raw instanceof HTMLElement
+        ? raw
+        : raw?.$el instanceof HTMLElement
+          ? raw.$el
+          : null
+    const activeEl = container?.querySelector<HTMLElement>('[data-active="true"]')
+    if (typeof activeEl?.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' })
+    }
   })
 }
 
-function handleKeydown(event: KeyboardEvent): void {
+
+function handleInputKeydown(event: KeyboardEvent): void {
   if (isComposing.value || event.isComposing || event.keyCode === 229) return
 
   if (event.key === 'ArrowDown') {
     if (currentItemCount.value === 0) return
     event.preventDefault()
+    event.stopPropagation()
     activeIndex.value = (activeIndex.value + 1) % currentItemCount.value
     scrollActiveIntoView()
     return
@@ -104,30 +201,15 @@ function handleKeydown(event: KeyboardEvent): void {
   if (event.key === 'ArrowUp') {
     if (currentItemCount.value === 0) return
     event.preventDefault()
+    event.stopPropagation()
     activeIndex.value = (activeIndex.value - 1 + currentItemCount.value) % currentItemCount.value
     scrollActiveIntoView()
     return
   }
 
-  if (event.key === 'Tab') {
-    event.preventDefault()
-    const currentPos = TAB_CYCLE.indexOf(activeTab.value)
-    const delta = event.shiftKey ? -1 : 1
-    const nextPos = (currentPos + delta + TAB_CYCLE.length) % TAB_CYCLE.length
-    const nextTab = TAB_CYCLE[nextPos]
-    if (nextTab !== undefined) {
-      if (nextTab === 'activities') {
-        activeTab.value = 'activities'
-        activeIndex.value = 0
-      } else {
-        selectTab(nextTab)
-      }
-    }
-    return
-  }
-
   if (event.key === 'Enter') {
     event.preventDefault()
+    event.stopPropagation()
     triggerPrimaryAction()
   }
 }
@@ -135,8 +217,7 @@ function handleKeydown(event: KeyboardEvent): void {
 watch(modalOpen, (open) => {
   if (open && !isMobile.value) {
     void nextTick(() => {
-      inputRef.value?.focus()
-      inputRef.value?.select()
+      focusSearchInput(true)
     })
   }
 })
@@ -159,95 +240,107 @@ watch(modalOpen, (open) => {
         搜索客户、联系人、商机、合同、发票以及客户跟进记录
       </DialogDescription>
 
-      <div
-        class="gs-shell flex min-h-0 flex-1 flex-col overflow-hidden"
-        @keydown="handleKeydown"
+      <Command
+        :model-value="activeCommandValue"
+        :should-filter="false"
+        :highlight-on-hover="false"
+        class="gs-shell min-h-0 flex-1 rounded-none bg-transparent"
       >
         <!-- Desktop Search Input Bar -->
-        <div class="gs-input-bar flex shrink-0 items-center gap-space-2 border-b border-border px-space-4 py-space-3">
+        <div
+          class="gs-input-bar flex shrink-0 items-center gap-space-2 border-b border-border px-space-4 py-space-3"
+          cmdk-input-wrapper
+        >
           <div class="flex min-w-0 flex-1 items-center gap-space-2">
-            <Search class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Search class="size-icon-sm shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               ref="inputRef"
               v-model="query"
               type="text"
               autocomplete="off"
               spellcheck="false"
-              class="gs-input min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-foreground shadow-none ring-0 placeholder:text-muted-foreground focus:border-0 focus:shadow-none focus:outline-none focus:ring-0 focus-visible:outline-none"
-              placeholder="搜索客户、联系人、手机号、合同号，或拼音首字母..."
+              role="combobox"
+              aria-autocomplete="list"
+              :aria-expanded="modalOpen"
+              :aria-controls="LISTBOX_ID"
+              :aria-activedescendant="activeOptionId"
+              class="gs-input min-w-0 flex-1 border-0 bg-transparent p-0 text-body text-foreground shadow-none placeholder:text-muted-foreground"
+              placeholder="搜索客户、联系人、手机号、合同号，或拼音首字母…"
               aria-label="全站搜索"
-              @compositionstart="isComposing = true"
-              @compositionend="isComposing = false"
+              @compositionstart="handleCompositionStart"
+              @compositionend="handleCompositionEnd"
+              @keydown="handleInputKeydown"
             />
-            <button
+            <Button
               v-if="query.length > 0"
               type="button"
-              class="gs-clear-btn inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              variant="ghost"
+              size="icon-sm"
+              class="shrink-0 text-muted-foreground hover:bg-wash-hover hover:text-foreground"
               aria-label="清空搜索词"
               @click="clearQueryAndFocus"
             >
-              <X class="size-3.5" aria-hidden="true" />
-            </button>
+              <X class="size-icon-xs" aria-hidden="true" />
+            </Button>
           </div>
 
-          <kbd
-            class="gs-kbd inline-flex shrink-0 items-center rounded-sm border border-border bg-muted/60 px-space-2 py-0.5 font-mono text-caption text-muted-foreground"
-          >
-            Esc
-          </kbd>
+          <Kbd>Esc</Kbd>
         </div>
 
-        <!-- Category Tabs Bar (kept persistent across zero-input & typing to avoid layout shift, matching Mockup 3) -->
+        <!-- Category Tabs Bar -->
         <div
           class="gs-tabs-bar flex shrink-0 items-center justify-between gap-space-2 border-b border-border px-space-4 py-space-2"
           role="tablist"
           aria-label="搜索结果分类"
         >
           <div class="gs-tabs-scroll flex min-w-0 flex-1 items-center gap-space-1 overflow-x-auto">
-            <button
-              v-for="tab in CATEGORY_TABS"
-              :key="tab.key"
-              type="button"
-              role="tab"
-              :aria-selected="activeTab === tab.key"
-              class="gs-tab-pill inline-flex shrink-0 items-center gap-1 rounded-pill px-space-3 py-space-1 text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              :class="
-                activeTab === tab.key
-                  ? 'bg-brand text-brand-foreground'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-              "
-              @click="selectTab(tab.key)"
-            >
-              <span>{{ tab.label }}</span>
-              <span
-                v-if="tabCount(tab.key) !== null"
-                class="tabular-nums"
-                :class="activeTab === tab.key ? 'opacity-90' : 'text-muted-foreground/80'"
+            <div class="inline-flex items-center gap-space-1 rounded-pill bg-[var(--surface-segmented)] p-space-1">
+              <button
+                v-for="tab in CATEGORY_TABS"
+                :key="tab.key"
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === tab.key"
+                class="gs-tab-pill inline-flex h-control-sm shrink-0 items-center gap-space-1 rounded-pill px-space-3 text-caption font-medium"
+                :class="
+                  activeTab === tab.key
+                    ? 'border border-hairline bg-card font-semibold text-foreground shadow-1'
+                    : 'text-muted-foreground hover:bg-wash-hover hover:text-foreground'
+                "
+                @click="selectTab(tab.key)"
               >
-                {{ tabCount(tab.key) }}
-              </span>
-            </button>
+                <span>{{ tab.label }}</span>
+                <span
+                  v-if="tabCount(tab.key) !== null"
+                  class="tabular-nums text-muted-foreground"
+                >
+                  {{ tabCount(tab.key) }}
+                </span>
+              </button>
+            </div>
           </div>
-          <div class="mx-space-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+
+          <span class="gs-tabs-divider" aria-hidden="true" />
 
           <button
             type="button"
             role="tab"
             :aria-selected="isActivitiesTab"
-            class="gs-tab-pill inline-flex shrink-0 items-center gap-1 rounded-pill border px-space-3 py-space-1 text-caption font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="gs-tab-pill inline-flex h-control-sm shrink-0 items-center gap-space-1 rounded-pill border px-space-3 text-caption font-medium"
             :class="
               isActivitiesTab
-                ? 'border-brand bg-brand text-brand-foreground'
-                : 'border-brand/25 bg-brand/5 text-brand hover:bg-brand/10'
+                ? 'tone-surface border-brand/30 font-semibold shadow-1'
+                : 'border-hairline bg-card text-muted-foreground hover:bg-wash-hover hover:text-foreground'
             "
+            :data-tone="isActivitiesTab ? 'brand' : undefined"
             @click="selectTab('activities')"
           >
-            <Sparkles class="size-3.5" aria-hidden="true" />
+            <Sparkles class="size-icon-xs text-brand" aria-hidden="true" />
             <span>跟进内容</span>
             <span
               v-if="tabCount('activities') !== null"
               class="tabular-nums"
-              :class="isActivitiesTab ? 'opacity-90' : 'text-brand/80'"
+              :class="isActivitiesTab ? 'text-tone-brand' : 'text-muted-foreground'"
             >
               {{ tabCount('activities') }}
             </span>
@@ -255,10 +348,10 @@ watch(modalOpen, (open) => {
         </div>
 
         <!-- Scrollable Results / Zero-State Area -->
-        <div
+        <CommandList
+          :id="LISTBOX_ID"
           ref="listContainerRef"
-          class="gs-body min-h-0 flex-1 overflow-y-auto px-space-3 py-space-3"
-          role="listbox"
+          class="gs-body min-h-0 max-h-none flex-1 overflow-y-auto px-space-3 py-space-3"
           :aria-label="isZeroInput ? '最近看过与常用页面' : '搜索结果'"
         >
           <!-- ZERO-INPUT STATE -->
@@ -269,51 +362,57 @@ watch(modalOpen, (open) => {
                 <span class="text-caption text-muted-foreground/80">仅自己可见</span>
               </div>
 
-              <div v-if="recentShowSkeleton" class="space-y-space-2 px-space-2">
-                <Skeleton v-for="i in 3" :key="i" class="h-control-lg w-full rounded-lg" />
+              <div v-if="recentShowSkeleton" class="px-space-2">
+                <LoadingSkeleton type="list" :rows="3" />
               </div>
 
-              <div
+              <ErrorState
                 v-else-if="recentError"
-                class="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-space-3 py-space-3 text-caption text-muted-foreground"
+                :title="recentError"
+                class="min-h-0 py-space-4"
               >
-                <span>{{ recentError }}</span>
-                <Button variant="ghost" size="sm" @click="loadRecentViewsOnOpen">
-                  <RefreshCw class="mr-1 size-3.5" aria-hidden="true" />
-                  重试
-                </Button>
-              </div>
+                <template #action>
+                  <Button type="button" variant="outline" size="sm" @click="loadRecentViewsOnOpen">
+                    重新加载
+                  </Button>
+                </template>
+              </ErrorState>
 
-              <div
-                v-else-if="recentViews.length === 0"
-                class="flex items-center gap-space-2 rounded-lg px-space-3 py-space-3 text-caption text-muted-foreground"
-              >
-                <Clock class="size-4 shrink-0 opacity-70" aria-hidden="true" />
-                <span>你最近打开过的客户、商机、合同、发票会出现在这里</span>
-              </div>
+              <Empty v-else-if="recentViews.length === 0" density="compact">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Clock aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyDescription>
+                    你最近打开过的客户、商机、合同、发票会出现在这里
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
 
-              <div v-else class="space-y-0.5">
-                <button
+              <CommandGroup v-else class="space-y-space-1 p-0">
+                <CommandItem
                   v-for="(item, idx) in recentViews"
+                  :id="`gs-opt-recent-${idx}`"
                   :key="`${item.entity_type}:${item.entity_id}`"
-                  type="button"
-                  role="option"
-                  :aria-selected="activeIndex === idx"
-                  class="gs-recent-row flex w-full items-center gap-space-3 rounded-lg px-space-3 py-space-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  :class="activeIndex === idx ? 'bg-brand/10' : 'hover:bg-accent/50'"
-                  @click="openRecentItem(item)"
+                  :value="`recent:${item.entity_type}:${item.entity_id}`"
+                  :data-active="activeIndex === idx ? 'true' : undefined"
+                  class="gs-recent-row flex w-full cursor-pointer items-center gap-space-3 rounded-lg px-space-3 py-space-2 text-left text-body data-[highlighted]:bg-transparent data-[highlighted]:text-inherit"
+                  :class="activeIndex === idx ? 'bg-wash-selected data-[highlighted]:bg-wash-selected' : 'hover:bg-wash-hover'"
+                  @select.prevent="openRecentItem(item)"
                   @mouseenter="activeIndex = idx"
                 >
+                  <PersonAvatar
+                    v-if="item.entity_type === 'contact'"
+                    :name="item.title"
+                    size="sm"
+                    :show-name="false"
+                  />
                   <span
-                    class="gs-recent-avatar tone-surface flex shrink-0 items-center justify-center font-semibold select-none"
-                    :class="item.entity_type === 'contact' ? 'rounded-full' : 'rounded-md'"
-                    :data-tone="recentAvatarTone(item.entity_type)"
+                    v-else
+                    class="flex size-control shrink-0 items-center justify-center rounded-md bg-surface-inset text-muted-foreground select-none"
                     aria-hidden="true"
                   >
-                    <template v-if="(item.entity_type === 'customer' || item.entity_type === 'contact') && item.monogram">
-                      {{ item.monogram }}
-                    </template>
-                    <component :is="recentEntityIcon(item.entity_type)" v-else class="size-4" />
+                    <component :is="recentEntityIcon(item.entity_type)" class="size-icon-sm" />
                   </span>
 
                   <span class="min-w-0 flex-1">
@@ -332,45 +431,42 @@ watch(modalOpen, (open) => {
                   </span>
 
                   <span class="flex shrink-0 items-center gap-space-2">
-                    <Badge
+                    <StatusBadge
                       v-if="item.badge"
-                      variant="status"
-                      :data-tone="item.badge.tone"
-                    >
-                      {{ item.badge.label }}
-                    </Badge>
+                      v-bind="resolveSearchBadgeProps(item.badge)"
+                      size="small"
+                    />
                     <span class="text-caption text-muted-foreground tabular-nums">
                       {{ formatRelativeRecentTime(item.viewed_at) }}
                     </span>
                   </span>
-                </button>
-              </div>
+                </CommandItem>
+              </CommandGroup>
             </section>
 
-            <!-- Quick Page Shortcuts (fixed 3 permission-filtered pages, vertical rows matching Mockup 3 Status A) -->
+            <!-- Quick Page Shortcuts -->
             <section v-if="quickPages.length > 0">
               <div class="mb-space-2 px-space-2 text-caption font-medium text-muted-foreground">
                 常用页面直达
               </div>
-              <div class="space-y-0.5">
-                <button
+              <CommandGroup class="space-y-space-1 p-0">
+                <CommandItem
                   v-for="(page, pageIdx) in quickPages"
+                  :id="`gs-opt-page-${pageIdx}`"
                   :key="page.path"
-                  type="button"
-                  role="option"
-                  :aria-selected="activeIndex === recentViews.length + pageIdx"
-                  class="gs-quick-page flex w-full items-center justify-between gap-space-3 rounded-lg px-space-3 py-space-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  :class="activeIndex === recentViews.length + pageIdx ? 'bg-brand/10' : 'hover:bg-accent/50'"
-                  @click="openQuickPage(page)"
+                  :value="`page:${page.path}`"
+                  :data-active="activeIndex === recentViews.length + pageIdx ? 'true' : undefined"
+                  class="gs-quick-page flex w-full cursor-pointer items-center justify-between gap-space-3 rounded-lg px-space-3 py-space-2 text-left text-body data-[highlighted]:bg-transparent data-[highlighted]:text-inherit"
+                  :class="activeIndex === recentViews.length + pageIdx ? 'bg-wash-selected data-[highlighted]:bg-wash-selected' : 'hover:bg-wash-hover'"
+                  @select.prevent="openQuickPage(page)"
                   @mouseenter="activeIndex = recentViews.length + pageIdx"
                 >
                   <span class="flex min-w-0 items-center gap-space-3">
                     <span
-                      class="gs-recent-avatar tone-surface flex shrink-0 items-center justify-center rounded-md"
-                      data-tone="neutral"
+                      class="flex size-control shrink-0 items-center justify-center rounded-md bg-surface-inset text-muted-foreground select-none"
                       aria-hidden="true"
                     >
-                      <component :is="page.icon" class="size-4" />
+                      <component :is="page.icon" class="size-icon-sm" />
                     </span>
                     <span class="truncate text-body font-medium text-foreground">{{ page.label }}</span>
                   </span>
@@ -390,18 +486,18 @@ watch(modalOpen, (open) => {
                       {{ page.hint }}
                     </span>
                   </span>
-                </button>
-              </div>
+                </CommandItem>
+              </CommandGroup>
             </section>
           </template>
 
           <!-- TIER-2 ON-DEMAND ACTIVITIES MODE -->
           <template v-else-if="isActivitiesTab">
             <div
-              class="mb-space-3 flex flex-wrap items-center justify-between gap-space-2 rounded-md border border-border bg-muted/40 px-space-3 py-space-2 text-caption text-muted-foreground"
+              class="mb-space-3 flex flex-wrap items-center justify-between gap-space-2 rounded-md border border-hairline bg-surface-inset px-space-3 py-space-2 text-caption text-muted-foreground"
             >
-              <span class="flex items-center gap-1.5">
-                <Sparkles class="size-3.5 text-brand" aria-hidden="true" />
+              <span class="flex items-center gap-space-2">
+                <Sparkles class="size-icon-xs text-brand" aria-hidden="true" />
                 <template v-if="activityResponse && !needsActivitySubmit">
                   <span>
                     {{ activityResponse.mode_used === 'hybrid' ? '关键词 + 语义匹配' : '关键词匹配' }}
@@ -421,122 +517,156 @@ watch(modalOpen, (open) => {
               {{ activityResponse.degraded_reason }}
             </div>
 
-            <div v-if="activityShowSkeleton" class="space-y-space-2 px-space-2">
-              <Skeleton v-for="i in 3" :key="i" class="h-control-lg w-full rounded-lg" />
+            <div v-if="activityShowSkeleton" class="px-space-2">
+              <LoadingSkeleton type="list" :rows="3" />
             </div>
 
-            <div
+            <ErrorState
               v-else-if="activityError"
-              class="flex flex-col items-center gap-space-3 py-space-8 text-center"
+              :title="activityError"
             >
-              <p class="text-body text-muted-foreground">{{ activityError }}</p>
-              <Button variant="outline" size="sm" @click="runActivitySearch()">
-                <RefreshCw class="mr-1.5 size-3.5" aria-hidden="true" />
-                重试
-              </Button>
-            </div>
+              <template #action>
+                <Button type="button" variant="outline" size="sm" @click="runActivitySearch()">
+                  重新加载
+                </Button>
+              </template>
+            </ErrorState>
 
-            <div
-              v-else-if="needsActivitySubmit || activityResponse === null"
-              class="flex flex-col items-center gap-space-3 py-space-8 text-center"
-            >
-              <p class="text-body text-muted-foreground">
-                在你有权查看的客户跟进记录与会议纪要中搜索「{{ trimmedQuery }}」
-              </p>
-              <Button size="sm" @click="runActivitySearch()">
-                <Sparkles class="mr-1.5 size-3.5" aria-hidden="true" />
-                按回车搜索跟进内容
-              </Button>
-            </div>
+            <Empty v-else-if="needsActivitySubmit || activityResponse === null">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Sparkles aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>搜索跟进记录与会议纪要</EmptyTitle>
+                <EmptyDescription>
+                  在你有权查看的客户跟进记录与会议纪要中搜索「{{ trimmedQuery }}」
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button type="button" variant="outline" size="sm" @click="runActivitySearch()">
+                  <Sparkles class="text-brand" aria-hidden="true" />
+                  立即搜索跟进内容
+                </Button>
+              </EmptyContent>
+            </Empty>
 
-            <div
-              v-else-if="activityItems.length === 0 && !activityLoading"
-              class="flex flex-col items-center gap-space-3 py-space-8 text-center"
-            >
-              <p class="text-body text-muted-foreground">
-                在你可见客户的跟进记录和会议纪要中，未找到与「{{ trimmedQuery }}」相关的内容
-              </p>
-              <Button size="sm" :disabled="handoffBusy" @click="askSalesAssistant">
-                <Sparkles class="mr-1.5 size-3.5" aria-hidden="true" />
-                去销售助手问「{{ trimmedQuery }}」
-                <ArrowUpRight class="ml-1 size-3.5" aria-hidden="true" />
-              </Button>
-            </div>
+            <Empty v-else-if="activityItems.length === 0 && !activityLoading">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>未找到相关跟进内容</EmptyTitle>
+                <EmptyDescription>
+                  在你可见客户的跟进记录和会议纪要中，未找到与「{{ trimmedQuery }}」相关的内容
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="handoffBusy"
+                  @click="askSalesAssistant"
+                >
+                  <Sparkles class="text-brand" aria-hidden="true" />
+                  去销售助手问「{{ trimmedQuery }}」
+                  <ArrowUpRight aria-hidden="true" />
+                </Button>
+              </EmptyContent>
+            </Empty>
 
-            <div v-else class="space-y-space-2">
+            <CommandGroup v-else class="space-y-space-2 p-0">
               <GlobalSearchActivityRow
                 v-for="(item, idx) in activityItems"
-                :key="item.activity_id"
+                :key="`${lastActivityQuery}:${item.activity_id}`"
+                :option-id="`gs-opt-activity-${idx}`"
                 :item="item"
                 :active="activeIndex === idx"
                 @select="openActivityItem(item)"
                 @hover="activeIndex = idx"
               />
-            </div>
+            </CommandGroup>
 
             <!-- Tier-2 Bottom Assistant Handoff Strip -->
             <div
               v-if="activityItems.length > 0"
-              class="mt-space-4 flex items-center justify-between gap-space-2 rounded-lg border border-brand/20 bg-brand/5 px-space-3 py-space-2"
+              class="tone-surface mt-space-4 flex items-center justify-between gap-space-2 rounded-lg border border-brand/20 px-space-3 py-space-2"
+              data-tone="brand"
             >
-              <span class="flex items-center gap-1.5 text-caption text-foreground">
-                <Sparkles class="size-3.5 shrink-0 text-brand" aria-hidden="true" />
+              <span class="flex items-center gap-space-2 text-caption text-foreground">
+                <Sparkles class="size-icon-xs shrink-0 text-brand" aria-hidden="true" />
                 <span>需要跨客户归纳结论或汇总涉及金额？</span>
               </span>
-              <button
+              <Button
                 type="button"
-                class="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                variant="link"
+                size="sm"
+                class="h-auto px-0 py-0 text-caption"
                 :disabled="handoffBusy"
                 @click="askSalesAssistant"
               >
                 带去销售助手问
-                <ArrowUpRight class="size-3.5" aria-hidden="true" />
-              </button>
+                <ArrowUpRight aria-hidden="true" />
+              </Button>
             </div>
           </template>
 
           <!-- TIER-1 REAL-TIME STRUCTURED RESULTS -->
           <template v-else>
-            <div v-if="quickShowSkeleton" class="space-y-space-2 px-space-2">
-              <Skeleton v-for="i in 4" :key="i" class="h-control-lg w-full rounded-lg" />
+            <div v-if="quickShowSkeleton" class="px-space-2">
+              <LoadingSkeleton type="list" :rows="4" />
             </div>
 
-            <div
+            <ErrorState
               v-else-if="quickError"
-              class="flex flex-col items-center gap-space-3 py-space-8 text-center"
+              :title="quickError"
             >
-              <p class="text-body text-muted-foreground">{{ quickError }}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                @click="runQuickSearch(trimmedQuery, activeTab === 'activities' ? 'all' : activeTab)"
-              >
-                <RefreshCw class="mr-1.5 size-3.5" aria-hidden="true" />
-                重试
-              </Button>
-            </div>
+              <template #action>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  @click="runQuickSearch(trimmedQuery, activeTab === 'activities' ? 'all' : activeTab)"
+                >
+                  重新加载
+                </Button>
+              </template>
+            </ErrorState>
 
-            <div
+            <Empty
               v-else-if="!quickLoading && quickResponse !== null && flatQuickItems.length === 0"
-              class="flex flex-col items-center gap-space-3 py-space-8 text-center"
             >
-              <p class="text-body font-medium text-foreground">
-                未找到与「{{ trimmedQuery }}」相关的单据
-              </p>
-              <p class="text-caption text-muted-foreground">
-                试试拼音首字母（如 yskj）、手机号尾号，或到历史跟进与销售助手中查找
-              </p>
-              <div class="mt-space-1 flex flex-wrap items-center justify-center gap-space-2">
-                <Button variant="outline" size="sm" @click="switchToActivitiesTab">
-                  <Sparkles class="mr-1.5 size-3.5 text-brand" aria-hidden="true" />
-                  在跟进内容中搜「{{ trimmedQuery }}」↵
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <SearchX aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>未找到与「{{ trimmedQuery }}」相关的单据</EmptyTitle>
+                <EmptyDescription>
+                  试试拼音首字母（如 yskj）、手机号尾号，或到历史跟进与销售助手中查找
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent class="flex-row flex-wrap justify-center gap-space-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  @click="switchToActivitiesTab"
+                >
+                  <Sparkles class="text-brand" aria-hidden="true" />
+                  在跟进内容中搜「{{ trimmedQuery }}」
                 </Button>
-                <Button size="sm" :disabled="handoffBusy" @click="askSalesAssistant">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  :disabled="handoffBusy"
+                  @click="askSalesAssistant"
+                >
                   去销售助手问「{{ trimmedQuery }}」
-                  <ArrowUpRight class="ml-1 size-3.5" aria-hidden="true" />
+                  <ArrowUpRight aria-hidden="true" />
                 </Button>
-              </div>
-            </div>
+              </EmptyContent>
+            </Empty>
 
             <div v-else class="space-y-space-4">
               <section
@@ -546,123 +676,113 @@ watch(modalOpen, (open) => {
                 <div class="mb-space-1 flex items-center justify-between px-space-2">
                   <span class="text-caption font-medium text-muted-foreground">
                     {{ group.label }}
-                    <span class="ml-1 tabular-nums text-muted-foreground/80">{{ group.total }}</span>
+                    <span class="ml-space-1 tabular-nums text-muted-foreground/80">{{ group.total }}</span>
                   </span>
-                  <button
+                  <Button
                     v-if="activeTab === 'all' && group.total > group.items.length"
                     type="button"
-                    class="inline-flex items-center gap-0.5 text-caption text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    variant="link"
+                    size="sm"
+                    class="h-auto px-0 py-0 text-caption"
                     @click="selectTab(group.entity_type)"
                   >
                     查看全部
-                    <ArrowRight class="size-3" aria-hidden="true" />
-                  </button>
+                    <ArrowRight aria-hidden="true" />
+                  </Button>
                 </div>
 
-                <div class="space-y-0.5">
+                <CommandGroup class="space-y-space-1 p-0">
                   <GlobalSearchResultRow
                     v-for="(item, itemIdx) in group.items"
-                    :key="`${item.entity_type}:${item.entity_id}`"
+                    :key="`${quickResponse?.query ?? ''}:${item.entity_type}:${item.entity_id}`"
+                    :option-id="`gs-opt-quick-${flatIndexFor(groupIdx, itemIdx)}`"
                     :item="item"
                     :active="activeIndex === flatIndexFor(groupIdx, itemIdx)"
                     @select="openQuickItem(item)"
                     @hover="activeIndex = flatIndexFor(groupIdx, itemIdx)"
                   />
-                </div>
+                </CommandGroup>
               </section>
 
               <!-- Desktop Tier-1 bottom strip inviting Tier-2 follow-up search -->
               <div
                 v-if="flatQuickItems.length > 0"
-                class="flex items-center justify-between gap-space-2 rounded-lg border border-border bg-muted/40 px-space-3 py-space-2"
+                class="flex items-center justify-between gap-space-2 rounded-lg border border-hairline bg-surface-inset px-space-3 py-space-2"
               >
-                <span class="flex items-center gap-1.5 text-caption text-muted-foreground">
-                  <Sparkles class="size-3.5 shrink-0 text-brand" aria-hidden="true" />
+                <span class="flex items-center gap-space-2 text-caption text-muted-foreground">
+                  <Sparkles class="size-icon-xs shrink-0 text-brand" aria-hidden="true" />
                   <span>想找「{{ trimmedQuery }}」在历史跟进或会议纪要里聊过的话？</span>
                 </span>
-                <button
+                <Button
                   type="button"
-                  class="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  variant="link"
+                  size="sm"
+                  class="h-auto px-0 py-0 text-caption"
                   @click="switchToActivitiesTab"
                 >
                   切到跟进内容
-                  <ArrowRight class="size-3.5" aria-hidden="true" />
-                </button>
+                  <ArrowRight aria-hidden="true" />
+                </Button>
               </div>
             </div>
           </template>
-        </div>
+        </CommandList>
 
         <!-- Desktop Footer Bar -->
         <div
-          class="gs-footer flex shrink-0 items-center justify-between gap-space-3 border-t border-border bg-muted/30 px-space-4 py-space-2 text-caption text-muted-foreground"
+          class="gs-footer flex shrink-0 items-center justify-between gap-space-3 border-t border-border bg-surface-inset px-space-4 py-space-2 text-caption text-muted-foreground"
         >
           <div class="flex items-center gap-space-3">
-            <span class="inline-flex items-center gap-1">
-              <kbd class="gs-kbd-sm">↑</kbd><kbd class="gs-kbd-sm">↓</kbd>
+            <span class="inline-flex items-center gap-space-1">
+              <Kbd>↑</Kbd><Kbd>↓</Kbd>
               切换
             </span>
             <template v-if="isZeroInput">
-              <span class="inline-flex items-center gap-1">
-                <kbd class="gs-kbd-sm">↵</kbd>
+              <span class="inline-flex items-center gap-space-1">
+                <Kbd>↵</Kbd>
                 打开
               </span>
             </template>
             <template v-else>
-              <span class="inline-flex items-center gap-1">
-                <kbd class="gs-kbd-sm">Tab</kbd>
-                切分类
-              </span>
-              <span class="inline-flex items-center gap-1">
-                <kbd class="gs-kbd-sm">Esc</kbd>
+              <span class="inline-flex items-center gap-space-1">
+                <Kbd>Esc</Kbd>
                 关闭
               </span>
             </template>
           </div>
 
-          <div class="flex items-center gap-space-3">
+          <div class="flex items-center gap-space-2">
             <span v-if="isZeroInput" class="text-caption text-muted-foreground">
               支持拼音首字母，如 <strong class="font-mono font-semibold text-foreground">yskj</strong>
             </span>
             <template v-else>
-              <button
+              <Button
+                v-if="primaryAction.kind !== 'ask-assistant'"
                 type="button"
-                class="inline-flex items-center gap-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                :class="
-                  isTier1ZeroHit
-                    ? 'rounded-pill bg-brand px-space-3 py-space-1 text-brand-foreground shadow-1 hover:bg-brand/90'
-                    : 'text-foreground hover:text-brand'
-                "
+                variant="ghost"
+                size="sm"
                 :disabled="handoffBusy"
                 data-testid="gs-footer-assistant-btn"
                 @click="askSalesAssistant"
               >
                 去销售助手问
-                <ArrowUpRight class="size-3.5" aria-hidden="true" />
-              </button>
-              <button
+                <ArrowUpRight aria-hidden="true" />
+              </Button>
+              <Button
                 type="button"
-                class="inline-flex items-center gap-1 rounded-md px-space-3 py-space-1 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                :class="
-                  isTier1ZeroHit
-                    ? 'border border-border bg-card text-foreground hover:bg-accent'
-                    : 'bg-brand text-brand-foreground shadow-1 hover:bg-brand/90'
-                "
-                :disabled="!canTriggerPrimaryAction"
+                variant="default"
+                size="sm"
+                :disabled="primaryAction.disabled"
                 data-testid="gs-footer-primary-btn"
                 @click="triggerPrimaryAction"
               >
-                <template v-if="isActivitiesTab && (needsActivitySubmit || activityResponse === null)">搜跟进内容</template>
-                <template v-else-if="isActivitiesTab && activityItems.length > 0">打开客户时间线</template>
-                <template v-else-if="isActivitiesTab">去销售助手问</template>
-                <template v-else-if="isTier1ZeroHit">搜跟进内容</template>
-                <template v-else>打开详情</template>
+                {{ primaryAction.label }}
                 <span aria-hidden="true">↵</span>
-              </button>
+              </Button>
             </template>
           </div>
         </div>
-      </div>
+      </Command>
     </DialogContent>
   </Dialog>
 </template>
@@ -674,6 +794,10 @@ watch(modalOpen, (open) => {
 </style>
 
 <style scoped lang="scss">
+.gs-input-bar:focus-within {
+  box-shadow: inset 0 -2px 0 0 hsl(var(--ring) / 0.5);
+}
+
 .gs-input {
   appearance: none;
   border: 0;
@@ -691,12 +815,6 @@ watch(modalOpen, (open) => {
   }
 }
 
-.gs-clear-btn {
-  width: 24px;
-  height: 24px;
-  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard);
-}
-
 .gs-tabs-scroll {
   scrollbar-width: none;
 
@@ -705,8 +823,19 @@ watch(modalOpen, (open) => {
   }
 }
 
+.gs-tabs-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: hsl(var(--border));
+  flex-shrink: 0;
+}
+
 .gs-tab-pill {
-  transition: background-color var(--duration-base) var(--ease-standard), color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
+  transition:
+    background-color var(--duration-base) var(--ease-standard),
+    color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard);
 }
 
 .gs-recent-row {
@@ -714,27 +843,9 @@ watch(modalOpen, (open) => {
   transition: background-color var(--duration-base) var(--ease-standard);
 }
 
-.gs-recent-avatar {
-  width: 32px;
-  height: 32px;
-  font-size: var(--font-size-control-sm);
-}
-
 .gs-quick-page {
-  transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard);
-}
-
-.gs-kbd-sm {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  padding: 0 4px;
-  border-radius: 4px;
-  border: 1px solid hsl(var(--border));
-  background: hsl(var(--card));
-  font-family: var(--font-mono);
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
+  transition:
+    background-color var(--duration-base) var(--ease-standard),
+    border-color var(--duration-base) var(--ease-standard);
 }
 </style>

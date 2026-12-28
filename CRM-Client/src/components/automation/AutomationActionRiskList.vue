@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Ban, CheckCircle2, ShieldAlert } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
 import CheckboxField from '@/components/crmwolf/CheckboxField.vue'
 import type { AutomationCatalog } from '@/schemas/automation'
 
@@ -30,33 +31,33 @@ const toggleWrite = (key: string, checked: boolean): void => {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
-    <div class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1.5 text-sm font-medium text-foreground">
-          <CheckCircle2 class="size-4 text-primary" aria-hidden="true" />
+  <div class="grid grid-cols-1 gap-space-3 md:grid-cols-3">
+    <Card class="flex flex-col gap-space-2 p-space-4">
+      <div class="flex items-center justify-between gap-space-2">
+        <span class="flex items-center gap-space-2 text-body font-semibold text-foreground">
+          <CheckCircle2 class="size-4 text-tone-success" aria-hidden="true" />
           自动执行
         </span>
-        <Badge variant="secondary">免逐次确认</Badge>
+        <Badge variant="secondary" class="font-medium">免逐次确认</Badge>
       </div>
-      <p class="text-xs text-muted-foreground">只读查数与飞书提醒卡片会自动完成，不改动 CRM 业务数据。</p>
-      <ul class="mt-1 flex flex-col gap-1.5 text-xs text-foreground">
-        <li v-for="act in actions.auto" :key="act.key" class="rounded-md bg-muted/40 px-2.5 py-1.5">
+      <p class="text-caption text-muted-foreground">只读查数与飞书提醒卡片会自动完成，不改动 CRM 业务数据。</p>
+      <ul class="mt-space-1 flex flex-col gap-space-2 text-caption text-foreground">
+        <li v-for="act in actions.auto" :key="act.key" class="rounded-md bg-muted/40 px-space-3 py-space-2">
           {{ act.label }}
         </li>
       </ul>
-    </div>
+    </Card>
 
-    <div class="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1.5 text-sm font-medium text-foreground">
-          <ShieldAlert class="size-4 text-primary" aria-hidden="true" />
+    <Card class="flex flex-col gap-space-2 p-space-4">
+      <div class="flex items-center justify-between gap-space-2">
+        <span class="flex items-center gap-space-2 text-body font-semibold text-foreground">
+          <ShieldAlert class="size-4 text-tone-warning" aria-hidden="true" />
           需要确认后写入
         </span>
-        <Badge variant="outline">人确认才落库</Badge>
+        <Badge variant="outline" class="font-medium">人确认才落库</Badge>
       </div>
-      <p class="text-xs text-muted-foreground">勾选后，运行仅生成待确认草稿卡，确认人核对后才会写入 CRM。</p>
-      <div class="mt-1 flex flex-col gap-2">
+      <p class="text-caption text-muted-foreground">勾选后，运行仅生成待确认草稿卡，确认人核对后才会写入 CRM。</p>
+      <div class="mt-space-1 flex flex-col gap-space-2">
         <CheckboxField
           v-for="act in actions.confirm"
           :key="act.key"
@@ -67,22 +68,26 @@ const toggleWrite = (key: string, checked: boolean): void => {
           @update:model-value="(val) => toggleWrite(act.key, Boolean(val))"
         />
       </div>
-    </div>
+    </Card>
 
-    <div class="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/30 p-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-          <Ban class="size-4" aria-hidden="true" />
+    <Card class="flex flex-col gap-space-2 bg-muted/30 p-space-4 shadow-none">
+      <div class="flex items-center justify-between gap-space-2">
+        <span class="flex items-center gap-space-2 text-body font-semibold text-muted-foreground">
+          <Ban class="size-4 text-tone-danger" aria-hidden="true" />
           首版不允许
         </span>
-        <Badge variant="secondary">受保护边界</Badge>
+        <Badge variant="secondary" class="font-medium">受保护边界</Badge>
       </div>
-      <p class="text-xs text-muted-foreground">以下高风险变更不会由自动化执行或发起。</p>
-      <ul class="mt-1 flex flex-col gap-1.5 text-xs text-muted-foreground">
-        <li v-for="act in actions.forbidden" :key="act.key" class="rounded-md border border-dashed border-border px-2.5 py-1.5">
+      <p class="text-caption text-muted-foreground">以下高风险变更不会由自动化执行或发起。</p>
+      <ul class="mt-space-1 flex flex-col gap-space-2 text-caption text-muted-foreground">
+        <li
+          v-for="act in actions.forbidden"
+          :key="act.key"
+          class="rounded-md border border-dashed border-hairline px-space-3 py-space-2"
+        >
           {{ act.label }}
         </li>
       </ul>
-    </div>
+    </Card>
   </div>
 </template>

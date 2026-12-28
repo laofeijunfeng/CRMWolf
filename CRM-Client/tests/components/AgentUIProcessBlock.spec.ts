@@ -41,7 +41,16 @@ interface StepMetaOverride {
 }
 
 const mountRows = (items: ProcessItem[], meta?: Record<string, StepMetaOverride>): MountedRows => {
-  const wrapper = mount(AgentUIProcessBlock, { props: { block: makeBlock({ items }), meta } })
+  const wrapper = mount(AgentUIProcessBlock, {
+    props: { block: makeBlock({ items }), meta },
+    global: {
+      stubs: {
+        Tooltip: { template: '<span data-tooltip-stub><slot /></span>' },
+        TooltipTrigger: { template: '<slot />' },
+        TooltipContent: { template: '<span data-tooltip-content><slot /></span>' },
+      },
+    },
+  })
   return { wrapper, rows: wrapper.findAll('ol > li') }
 }
 const metaOf = (index: number, rows: StepRow[]) => rows[index]?.get('[data-agent-ui-step-meta]')
@@ -221,7 +230,7 @@ describe('AgentUIProcessBlock', () => {
 
     // Permission clipping is the amber badge with its reason; truncation is the muted one.
     expect(calls[0]?.get('[data-tone="warning"]').text()).toBe('已裁剪')
-    expect(calls[0]?.get('[data-tone="warning"]').attributes('title')).toBe('只统计你负责的记录')
+    expect(calls[0]?.get('[data-tooltip-content]').text()).toBe('只统计你负责的记录')
     expect(calls[0]?.get('[data-tone="neutral"]').text()).toBe('已截断')
     expect(rowValues(calls[0]!)).toEqual({
       来源: '回款记录', 条件: '时间：2026-12-01 ~ 12-16范围：仅本人', 命中: '12 条', 耗时: '3.2s', 结果: '完成',

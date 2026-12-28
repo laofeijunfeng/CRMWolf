@@ -1,19 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, type VNode } from 'vue'
+import { defineComponent, h, type PropType, type VNode } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import SettingsMetricRequestsPage from '@/views/settings/SettingsMetricRequestsPage.vue'
+import type { ActionConfig, TableRowActionSet } from '@/components/crmwolf'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { useUserStore } from '@/stores/user'
 
-const { toastError, toastSuccess, listMetricRequests, approveMetricRequest, rejectMetricRequest, retireMetricRequest } = vi.hoisted(() => ({
+const {
+  toastError,
+  toastSuccess,
+  listMetricRequests,
+  approveMetricRequest,
+  rejectMetricRequest,
+  retireMetricRequest,
+  confirmDiscardChanges,
+} = vi.hoisted(() => ({
   toastError: vi.fn<(title: string, options?: { description?: string }) => void>(),
   toastSuccess: vi.fn(),
   listMetricRequests: vi.fn(),
   approveMetricRequest: vi.fn(),
   rejectMetricRequest: vi.fn(),
   retireMetricRequest: vi.fn(),
+  confirmDiscardChanges: vi.fn<(kind?: 'close' | 'leave') => Promise<boolean>>(),
 }))
 
 vi.mock('vue-sonner', () => ({ toast: { success: toastSuccess, error: toastError } }))
@@ -22,6 +32,9 @@ vi.mock('@/api/assistantMetricRequests', () => ({
   approveMetricRequest,
   rejectMetricRequest,
   retireMetricRequest,
+}))
+vi.mock('@/utils/confirmDialog', () => ({
+  confirmDiscardChanges,
 }))
 vi.mock('vue-router', () => ({
   useRoute: (): { meta: { title: string }; query: Record<string, never> } => ({ meta: { title: '指标登记申请' }, query: {} }),
@@ -61,32 +74,128 @@ const refused = (status: number, detail: string): Error & { isAxiosError: true; 
     response: { status, data: { detail } },
   })
 
-// The table stub renders the action cell of every row so the page's own buttons are the ones clicked.
+const DataTableStub = defineComponent({
+  name: 'DataTable',
+  props: {
+    data: { type: Array as PropType<Row[]>, default: () => [] },
+    fields: { type: Array as PropType<{ key: string; column?: unknown }[]>, default: () => [] },
+    getRowActions: {
+      type: Function as PropType<(row: Row) => TableRowActionSet>,
+      default: undefined,
+    },
+  },
+  setup(props, { slots }): () => VNode {
+    return () =>
+      h('div', { class: 'data-table-stub' }, [
+        h('div', { class: 'toolbar-left' }, slots['toolbarLeft']?.()),
+        h(
+          'header',
+          { class: 'columns' },
+          props.fields.map(field =>
+            h(
+              'span',
+              { key: field.key },
+              `${field.key}:${field.column === undefined || field.column === false ? 'off' : 'on'}`
+            )
+          )
+        ),
+        ...props.data.map(item => {
+          const actionSet = props.getRowActions?.(item)
+          const actions: ActionConfig[] = [
+            ...(actionSet?.primaryActions ?? []),
+            ...(actionSet?.secondaryActions ?? []),
+          ]
+          return h('div', { key: item.public_id, class: 'row' }, [
+            slots['cell-status']?.({ row: item }),
+            slots['cell-created_time']?.({ row: item }),
+            h(
+              'div',
+              { class: 'row-actions' },
+              actions.map(action =>
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    'data-action-id': action.id ?? action.label,
+                    disabled: action.disabled === true,
+                    onClick: () => action.handler(item as unknown as Record<string, unknown>),
+                  },
+                  action.label
+                )
+              )
+            ),
+            h('div', { class: 'mobile-card' }, slots['mobile-card']?.({ row: item })),
+          ])
+        }),
+      ])
+  },
+})
+
 const stubs = {
   SettingsContent: { template: '<main><slot /></main>' },
-  DataTable: {
-    props: ['data', 'fields'],
-    // A field is a table column only when it opts in with `column` (listFieldCatalog.isEnabled).
-    template: '<div><header class="columns"><span v-for="field in fields" :key="field.key">{{ field.key }}:{{ field.column === undefined || field.column === false ? \'off\' : \'on\' }}</span></header><div v-for="item in data" :key="item.public_id" class="row"><slot name="cell-status" :row="item" /> <slot name="cell-actions" :row="item" /></div></div>',
-  },
+  DataTable: DataTableStub,
+  TopBarTabs: defineComponent({
+    props: {
+      tabs: { type: Array as PropType<{ key: string; label: string }[]>, default: () => [] },
+      activeTab: { type: String, default: '' },
+    },
+    emits: ['change'],
+    setup(props, { emit }): () => VNode {
+      return () =>
+        h(
+          'div',
+          { class: 'top-bar-tabs' },
+          props.tabs.map(tab =>
+            h(
+              'button',
+              {
+                key: tab.key,
+                type: 'button',
+                'data-tab': tab.key,
+                onClick: () => emit('change', tab.key),
+              },
+              tab.label
+            )
+          )
+        )
+    },
+  }),
   LoadingSkeleton: true,
-  StatusBadge: { props: ['label'], template: '<span>{{ label }}</span>' },
+  StatusBadge: { props: ['label'], template: '<span class="badge">{{ label }}</span>' },
   ErrorState: true,
-  Dialog: { props: ['open'], template: '<div v-if="open" role="dialog"><slot /></div>' },
-  DialogContent: { template: '<div><slot /></div>' },
+  Dialog: defineComponent({
+    props: { open: { type: Boolean, default: false } },
+    emits: ['update:open'],
+    setup(props, { slots }): () => VNode | null {
+      return () => (props.open ? h('div', { role: 'dialog' }, slots['default']?.()) : null)
+    },
+  }),
+  DialogContent: { props: ['size'], template: '<div :data-size="size"><slot /></div>' },
   DialogHeader: true,
   DialogTitle: { template: '<h2><slot /></h2>' },
   DialogDescription: true,
   DialogFooter: { template: '<div><slot /></div>' },
-  Textarea: defineComponent({
-    props: { modelValue: { type: String, default: '' } },
+  TextareaField: defineComponent({
+    inheritAttrs: false,
+    props: {
+      modelValue: { type: [String, Number], default: '' },
+      label: { type: String, default: '' },
+      error: { type: String, default: '' },
+      id: { type: String, default: undefined },
+    },
     emits: ['update:modelValue'],
-    setup(props, { emit }): () => VNode {
-      return () => h('textarea', {
-        'data-testid': 'metric-request-reason',
-        value: props.modelValue,
-        onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
-      })
+    setup(props, { emit, attrs }): () => VNode {
+      return () =>
+        h('div', { class: 'textarea-field' }, [
+          h('label', { for: props.id }, props.label),
+          h('textarea', {
+            ...attrs,
+            id: props.id,
+            value: props.modelValue,
+            onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
+          }),
+          props.error !== '' ? h('p', { role: 'alert' }, props.error) : null,
+        ])
     },
   }),
 }
@@ -106,30 +215,38 @@ const mountPage = async (rows: Row[]): Promise<VueWrapper<InstanceType<typeof Se
 }
 
 describe('SettingsMetricRequestsPage', () => {
-  it('lists the caliber as a person reads it in its own column', async () => {
-    const wrapper = await mountPage([row()])
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('lists the caliber as a person reads it in its own column and filters by TopBarTabs', async () => {
+    const wrapper = await mountPage([
+      row({ public_id: 'amr_pending', status: 'PENDING' }),
+      row({ public_id: 'amr_approved', status: 'APPROVED' }),
+    ])
 
     expect(wrapper.get('.columns').text()).toContain('definition_text:on')
     expect(listMetricRequests).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-  })
+    expect(wrapper.findAll('.row')).toHaveLength(2)
 
-  afterEach(() => {
-    vi.clearAllMocks()
+    await wrapper.get('[data-tab="APPROVED"]').trigger('click')
+    expect(wrapper.findAll('.row')).toHaveLength(1)
+    expect(wrapper.get('.row .badge').text()).toBe('已生效')
+    wrapper.unmount()
   })
 
   it('tells the admin why an approval was refused and leaves the request pending', async () => {
     approveMetricRequest.mockRejectedValue(refused(422, '这条口径不能通过：合同 没有登记金额或数量字段：total_amount'))
     const wrapper = await mountPage([row()])
 
-    await wrapper.get('[data-testid="metric-request-approve"]').trigger('click')
+    await wrapper.get('[data-action-id="approve"]').trigger('click')
     await flushPromises()
 
     expect(toastError).toHaveBeenCalledTimes(1)
     expect(toastError.mock.calls[0]?.[0]).toBe('没能通过这条口径')
     expect(toastError.mock.calls[0]?.[1]?.description).toBe('这条口径不能通过：合同 没有登记金额或数量字段：total_amount')
     expect(wrapper.get('.row').text()).toContain('待处理')
-    expect(wrapper.findAll('[data-testid="metric-request-approve"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-action-id="approve"]')).toHaveLength(1)
     wrapper.unmount()
   })
 
@@ -139,7 +256,8 @@ describe('SettingsMetricRequestsPage', () => {
     retireMetricRequest.mockRejectedValue(refused(403, '缺少指标登记处理权限'))
     const wrapper = await mountPage([approved])
 
-    await wrapper.get('[data-testid="metric-request-retire"]').trigger('click')
+    await wrapper.get('[data-action-id="invalidate"]').trigger('click')
+    expect(wrapper.get('[data-size]').attributes('data-size')).toBe('sm')
     await wrapper.get('[data-testid="metric-request-reason"]').setValue('团队改口径了')
     await wrapper.get('[data-testid="metric-request-decision-confirm"]').trigger('click')
     await flushPromises()
@@ -155,7 +273,7 @@ describe('SettingsMetricRequestsPage', () => {
     const wrapper = await mountPage([row()])
     expect(listMetricRequests).toHaveBeenCalledTimes(1)
 
-    await wrapper.get('[data-testid="metric-request-reject"]').trigger('click')
+    await wrapper.get('[data-action-id="reject"]').trigger('click')
     await wrapper.get('[data-testid="metric-request-reason"]').setValue('门槛写法没确认')
     await wrapper.get('[data-testid="metric-request-decision-confirm"]').trigger('click')
     await flushPromises()
@@ -166,12 +284,21 @@ describe('SettingsMetricRequestsPage', () => {
     wrapper.unmount()
   })
 
-  it('records a rejection with its reason', async () => {
+  it('records a rejection with its reason and guards dirty dialog close', async () => {
+    confirmDiscardChanges.mockResolvedValueOnce(false)
     rejectMetricRequest.mockResolvedValue(row({ status: 'REJECTED', admin_note: '门槛写法没确认' }))
     const wrapper = await mountPage([row()])
 
-    await wrapper.get('[data-testid="metric-request-reject"]').trigger('click')
+    await wrapper.get('[data-action-id="reject"]').trigger('click')
     await wrapper.get('[data-testid="metric-request-reason"]').setValue('  门槛写法没确认 ')
+
+    const cancelButton = wrapper.findAll('[role="dialog"] button').find(btn => btn.text() === '取消')
+    if (!cancelButton) throw new Error('expected cancel button')
+    await cancelButton.trigger('click')
+    await flushPromises()
+    expect(confirmDiscardChanges).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+
     await wrapper.get('[data-testid="metric-request-decision-confirm"]').trigger('click')
     await flushPromises()
 

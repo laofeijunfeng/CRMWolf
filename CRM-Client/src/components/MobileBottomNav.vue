@@ -33,13 +33,8 @@ import { computed, onMounted, onUnmounted } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import {
-  Building2,
-  CheckSquare,
-  ClipboardCheck,
-  LayoutGrid,
-  Sparkles,
-} from 'lucide-vue-next'
+import { LayoutGrid } from 'lucide-vue-next'
+import { BUSINESS_NAV_ICONS } from '@/utils/entityIcons'
 import { Button } from '@/components/ui/button'
 import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
@@ -87,7 +82,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     key: 'assistant',
     label: '助手',
     to: '/assistant',
-    icon: Sparkles,
+    icon: BUSINESS_NAV_ICONS['/assistant'],
     badge: assistantPendingTotal.value,
     active: isPrimaryRoute(route.path, '/assistant'),
   },
@@ -95,7 +90,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     key: 'tracking',
     label: '跟进',
     to: '/customer-tracking',
-    icon: ClipboardCheck,
+    icon: BUSINESS_NAV_ICONS['/customer-tracking'],
     badge: followUpPendingCount.value,
     active: isPrimaryRoute(route.path, '/customer-tracking'),
   },
@@ -103,7 +98,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     key: 'customers',
     label: '客户',
     to: '/customers',
-    icon: Building2,
+    icon: BUSINESS_NAV_ICONS['/customers'],
     badge: 0,
     active: isPrimaryRoute(route.path, '/customers'),
   },
@@ -111,7 +106,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     key: 'approvals',
     label: '审批',
     to: '/approvals',
-    icon: CheckSquare,
+    icon: BUSINESS_NAV_ICONS['/approvals'],
     badge: approvalPendingCount.value,
     active: isPrimaryRoute(route.path, '/approvals'),
   },

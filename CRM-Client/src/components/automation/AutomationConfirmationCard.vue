@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Clock, ExternalLink, FileText, Pencil, ShieldAlert, X } from 'lucide-vue-next'
+import { AlertTriangle, Check, CheckCircle2, Clock, ExternalLink, FileText, Pencil, ShieldAlert, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { RouterLink } from 'vue-router'
 import automationApi from '@/api/automation'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import DateField from '@/components/crmwolf/DateField.vue'
 import InputField from '@/components/crmwolf/InputField.vue'
+import PersonAvatar from '@/components/crmwolf/PersonAvatar.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import TextareaField from '@/components/crmwolf/TextareaField.vue'
 import { confirmDialog } from '@/utils/confirmDialog'
 import { handleApiError } from '@/utils/errorHandler'
+import { formatLocalDate } from '@/utils/format'
 import type { AutomationConfirmation } from '@/schemas/automation'
-
 interface Props {
   card: AutomationConfirmation
 }
@@ -24,8 +28,50 @@ const emit = defineEmits<{
 
 const editing = ref(false)
 const busy = ref(false)
+const activeAction = ref<'save' | 'confirm' | 'cancel' | null>(null)
 const formDraft = ref<Record<string, string>>({})
 
+const DATE_FIELD_KEYS = new Set(['due_at', 'next_follow_time'])
+const TEXTAREA_FIELD_KEYS = new Set(['content', 'source_content', 'description', 'remark', 'remark_append'])
+
+const parseDraftDate = (raw: string | undefined): Date | null => {
+  if (raw === undefined || raw.trim() === '') return null
+  const trimmed = raw.trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (match) {
+    const local = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    if (!Number.isNaN(local.getTime())) return local
+  }
+  const parsed = new Date(trimmed)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+const applyDraftDate = (fieldKey: string, val: Date | null): void => {
+  if (val === null) {
+    formDraft.value[fieldKey] = ''
+    return
+  }
+  const datePart = formatLocalDate(val)
+  const existing = (formDraft.value[fieldKey] ?? '').trim()
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(existing)) {
+    const prev = new Date(existing)
+    if (!Number.isNaN(prev.getTime())) {
+      const combined = new Date(
+        val.getFullYear(),
+        val.getMonth(),
+        val.getDate(),
+        prev.getHours(),
+        prev.getMinutes(),
+        prev.getSeconds(),
+        prev.getMilliseconds(),
+      )
+      formDraft.value[fieldKey] = combined.toISOString()
+      return
+    }
+  }
+  const naiveSuffix = /^\d{4}-\d{2}-\d{2}([T\s]\d{2}:\d{2}(?::\d{2})?)$/.exec(existing)?.[1]
+  formDraft.value[fieldKey] = naiveSuffix !== undefined && naiveSuffix !== '' ? `${datePart}${naiveSuffix}` : datePart
+}
 const PAYLOAD_FIELD_LABELS: Record<string, string> = {
   title: '标题',
   content: '跟进内容',
@@ -100,6 +146,7 @@ const formatTime = (iso: string | null | undefined): string => {
 
 const handleSaveEdit = async (): Promise<void> => {
   busy.value = true
+  activeAction.value = 'save'
   try {
     const cleaned: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(formDraft.value)) {
@@ -113,11 +160,13 @@ const handleSaveEdit = async (): Promise<void> => {
     handleApiError(err, '保存修改失败')
   } finally {
     busy.value = false
+    activeAction.value = null
   }
 }
 
 const handleConfirm = async (): Promise<void> => {
   busy.value = true
+  activeAction.value = 'confirm'
   try {
     const updated = await automationApi.confirmCard(props.card.public_id)
     editing.value = false
@@ -127,6 +176,7 @@ const handleConfirm = async (): Promise<void> => {
     handleApiError(err, '确认写入失败')
   } finally {
     busy.value = false
+    activeAction.value = null
   }
 }
 
@@ -138,6 +188,7 @@ const handleCancel = async (): Promise<void> => {
   })
   if (!confirmed) return
   busy.value = true
+  activeAction.value = 'cancel'
   try {
     const updated = await automationApi.cancelCard(props.card.public_id)
     editing.value = false
@@ -147,24 +198,25 @@ const handleCancel = async (): Promise<void> => {
     handleApiError(err, '取消失败')
   } finally {
     busy.value = false
+    activeAction.value = null
   }
 }
 </script>
 
 <template>
-  <section class="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 shadow-xs">
-    <div class="flex flex-wrap items-start justify-between gap-2">
+  <Card class="flex flex-col gap-space-4 p-space-4">
+    <div class="flex flex-wrap items-start justify-between gap-space-2">
       <div>
-        <div class="flex items-center gap-2">
-          <h3 class="text-sm font-semibold text-foreground">{{ card.action_label }}</h3>
+        <div class="flex items-center gap-space-2">
+          <h3 class="text-body-strong text-foreground">{{ card.action_label }}</h3>
           <StatusBadge type="automationConfirmation" :status="card.status" size="small" />
         </div>
-        <p class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <p class="mt-space-1 flex items-center gap-space-1 text-caption text-muted-foreground">
           <span>目标对象：</span>
           <RouterLink
             v-if="targetLink"
             :to="targetLink"
-            class="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            class="inline-flex items-center gap-space-1 font-medium text-brand hover:underline"
           >
             {{ card.target_name }}
             <ExternalLink class="size-3" aria-hidden="true" />
@@ -172,49 +224,54 @@ const handleCancel = async (): Promise<void> => {
           <span v-else class="font-medium text-foreground">{{ card.target_name }}</span>
         </p>
       </div>
-      <div class="flex items-center gap-1 text-xs text-muted-foreground">
+      <div class="flex items-center gap-space-1 text-caption tabular-nums text-muted-foreground">
         <Clock class="size-3.5" aria-hidden="true" />
         <span>截止确认：{{ formatTime(card.expires_at) }}</span>
       </div>
     </div>
 
-    <div
-      v-if="card.status === 'PENDING' && card.can_confirm === false"
-      class="flex items-start gap-2 rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-xs text-muted-foreground"
-    >
-      <ShieldAlert class="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden="true" />
-      <span>{{ card.denial_reason || '你没有目标对象的写入权限，当前卡片保持待确认状态，未写入 CRM。' }}</span>
-    </div>
+    <Alert v-if="card.status === 'PENDING' && card.can_confirm === false" variant="warning">
+      <ShieldAlert class="size-4" aria-hidden="true" />
+      <AlertDescription>
+        {{ card.denial_reason || '你没有目标对象的写入权限，当前卡片保持待确认状态，未写入 CRM。' }}
+      </AlertDescription>
+    </Alert>
 
-    <div
-      v-if="card.status === 'EXPIRED'"
-      class="rounded-lg border border-dashed border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
-    >
-      该确认卡已超过 7 天有效期，已自动失效且未写入 CRM。如需继续跟进，可重新运行自动化。
-    </div>
+    <Alert v-if="card.status === 'EXPIRED'" variant="warning">
+      <Clock class="size-4" aria-hidden="true" />
+      <AlertDescription>
+        该确认卡已超过 7 天有效期，已自动失效且未写入 CRM。如需继续跟进，可重新运行自动化。
+      </AlertDescription>
+    </Alert>
 
-    <div
-      v-if="card.status === 'CONFIRMED' && card.receipt"
-      class="rounded-lg border border-border bg-muted/30 px-3.5 py-2.5 text-xs text-foreground"
-    >
-      <div class="font-medium">{{ String(card.receipt['summary'] ?? '已成功写入 CRM') }}</div>
-      <div v-if="card.confirmed_by" class="mt-1 text-muted-foreground">
-        由 {{ card.confirmed_by.name }} 于 {{ formatTime(card.confirmed_at) }} 确认写入
-      </div>
-    </div>
+    <Alert v-if="card.status === 'CONFIRMED' && card.receipt" variant="success">
+      <CheckCircle2 class="size-4" aria-hidden="true" />
+      <AlertTitle>{{ String(card.receipt['summary'] ?? '已成功写入 CRM') }}</AlertTitle>
+      <AlertDescription v-if="card.confirmed_by" class="mt-space-1 flex flex-wrap items-center gap-space-1">
+        <span>由</span>
+        <PersonAvatar size="xs" :name="card.confirmed_by.name" :seed="card.confirmed_by.id" />
+        <span class="tabular-nums">于 {{ formatTime(card.confirmed_at) }} 确认写入</span>
+      </AlertDescription>
+    </Alert>
 
-    <div
-      v-if="card.status === 'FAILED' && card.error_message"
-      class="rounded-lg border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
-    >
-      {{ card.error_message }}
-    </div>
+    <Alert v-if="card.status === 'FAILED' && card.error_message" variant="destructive">
+      <AlertTriangle class="size-4" aria-hidden="true" />
+      <AlertDescription>{{ card.error_message }}</AlertDescription>
+    </Alert>
 
-    <div v-if="editing" class="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
-      <div class="text-xs font-medium text-foreground">修改待写入内容</div>
+    <div v-if="editing" class="flex flex-col gap-space-3 rounded-lg border border-hairline bg-muted/20 p-space-4">
+      <div class="text-caption font-medium text-foreground">修改待写入内容</div>
       <template v-for="fieldKey in editableKeys" :key="fieldKey">
+        <DateField
+          v-if="DATE_FIELD_KEYS.has(fieldKey)"
+          :model-value="parseDraftDate(formDraft[fieldKey])"
+          :label="PAYLOAD_FIELD_LABELS[fieldKey] ?? fieldKey"
+          placeholder="选择日期"
+          :disabled="busy"
+          @update:model-value="(val) => applyDraftDate(fieldKey, val)"
+        />
         <TextareaField
-          v-if="fieldKey === 'content' || fieldKey === 'source_content' || fieldKey === 'description' || fieldKey === 'remark' || fieldKey === 'remark_append'"
+          v-else-if="TEXTAREA_FIELD_KEYS.has(fieldKey)"
           :model-value="formDraft[fieldKey] ?? ''"
           :label="PAYLOAD_FIELD_LABELS[fieldKey] ?? fieldKey"
           :disabled="busy"
@@ -228,74 +285,107 @@ const handleCancel = async (): Promise<void> => {
           @update:model-value="(val) => { formDraft[fieldKey] = String(val) }"
         />
       </template>
-      <div class="flex justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" :disabled="busy" @click="editing = false; syncDraftFromCard()">
+      <div class="flex justify-end gap-space-2 pt-space-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          :disabled="busy"
+          @click="editing = false; syncDraftFromCard()"
+        >
           取消修改
         </Button>
-        <Button type="button" size="sm" :disabled="busy" @click="handleSaveEdit">
+        <Button
+          type="button"
+          size="sm"
+          :loading="activeAction === 'save'"
+          :disabled="busy"
+          @click="handleSaveEdit"
+        >
           保存修改
         </Button>
       </div>
     </div>
 
-    <dl v-else class="grid grid-cols-1 gap-2 rounded-lg bg-muted/30 p-3.5 text-xs">
-      <div v-for="entry in displayEntries" :key="entry.key" class="grid grid-cols-[88px_1fr] gap-2">
-        <dt class="text-muted-foreground">{{ entry.label }}</dt>
-        <dd class="whitespace-pre-wrap break-words text-foreground">{{ entry.value }}</dd>
+    <dl v-else class="grid grid-cols-1 gap-space-2 rounded-lg bg-muted/30 p-space-3 text-caption">
+      <div
+        v-for="entry in displayEntries"
+        :key="entry.key"
+        class="flex flex-col gap-space-1 sm:flex-row sm:gap-space-3"
+      >
+        <dt class="text-muted-foreground sm:w-24 sm:shrink-0">{{ entry.label }}</dt>
+        <dd class="min-w-0 flex-1 whitespace-pre-wrap break-words text-foreground">{{ entry.value }}</dd>
       </div>
     </dl>
 
-    <div v-if="card.evidence.length > 0" class="flex flex-col gap-1.5">
-      <div class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+    <div v-if="card.evidence.length > 0" class="flex flex-col gap-space-2">
+      <div class="flex items-center gap-space-1 text-caption font-medium text-muted-foreground">
         <FileText class="size-3.5" aria-hidden="true" />
         <span>依据来源（只读工具查证）</span>
       </div>
-      <ul class="flex flex-col gap-1.5">
+      <ul class="flex flex-col gap-space-2">
         <li
           v-for="(item, idx) in card.evidence"
           :key="idx"
-          class="rounded-md border border-border/60 bg-background px-3 py-2 text-xs"
+          class="rounded-md border border-hairline bg-background px-space-3 py-space-2 text-caption"
         >
           <div class="font-medium text-foreground">{{ item.title || item.record_id || '业务记录' }}</div>
-          <p v-if="item.detail" class="mt-0.5 text-muted-foreground">{{ item.detail }}</p>
+          <p v-if="item.detail" class="mt-space-1 text-muted-foreground">{{ item.detail }}</p>
         </li>
       </ul>
     </div>
 
-    <div v-if="card.confirmer_users.length > 0" class="text-xs text-muted-foreground">
-      指定确认人：{{ card.confirmer_users.map((u) => u.name).join('、') }}
+    <div
+      v-if="card.confirmer_users.length > 0"
+      class="flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground"
+    >
+      <span>指定确认人：</span>
+      <span class="inline-flex flex-wrap items-center gap-space-2">
+        <PersonAvatar
+          v-for="user in card.confirmer_users"
+          :key="user.id"
+          size="xs"
+          :name="user.name"
+          :seed="user.id"
+        />
+      </span>
     </div>
 
-    <div v-if="isPending" class="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+    <div
+      v-if="isPending && !editing"
+      class="flex flex-wrap items-center justify-end gap-space-2 border-t border-hairline pt-space-3"
+    >
       <Button
         type="button"
         variant="ghost"
         size="sm"
+        :loading="activeAction === 'cancel'"
         :disabled="busy || !canAct"
         @click="handleCancel"
       >
-        <X class="mr-1 size-3.5" aria-hidden="true" />
+        <X class="size-3.5" aria-hidden="true" />
         取消
       </Button>
       <Button
         type="button"
         variant="outline"
         size="sm"
-        :disabled="busy || !canAct || editing"
+        :disabled="busy || !canAct"
         @click="editing = true"
       >
-        <Pencil class="mr-1 size-3.5" aria-hidden="true" />
+        <Pencil class="size-3.5" aria-hidden="true" />
         修改内容
       </Button>
       <Button
         type="button"
         size="sm"
-        :disabled="busy || !canAct || editing"
+        :loading="activeAction === 'confirm'"
+        :disabled="busy || !canAct"
         @click="handleConfirm"
       >
-        <Check class="mr-1 size-3.5" aria-hidden="true" />
+        <Check class="size-3.5" aria-hidden="true" />
         确认写入
       </Button>
     </div>
-  </section>
+  </Card>
 </template>

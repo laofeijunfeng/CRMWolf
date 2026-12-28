@@ -69,23 +69,35 @@ interface Props {
   tabs: TabItem[]
   /** 当前激活的 Tab */
   activeTab: string
-  /** 是否展示自定义视图操作菜单及悬浮摘要（移动端仅展示名称，操作留给桌面端） */
+  /** 是否展示自定义视图操作菜单、溢出折叠与新建按钮（移动端仅展示名称，操作留给桌面端） */
   showCustomMenu?: boolean
+  /** 是否展示 Tab 悬停筛选摘要与行内操作菜单（看板等自带筛选/目录管理的页面可关闭，仍保留溢出折叠与新建按钮） */
+  showTabPopover?: boolean
   /** 是否展示无外框新建自定义视图按钮（ListPlus） */
   canAddView?: boolean
   /** 可选推荐模板（非空时，点击「+」展开空白视图 + 推荐模板下拉菜单） */
   viewTemplates?: CustomViewTemplate[] | undefined
   /** 可选筛选字段定义（未传时自动从 DataTable 注入） */
   filterFields?: ListFilterField[] | undefined
+  /** 新建自定义视图按钮文案（默认「新增自定义视图」，看板可覆盖为「新建看板」） */
+  addViewLabel?: string
+  /** 模板下拉中空白项标题 */
+  blankViewTitle?: string
+  /** 模板下拉中空白项说明 */
+  blankViewDescription?: string
   /** 额外 class */
   class?: string | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   showCustomMenu: true,
+  showTabPopover: true,
   canAddView: false,
   viewTemplates: undefined,
   filterFields: undefined,
+  addViewLabel: '新增自定义视图',
+  blankViewTitle: '空白视图',
+  blankViewDescription: '从空白筛选条件开始创建',
   class: '',
 })
 
@@ -104,6 +116,7 @@ const overflowOpen = ref(false)
 const overflowMenuTabKey = ref<string | null>(null)
 const shellRef = ref<HTMLElement | null>(null)
 const measureRef = ref<HTMLElement | null>(null)
+const trailingRef = ref<HTMLElement | null>(null)
 const visibleTabCount = ref<number | null>(null)
 
 let openTimer: ReturnType<typeof setTimeout> | null = null
@@ -177,7 +190,7 @@ function hasBadge(badge: number | string | undefined): boolean {
 }
 
 function hasCustomMenu(tab: TabItem): boolean {
-  return props.showCustomMenu && isCustomView(tab)
+  return props.showCustomMenu && props.showTabPopover && isCustomView(tab)
 }
 function getTabFilterSummary(tab: TabItem): FilterSummaryItem[] {
   if (tab.filterSummary !== undefined) return tab.filterSummary
@@ -188,7 +201,7 @@ function getTabFilterSummary(tab: TabItem): FilterSummaryItem[] {
 }
 
 function shouldShowPopover(tab: TabItem): boolean {
-  if (!props.showCustomMenu) return false
+  if (!props.showCustomMenu || !props.showTabPopover) return false
   if (isCustomView(tab)) return true
   return getTabFilterSummary(tab).length > 0
 }
@@ -384,6 +397,9 @@ function recalculateVisibleTabs(): void {
   })
 
   const addReserve = showAddViewButton.value ? ADD_VIEW_BTN_WIDTH + SHELL_GAP : 0
+  const trailingWidth = trailingRef.value ? getMeasuredWidth(trailingRef.value) : 0
+  const trailingReserve = trailingWidth > 0 ? trailingWidth + SHELL_GAP : 0
+  const fixedReserve = addReserve + trailingReserve
   const totalTabsWidth = itemWidths.reduce((sum, width, idx) => {
     if (idx === 0) return width
     const dividerWidth = dividerWidths[idx] ?? 0
@@ -391,7 +407,7 @@ function recalculateVisibleTabs(): void {
     return sum + separatorWidth + width
   }, 0)
 
-  if (totalTabsWidth <= containerWidth - addReserve) {
+  if (totalTabsWidth <= containerWidth - fixedReserve) {
     visibleTabCount.value = null
     overflowOpen.value = false
     overflowMenuTabKey.value = null
@@ -399,7 +415,7 @@ function recalculateVisibleTabs(): void {
   }
 
   const overflowReserve = OVERFLOW_BTN_RESERVE + SHELL_GAP
-  const budget = Math.max(0, containerWidth - addReserve - overflowReserve)
+  const budget = Math.max(0, containerWidth - fixedReserve - overflowReserve)
   let used = 0
   let count = 0
   for (let idx = 0; idx < itemWidths.length; idx += 1) {
@@ -715,6 +731,11 @@ onBeforeUnmount(() => {
                     class="top-bar-tab-team-icon"
                     aria-hidden="true"
                   />
+                  <Bookmark
+                    v-else-if="showCustomMenu && isCustomView(tab)"
+                    class="tab-custom-icon"
+                    aria-hidden="true"
+                  />
                   {{ tab.label }}
                   <Badge
                     v-if="hasBadge(tab.badge)"
@@ -927,16 +948,20 @@ onBeforeUnmount(() => {
       </PopoverContent>
     </Popover>
     <DropdownMenu v-if="showAddViewButton && hasViewTemplates">
-      <DropdownMenuTrigger as-child>
-        <button
-          type="button"
-          class="tabs-add-view-btn"
-          aria-label="新增自定义视图"
-          title="新增自定义视图"
-        >
-          <ListPlus class="size-4" aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <DropdownMenuTrigger as-child>
+            <button
+              type="button"
+              class="tabs-add-view-btn"
+              :aria-label="props.addViewLabel"
+            >
+              <ListPlus class="size-4" aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{{ props.addViewLabel }}</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent
         align="start"
         side="bottom"
@@ -949,8 +974,8 @@ onBeforeUnmount(() => {
         >
           <Plus class="tab-template-menu-icon size-4" aria-hidden="true" />
           <div class="tab-template-menu-text">
-            <span class="tab-template-menu-title">空白视图</span>
-            <span class="tab-template-menu-desc">从空白筛选条件开始创建</span>
+            <span class="tab-template-menu-title">{{ props.blankViewTitle }}</span>
+            <span class="tab-template-menu-desc">{{ props.blankViewDescription }}</span>
           </div>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -974,14 +999,21 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="tabs-add-view-btn"
-          aria-label="新增自定义视图"
+          :aria-label="props.addViewLabel"
           @click="emit('add-view')"
         >
           <ListPlus class="size-4" aria-hidden="true" />
         </button>
       </TooltipTrigger>
-      <TooltipContent>新增自定义视图</TooltipContent>
+      <TooltipContent>{{ props.addViewLabel }}</TooltipContent>
     </Tooltip>
+    <div
+      v-if="$slots['trailing']"
+      ref="trailingRef"
+      class="inline-flex shrink-0 items-center gap-space-1"
+    >
+      <slot name="trailing" />
+    </div>
   </div>
 </template>
 

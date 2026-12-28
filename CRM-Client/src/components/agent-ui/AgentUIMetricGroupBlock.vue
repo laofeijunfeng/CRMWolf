@@ -17,20 +17,20 @@ const emit = defineEmits<{
 
 const changeToneClass = (change: AgentUIValue): string => {
   if (typeof change.value === 'number' && Number.isFinite(change.value)) {
-    if (change.value > 0) return 'text-success'
-    if (change.value < 0) return 'text-danger'
+    if (change.value > 0) return 'text-tone-success'
+    if (change.value < 0) return 'text-tone-danger'
     return 'text-muted-foreground'
   }
   const formatted = formatAgentUIValue(change).trim()
-  if (formatted.startsWith('+') || formatted.startsWith('↑')) return 'text-success'
-  if (formatted.startsWith('-') || formatted.startsWith('↓')) return 'text-danger'
+  if (formatted.startsWith('+') || formatted.startsWith('↑')) return 'text-tone-success'
+  if (formatted.startsWith('-') || formatted.startsWith('↓')) return 'text-tone-danger'
   return 'text-muted-foreground'
 }
 </script>
 
 <template>
   <!-- 单容器 hairline 分栏：每格自带上、左边线，容器把外侧那两条裁掉 -->
-  <div class="overflow-hidden rounded-lg border border-hairline bg-card shadow-1" data-agent-ui-metric-group>
+  <div class="overflow-hidden rounded-lg border border-hairline bg-card" data-agent-ui-metric-group>
     <dl class="m-0 grid list-none p-0">
       <div class="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-3">
         <div

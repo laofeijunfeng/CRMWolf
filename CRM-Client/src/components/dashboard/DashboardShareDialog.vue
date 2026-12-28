@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Plus, Trash2, Users } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { Check, Plus, Trash2, Users } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -18,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { PersonAvatar } from '@/components/crmwolf'
 import type {
   DashboardMemberOption,
   DashboardShareAccessLevel,
@@ -26,6 +28,7 @@ import type {
   DashboardTeamAccessLevel,
 } from '@/schemas/dashboard'
 import { useDashboardStore } from '@/stores/dashboard'
+import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import { toast } from 'vue-sonner'
 
 interface Props {
@@ -50,17 +53,71 @@ interface DraftMemberRow {
   access_level: DashboardShareAccessLevel
 }
 
+const SKELETON_DELAY_MS = 280
 const loading = ref(false)
+const showLoadingSkeleton = ref(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | null = null
+
 const saving = ref(false)
 const shareData = ref<DashboardSharesResponse | null>(null)
 const draftTeamAccess = ref<DashboardTeamAccessLevel>('none')
 const draftMembers = ref<DraftMemberRow[]>([])
 const addingMemberOpen = ref(false)
+const memberSearch = ref('')
 const selectedNewUserId = ref<string>('')
 
-const openModel = computed<boolean>({
-  get: () => props.open,
-  set: (v) => emit('update:open', v),
+watch(
+  loading,
+  (isLoading) => {
+    if (skeletonTimer !== null) {
+      clearTimeout(skeletonTimer)
+      skeletonTimer = null
+    }
+    if (!isLoading) {
+      showLoadingSkeleton.value = false
+      return
+    }
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null
+      if (loading.value) {
+        showLoadingSkeleton.value = true
+      }
+    }, SKELETON_DELAY_MS)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (skeletonTimer !== null) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = null
+  }
+})
+
+const isDirty = computed<boolean>(() => {
+  if (loading.value) return false
+  const initial = shareData.value
+  if (initial === null || !initial.can_manage_shares) return false
+  if (initial.can_manage_team_access && draftTeamAccess.value !== initial.team_access) {
+    return true
+  }
+  const initialMembers = initial.members
+    .filter((m) => !m.is_owner)
+    .map((m) => `${m.user_id}:${m.access_level}`)
+    .sort()
+  const currentMembers = draftMembers.value
+    .map((m) => `${m.user_id}:${m.access_level}`)
+    .sort()
+  if (initialMembers.length !== currentMembers.length) return true
+  return initialMembers.some((entry, idx) => entry !== currentMembers[idx])
+})
+
+const closeGuard = useDialogCloseGuard({
+  isDirty,
+  submitting: saving,
+  emitOpen: (nextOpen) => {
+    emit('update:open', nextOpen)
+  },
 })
 
 const ownerRow = computed<DashboardShareMemberItem | null>(
@@ -83,6 +140,17 @@ const availableMembersToAdd = computed<DashboardMemberOption[]>(() => {
   return (dashboardStore.metadata?.members ?? []).filter((m) => !existing.has(m.id))
 })
 
+const filteredAvailableMembers = computed<DashboardMemberOption[]>(() => {
+  const kw = memberSearch.value.trim().toLowerCase()
+  if (kw === '') return availableMembersToAdd.value
+  return availableMembersToAdd.value.filter(
+    (m) =>
+      m.name.toLowerCase().includes(kw) ||
+      (m.email !== null && m.email !== undefined && m.email.toLowerCase().includes(kw)) ||
+      m.role_names.some((r) => r.toLowerCase().includes(kw)),
+  )
+})
+
 const TEAM_ACCESS_OPTIONS: { value: DashboardTeamAccessLevel; label: string }[] = [
   { value: 'none', label: '不向全员共享' },
   { value: 'view', label: '只读查看' },
@@ -95,10 +163,15 @@ const MEMBER_ACCESS_OPTIONS: { value: DashboardShareAccessLevel; label: string }
   { value: 'manage', label: '完全管理' },
 ]
 
+const suppressNextOpenReload = ref<boolean>(false)
+
 async function loadShareSettings(): Promise<void> {
   if (!props.open || props.dashboardId === null || props.dashboardId === '') return
   loading.value = true
+  shareData.value = null
+  draftMembers.value = []
   addingMemberOpen.value = false
+  memberSearch.value = ''
   selectedNewUserId.value = ''
   try {
     if (dashboardStore.metadata === null) {
@@ -117,7 +190,8 @@ async function loadShareSettings(): Promise<void> {
       }))
   } catch {
     toast.error('加载共享设置失败')
-    openModel.value = false
+    closeGuard.approveClose()
+    emit('update:open', false)
   } finally {
     loading.value = false
   }
@@ -125,9 +199,23 @@ async function loadShareSettings(): Promise<void> {
 
 watch(
   [(): boolean => props.open, (): string | null => props.dashboardId],
-  ([isOpen]) => {
+  ([isOpen, nextId], [wasOpen, prevId]) => {
     if (isOpen) {
+      if (suppressNextOpenReload.value && nextId === prevId) {
+        suppressNextOpenReload.value = false
+        return
+      }
+      suppressNextOpenReload.value = false
+      closeGuard.reset()
       void loadShareSettings()
+    } else if (wasOpen === true) {
+      const intercepted = closeGuard.handleParentClose()
+      if (intercepted) {
+        suppressNextOpenReload.value = true
+      } else {
+        shareData.value = null
+        draftMembers.value = []
+      }
     }
   },
   { immediate: true },
@@ -148,6 +236,7 @@ function handleAddMember(): void {
     },
   ]
   selectedNewUserId.value = ''
+  memberSearch.value = ''
   addingMemberOpen.value = false
 }
 
@@ -168,7 +257,8 @@ async function handleSave(): Promise<void> {
     })
     toast.success('共享权限已更新')
     emit('saved')
-    openModel.value = false
+    closeGuard.approveClose()
+    emit('update:open', false)
   } catch {
     toast.error('保存共享权限失败，请重试')
   } finally {
@@ -178,7 +268,7 @@ async function handleSave(): Promise<void> {
 </script>
 
 <template>
-  <Dialog v-model:open="openModel">
+  <Dialog :open="open" @update:open="closeGuard.handleOpenChange">
     <DialogContent size="md">
       <DialogHeader data-testid="dashboard-share-dialog">
         <div class="flex items-center justify-between gap-space-2 pr-space-6">
@@ -188,11 +278,11 @@ async function handleSave(): Promise<void> {
             type="button"
             variant="ghost"
             size="sm"
-            class="h-7 rounded-pill px-2.5 text-caption font-medium text-brand"
+            class="h-control-sm px-space-2 text-caption font-medium text-brand"
             data-testid="share-add-member-toggle"
             @click="addingMemberOpen = !addingMemberOpen"
           >
-            <Plus class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+            <Plus class="size-icon-sm" aria-hidden="true" />
             添加同事
           </Button>
         </div>
@@ -200,54 +290,90 @@ async function handleSave(): Promise<void> {
           管理当前数据看板的共享权限
         </DialogDescription>
       </DialogHeader>
-      <div v-if="loading" class="flex flex-col gap-space-2.5 py-space-2">
+
+      <div v-if="showLoadingSkeleton" class="flex flex-col gap-space-3 py-space-2">
         <Skeleton class="h-14 w-full rounded-xl" />
         <Skeleton class="h-14 w-full rounded-xl" />
         <Skeleton class="h-14 w-full rounded-xl" />
       </div>
 
-      <div v-else-if="shareData !== null" class="flex flex-col gap-space-2.5 py-space-1">
-        <!-- 添加同事选择器 -->
+      <div v-else-if="!loading && shareData !== null" class="flex flex-col gap-space-3 py-space-1">
+        <!-- 添加同事可搜索选择器 -->
         <div
           v-if="addingMemberOpen && availableMembersToAdd.length > 0"
-          class="flex items-center gap-space-2 rounded-xl border border-brand/30 bg-[var(--surface-tint-brand)] px-space-3 py-space-2.5"
+          class="tone-surface flex flex-col gap-space-2 rounded-xl border border-brand/30 p-space-3"
+          data-tone="brand"
         >
-          <Select v-model="selectedNewUserId">
-            <SelectTrigger class="h-control-sm flex-1 bg-card text-caption" data-testid="share-member-select">
-              <SelectValue placeholder="选择要共享的团队成员" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem
-                v-for="member in availableMembersToAdd"
-                :key="member.id"
-                :value="member.id"
-              >
-                {{ member.name }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            size="sm"
-            class="h-control-sm rounded-pill px-space-3 text-caption"
-            :disabled="selectedNewUserId === ''"
-            data-testid="share-confirm-add-member-btn"
-            @click="handleAddMember"
+          <div class="flex items-center gap-space-2">
+            <Input
+              v-model="memberSearch"
+              placeholder="搜索团队成员姓名或邮箱…"
+              aria-label="搜索团队成员"
+              class="h-control-sm flex-1 bg-card text-caption"
+              data-testid="share-member-select"
+            />
+            <Button
+              type="button"
+              size="sm"
+              class="h-control-sm px-space-3 text-caption"
+              :disabled="selectedNewUserId === ''"
+              data-testid="share-confirm-add-member-btn"
+              @click="handleAddMember"
+            >
+              添加
+            </Button>
+          </div>
+          <div
+            class="flex max-h-36 flex-col gap-space-1 overflow-y-auto rounded-lg bg-card p-space-1"
+            role="listbox"
+            aria-label="可选团队成员"
           >
-            添加
-          </Button>
+            <button
+              v-for="member in filteredAvailableMembers"
+              :key="member.id"
+              type="button"
+              role="option"
+              :aria-selected="selectedNewUserId === member.id"
+              class="flex w-full items-center justify-between gap-space-2 rounded-md px-space-2 py-space-2 text-left text-caption transition-colors"
+              :class="
+                selectedNewUserId === member.id
+                  ? 'tone-surface font-medium text-tone-brand'
+                  : 'text-foreground hover:bg-wash-hover'
+              "
+              :data-tone="selectedNewUserId === member.id ? 'brand' : undefined"
+              @click="selectedNewUserId = member.id"
+            >
+              <span class="flex min-w-0 items-center gap-space-2">
+                <PersonAvatar size="xs" :name="member.name" :seed="member.id" :show-name="false" />
+                <span class="truncate">{{ member.name }}</span>
+                <span v-if="member.role_names[0]" class="truncate text-muted-foreground">
+                  · {{ member.role_names[0] }}
+                </span>
+              </span>
+              <Check
+                v-if="selectedNewUserId === member.id"
+                class="size-icon-xs shrink-0"
+                aria-hidden="true"
+              />
+            </button>
+            <p
+              v-if="filteredAvailableMembers.length === 0"
+              class="m-0 py-space-2 text-center text-caption text-muted-foreground"
+            >
+              暂无匹配成员
+            </p>
+          </div>
         </div>
 
-        <!-- 团队全员默认权限行（仅管理员可见：团队所有者 / 销售总监，Q1=A） -->
         <!-- 系统预置看板全员只读展示 -->
         <div
           v-if="shareData.is_system_preset"
-          class="flex items-center justify-between gap-space-3 rounded-xl bg-[var(--surface-subtle)] px-space-3.5 py-space-3"
+          class="flex items-center justify-between gap-space-3 rounded-xl bg-surface-inset px-space-4 py-space-3"
           data-testid="share-preset-readonly-row"
         >
           <div class="flex min-w-0 items-center gap-space-3">
-            <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-card text-caption font-semibold text-foreground shadow-1">
-              <Users class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <span class="inline-flex size-control-lg shrink-0 items-center justify-center rounded-pill bg-card text-caption font-semibold text-foreground shadow-1">
+              <Users class="size-icon-sm text-muted-foreground" aria-hidden="true" />
             </span>
             <div class="min-w-0">
               <p class="truncate text-body font-medium text-foreground">{{ shareData.team_name }}</p>
@@ -262,12 +388,12 @@ async function handleSave(): Promise<void> {
         <!-- 团队全员默认权限行（仅管理员可见：团队所有者 / 销售总监，Q1=A） -->
         <div
           v-else-if="shareData.can_manage_team_access"
-          class="flex items-center justify-between gap-space-3 rounded-xl bg-[var(--surface-subtle)] px-space-3.5 py-space-3"
+          class="flex items-center justify-between gap-space-3 rounded-xl bg-surface-inset px-space-4 py-space-3"
           data-testid="share-team-access-row"
         >
           <div class="flex min-w-0 items-center gap-space-3">
-            <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-card text-caption font-semibold text-foreground shadow-1">
-              <Users class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <span class="inline-flex size-control-lg shrink-0 items-center justify-center rounded-pill bg-card text-caption font-semibold text-foreground shadow-1">
+              <Users class="size-icon-sm text-muted-foreground" aria-hidden="true" />
             </span>
             <div class="min-w-0">
               <p class="truncate text-body font-medium text-foreground">{{ shareData.team_name }}</p>
@@ -289,15 +415,19 @@ async function handleSave(): Promise<void> {
             </SelectContent>
           </Select>
         </div>
+
         <!-- 创建人行（锁定完全管理） -->
         <div
           v-if="ownerRow !== null"
-          class="flex items-center justify-between gap-space-3 rounded-xl bg-[var(--surface-subtle)] px-space-3.5 py-space-3"
+          class="flex items-center justify-between gap-space-3 rounded-xl bg-surface-inset px-space-4 py-space-3"
         >
           <div class="flex min-w-0 items-center gap-space-3">
-            <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-primary text-caption font-semibold text-primary-foreground">
-              {{ ownerRow.name.slice(0, 1) || '管' }}
-            </span>
+            <PersonAvatar
+              size="sm"
+              :name="ownerRow.name"
+              :seed="ownerRow.user_id"
+              :show-name="false"
+            />
             <div class="min-w-0">
               <p class="truncate text-body font-medium text-foreground">{{ ownerRow.name }}</p>
               <p class="text-caption text-muted-foreground">{{ ownerRow.role_names[0] || '创建人' }}</p>
@@ -312,18 +442,22 @@ async function handleSave(): Promise<void> {
         <div
           v-for="row in draftMembers"
           :key="row.user_id"
-          class="flex items-center justify-between gap-space-3 rounded-xl bg-[var(--surface-subtle)] px-space-3.5 py-space-3"
+          class="flex items-center justify-between gap-space-3 rounded-xl bg-surface-inset px-space-4 py-space-3"
         >
           <div class="flex min-w-0 items-center gap-space-3">
-            <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-[var(--surface-tint-brand)] text-caption font-semibold text-brand">
-              {{ row.name.slice(0, 1) || '成' }}
-            </span>
+            <PersonAvatar
+              size="sm"
+              :name="row.name"
+              :seed="row.user_id"
+              tone="auto"
+              :show-name="false"
+            />
             <div class="min-w-0">
               <p class="truncate text-body font-medium text-foreground">{{ row.name }}</p>
               <p class="text-caption text-muted-foreground">{{ row.role_label }}</p>
             </div>
           </div>
-          <div class="flex shrink-0 items-center gap-space-1.5">
+          <div class="flex shrink-0 items-center gap-space-2">
             <Select
               v-if="shareData.can_manage_shares"
               :model-value="row.access_level"
@@ -348,12 +482,12 @@ async function handleSave(): Promise<void> {
               v-if="shareData.can_manage_shares"
               type="button"
               variant="ghost"
-              size="icon"
-              class="h-control-sm w-control-sm rounded-lg text-muted-foreground hover:text-destructive"
+              size="icon-sm"
+              class="text-muted-foreground hover:text-tone-danger"
               :aria-label="`移除 ${row.name} 的共享权限`"
               @click="handleRemoveMember(row.user_id)"
             >
-              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+              <Trash2 class="size-icon-sm" aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -367,18 +501,18 @@ async function handleSave(): Promise<void> {
       </div>
 
       <DialogFooter>
-        <Button type="button" variant="outline" class="rounded-pill" @click="openModel = false">
+        <Button type="button" variant="outline" @click="closeGuard.requestClose()">
           {{ shareData?.can_manage_shares ? '取消' : '关闭' }}
         </Button>
         <Button
           v-if="shareData?.can_manage_shares"
           type="button"
-          class="rounded-pill"
-          :disabled="loading || saving"
+          :loading="saving"
+          :disabled="loading"
           data-testid="share-save-btn"
           @click="handleSave"
         >
-          {{ saving ? '保存中...' : '保存设置' }}
+          保存设置
         </Button>
       </DialogFooter>
     </DialogContent>

@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ChevronDown, ChevronRight, Repeat } from 'lucide-vue-next'
-import { Input } from '@/components/ui/input'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+  CheckboxField,
+  FieldHelpTip,
+  InputField,
+  SegmentedChoiceControl,
+  SelectField,
+} from '@/components/crmwolf'
 import DashboardFilterBuilder from './DashboardFilterBuilder.vue'
 import type {
   DashboardAnalysisMode,
@@ -247,6 +245,51 @@ const showTargetInput = computed<boolean>(() => {
   return true
 })
 
+
+const objectOptions = computed(() =>
+  viewableObjects.value.map((obj) => ({ value: obj.key, label: obj.label })),
+)
+
+const metricOptions = computed(() => [
+  ...(showStandardMetrics.value
+    ? standardMetrics.value.map((sm) => ({ value: `std:${sm.key}`, label: `${sm.label}（标准口径）` }))
+    : []),
+  { value: 'count:__records__', label: '记录数（计数）' },
+  ...aggregableFields.value.map((f) => ({ value: `field:${f.key}`, label: f.label })),
+])
+
+const analysisModeOptions = computed(() =>
+  supportedAnalysisModes.value.map((mode) => ({ value: mode, label: ANALYSIS_MODE_LABELS[mode] })),
+)
+
+const primaryDimOptions = computed(() => [
+  { value: '__none__', label: '不分组' },
+  ...primaryDimensions.value.map((dim) => ({ value: dim.key, label: dim.label })),
+])
+
+const secondaryDimOptions = computed(() => [
+  { value: '__none__', label: '无二级拆分' },
+  ...secondaryDimensions.value.map((dim) => ({ value: dim.key, label: dim.label })),
+])
+
+const stageFieldOptions = computed(() =>
+  stageTracks.value.map((track) => ({ value: track.key, label: track.label })),
+)
+
+const funnelTerminalOptions = computed(() => [
+  { value: '__none__', label: '不设终态' },
+  ...(activeStageTrack.value?.terminals ?? []).map((term) => ({ value: term.key, label: term.label })),
+])
+
+const dwellCompareDimOptions = computed(() => [
+  { value: '__none__', label: '不分组对比' },
+  ...nonTemporalSecondaryDimensions.value.map((dim) => ({ value: dim.key, label: dim.label })),
+])
+
+const advancementSecondaryDimOptions = computed(() => [
+  { value: '__none__', label: '无二级拆分' },
+  ...nonTemporalSecondaryDimensions.value.map((dim) => ({ value: dim.key, label: dim.label })),
+])
 function updateConfig(patch: Partial<DashboardWidgetConfig>): void {
   emit('update:modelValue', {
     ...props.modelValue,
@@ -620,16 +663,15 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
       </div>
 
       <!-- Business Object Selector -->
-      <Select :model-value="modelValue.object_key" @update:model-value="handleObjectChange(String($event))">
-        <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-object-select">
-          <SelectValue placeholder="选择业务对象" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="obj in viewableObjects" :key="obj.key" :value="obj.key">
-            {{ obj.label }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
+      <SelectField
+        :model-value="modelValue.object_key"
+        :options="objectOptions"
+        placeholder="选择业务对象"
+        aria-label="业务对象"
+        trigger-class="bg-card"
+        data-testid="chart-editor-object-select"
+        @update:model-value="handleObjectChange"
+      />
 
       <!-- Metric + Aggregation (current_distribution / stage_advancement / historical_snapshot) -->
       <div
@@ -637,115 +679,80 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
         class="grid grid-cols-1 gap-space-2"
         :class="isFieldAggMode ? 'sm:grid-cols-[minmax(0,1fr)_96px]' : ''"
       >
-        <Select :model-value="selectedMetricValue" @update:model-value="handleMetricSelection(String($event))">
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-metric-select">
-            <SelectValue placeholder="选择统计指标" />
-          </SelectTrigger>
-          <SelectContent>
-            <template v-if="showStandardMetrics">
-              <SelectItem v-for="sm in standardMetrics" :key="sm.key" :value="`std:${sm.key}`">
-                {{ sm.label }}（标准口径）
-              </SelectItem>
-            </template>
-            <SelectItem value="count:__records__">记录数（计数）</SelectItem>
-            <SelectItem v-for="f in aggregableFields" :key="f.key" :value="`field:${f.key}`">
-              {{ f.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+        <SelectField
+          :model-value="selectedMetricValue"
+          :options="metricOptions"
+          placeholder="选择统计指标"
+          aria-label="统计指标"
+          trigger-class="bg-card"
+          data-testid="chart-editor-metric-select"
+          @update:model-value="handleMetricSelection"
+        />
 
-        <Select
+        <SelectField
           v-if="isFieldAggMode"
           :model-value="modelValue.metric_op"
-          @update:model-value="handleAggOpChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="op in AGG_OP_OPTIONS" :key="op.value" :value="op.value">
-              {{ op.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+          :options="AGG_OP_OPTIONS"
+          aria-label="聚合方式"
+          trigger-class="bg-card"
+          @update:model-value="handleAggOpChange"
+        />
       </div>
 
       <!-- Dwell aggregation metric (stage_duration only) -->
-      <Select
+      <SelectField
         v-else-if="analysisMode === 'stage_duration'"
         :model-value="modelValue.dwell_agg ?? 'avg'"
-        @update:model-value="handleDwellAggChange(String($event))"
-      >
-        <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-dwell-agg-select">
-          <SelectValue placeholder="选择停留口径" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="opt in DWELL_AGG_OPTIONS" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
+        :options="DWELL_AGG_OPTIONS"
+        placeholder="选择停留口径"
+        aria-label="停留口径"
+        trigger-class="bg-card"
+        data-testid="chart-editor-dwell-agg-select"
+        @update:model-value="handleDwellAggChange"
+      />
     </section>
 
     <!-- Section 2: 分组与分析 -->
     <section class="flex flex-col gap-space-2 border-t border-hairline pt-space-4">
       <span class="text-caption font-medium text-muted-foreground">分组与分析</span>
 
-      <Select
+      <SelectField
         :model-value="analysisMode"
+        :options="analysisModeOptions"
         :disabled="supportedAnalysisModes.length <= 1"
-        @update:model-value="handleAnalysisModeChange(String($event))"
-      >
-        <SelectTrigger
-          class="h-control-lg"
-          :class="supportedAnalysisModes.length <= 1 ? 'bg-surface-inset text-muted-foreground' : 'bg-card'"
-          data-testid="chart-editor-analysis-mode-select"
-        >
-          <SelectValue placeholder="分析方式" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem v-for="mode in supportedAnalysisModes" :key="mode" :value="mode">
-            {{ ANALYSIS_MODE_LABELS[mode] }}
-          </SelectItem>
-        </SelectContent>
-      </Select>
+        placeholder="分析方式"
+        aria-label="分析方式"
+        :trigger-class="supportedAnalysisModes.length <= 1 ? 'bg-surface-inset text-muted-foreground' : 'bg-card'"
+        data-testid="chart-editor-analysis-mode-select"
+        @update:model-value="handleAnalysisModeChange"
+      />
 
       <!-- Mode 1: current_distribution dimensions -->
       <div
         v-if="analysisMode === 'current_distribution' && modelValue.chart_type !== 'kpi'"
         class="grid grid-cols-1 gap-space-2 sm:grid-cols-2"
       >
-        <Select
+        <SelectField
           :model-value="modelValue.primary_dimension ?? '__none__'"
-          @update:model-value="handlePrimaryDimChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-primary-dim-select">
-            <SelectValue placeholder="主分组维度" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__none__">不分组</SelectItem>
-            <SelectItem v-for="dim in primaryDimensions" :key="dim.key" :value="dim.key">
-              {{ dim.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+          :options="primaryDimOptions"
+          placeholder="主分组维度"
+          aria-label="主分组维度"
+          trigger-class="bg-card"
+          data-testid="chart-editor-primary-dim-select"
+          @update:model-value="handlePrimaryDimChange"
+        />
 
-        <Select
+        <SelectField
           v-if="modelValue.chart_type !== 'donut'"
           :model-value="modelValue.secondary_dimension ?? '__none__'"
+          :options="secondaryDimOptions"
           :disabled="modelValue.primary_dimension === null"
-          @update:model-value="handleSecondaryDimChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-secondary-dim-select">
-            <SelectValue placeholder="二级拆分（可选）" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__none__">无二级拆分</SelectItem>
-            <SelectItem v-for="dim in secondaryDimensions" :key="dim.key" :value="dim.key">
-              {{ dim.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+          placeholder="二级拆分（可选）"
+          aria-label="二级拆分"
+          trigger-class="bg-card"
+          data-testid="chart-editor-secondary-dim-select"
+          @update:model-value="handleSecondaryDimChange"
+        />
       </div>
 
       <!-- Modes 2, 3, 4: stage track selector -->
@@ -757,39 +764,36 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
           stageTracks.length > 0
         "
       >
-        <Select
+        <SelectField
           v-if="stageTracks.length > 1"
           :model-value="activeStageTrack?.key ?? stageTracks[0]?.key ?? ''"
-          @update:model-value="handleStageFieldChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-stage-field-select">
-            <SelectValue placeholder="选择阶段字段" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="track in stageTracks" :key="track.key" :value="track.key">
-              {{ track.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+          :options="stageFieldOptions"
+          placeholder="选择阶段字段"
+          aria-label="阶段字段"
+          trigger-class="bg-card"
+          data-testid="chart-editor-stage-field-select"
+          @update:model-value="handleStageFieldChange"
+        />
 
         <!-- Included stages (funnel / dwell) or target stages (advancement) -->
-        <div class="flex flex-col gap-1.5">
+        <div class="flex flex-col gap-space-2">
           <span class="text-caption text-muted-foreground">
             {{ analysisMode === 'stage_advancement' ? '目标阶段' : '纳入阶段' }}
           </span>
-          <div class="flex flex-wrap gap-1.5" data-testid="chart-editor-stage-chips">
+          <div class="flex flex-wrap gap-space-1" data-testid="chart-editor-stage-chips">
             <button
               v-for="stage in analysisMode === 'stage_advancement'
                 ? allTrackStagesForAdvancement
                 : (activeStageTrack?.stages ?? [])"
               :key="stage.key"
               type="button"
-              class="rounded-pill border px-2.5 py-1 text-caption font-medium transition-colors"
+              class="rounded-pill border px-space-2 py-space-1 text-caption font-medium transition-colors"
               :class="
                 selectedStageKeySet.has(stage.key)
-                  ? 'border-brand/40 bg-brand/10 text-brand'
+                  ? 'tone-surface border-brand/40'
                   : 'border-hairline bg-surface-inset text-muted-foreground hover:text-foreground'
               "
+              :data-tone="selectedStageKeySet.has(stage.key) ? 'brand' : undefined"
               :aria-pressed="selectedStageKeySet.has(stage.key)"
               :data-stage-chip="stage.key"
               @click="toggleStageKey(stage.key)"
@@ -800,126 +804,85 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
         </div>
 
         <!-- Single mutually-exclusive terminal target (conversion_funnel) -->
-        <div
+        <SelectField
           v-if="analysisMode === 'conversion_funnel' && (activeStageTrack?.terminals.length ?? 0) > 0"
-          class="flex flex-col gap-1.5"
-        >
-          <span class="text-caption text-muted-foreground">目标终态</span>
-          <Select
-            :model-value="modelValue.funnel_terminal_stage ?? '__none__'"
-            @update:model-value="handleFunnelTerminalChange(String($event))"
-          >
-            <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-funnel-terminal-select">
-              <SelectValue placeholder="选择单一目标终态" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">不设终态</SelectItem>
-              <SelectItem
-                v-for="term in activeStageTrack?.terminals ?? []"
-                :key="term.key"
-                :value="term.key"
-              >
-                {{ term.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+          :model-value="modelValue.funnel_terminal_stage ?? '__none__'"
+          :options="funnelTerminalOptions"
+          label="目标终态"
+          placeholder="选择单一目标终态"
+          trigger-class="bg-card"
+          data-testid="chart-editor-funnel-terminal-select"
+          @update:model-value="handleFunnelTerminalChange"
+        />
 
-        <!-- Dwell active-only switch + optional secondary grouping -->
+        <!-- Dwell active-only checkbox + optional secondary grouping -->
         <template v-if="analysisMode === 'stage_duration'">
-          <Select
+          <SelectField
             :model-value="modelValue.secondary_dimension ?? '__none__'"
-            @update:model-value="handleSecondaryDimChange(String($event))"
-          >
-            <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-secondary-dim-select">
-              <SelectValue placeholder="分组对比（可选）" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">不分组对比</SelectItem>
-              <SelectItem v-for="dim in nonTemporalSecondaryDimensions" :key="dim.key" :value="dim.key">
-                {{ dim.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+            :options="dwellCompareDimOptions"
+            placeholder="分组对比（可选）"
+            aria-label="分组对比"
+            trigger-class="bg-card"
+            data-testid="chart-editor-secondary-dim-select"
+            @update:model-value="handleSecondaryDimChange"
+          />
 
-          <div class="flex items-center justify-between gap-space-2 pt-1">
-            <span class="text-body text-foreground">仅看当前仍停留中</span>
-            <Switch
-              :model-value="modelValue.dwell_only_active ?? false"
-              data-testid="chart-editor-dwell-only-active-switch"
-              @update:model-value="updateConfig({ dwell_only_active: Boolean($event) })"
-            />
-          </div>
+          <CheckboxField
+            id="chart-editor-dwell-only-active"
+            :model-value="modelValue.dwell_only_active ?? false"
+            label="仅看当前仍停留中"
+            data-testid="chart-editor-dwell-only-active-switch"
+            @update:model-value="updateConfig({ dwell_only_active: $event })"
+          />
         </template>
 
         <!-- Advancement time grain + optional secondary grouping -->
-        <div
-          v-if="analysisMode === 'stage_advancement'"
-          class="grid grid-cols-1 gap-space-2 sm:grid-cols-2"
-        >
-          <Select
-            :model-value="modelValue.time_grain ?? 'month'"
-            @update:model-value="handleTimeGrainChange(String($event))"
-          >
-            <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-time-grain-select">
-              <SelectValue placeholder="时间粒度" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem v-for="opt in TIME_GRAIN_OPTIONS" :key="opt.value" :value="opt.value">
-                {{ opt.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+        <div v-if="analysisMode === 'stage_advancement'" class="flex flex-col gap-space-2">
+          <div class="flex flex-col gap-space-1">
+            <span class="text-caption font-medium text-foreground">时间粒度</span>
+            <SegmentedChoiceControl
+              :model-value="modelValue.time_grain ?? 'month'"
+              :options="TIME_GRAIN_OPTIONS"
+              aria-label="时间粒度"
+              data-testid="chart-editor-time-grain-select"
+              @update:model-value="handleTimeGrainChange(String($event))"
+            />
+          </div>
 
-          <Select
+          <SelectField
             :model-value="modelValue.secondary_dimension ?? '__none__'"
-            @update:model-value="handleSecondaryDimChange(String($event))"
-          >
-            <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-secondary-dim-select">
-              <SelectValue placeholder="二级拆分（可选）" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">无二级拆分</SelectItem>
-              <SelectItem v-for="dim in nonTemporalSecondaryDimensions" :key="dim.key" :value="dim.key">
-                {{ dim.label }}
-              </SelectItem>
-            </SelectContent>
-          </Select>
+            :options="advancementSecondaryDimOptions"
+            placeholder="二级拆分（可选）"
+            aria-label="二级拆分"
+            trigger-class="bg-card"
+            data-testid="chart-editor-secondary-dim-select"
+            @update:model-value="handleSecondaryDimChange"
+          />
         </div>
       </template>
 
       <!-- Mode 5: historical_snapshot grain + split mode -->
-      <div
-        v-if="analysisMode === 'historical_snapshot'"
-        class="grid grid-cols-1 gap-space-2 sm:grid-cols-2"
-      >
-        <Select
-          :model-value="modelValue.time_grain ?? 'month'"
-          @update:model-value="handleTimeGrainChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-time-grain-select">
-            <SelectValue placeholder="时间粒度" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="opt in TIME_GRAIN_OPTIONS" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+      <div v-if="analysisMode === 'historical_snapshot'" class="flex flex-col gap-space-2">
+        <div class="flex flex-col gap-space-1">
+          <span class="text-caption font-medium text-foreground">时间粒度</span>
+          <SegmentedChoiceControl
+            :model-value="modelValue.time_grain ?? 'month'"
+            :options="TIME_GRAIN_OPTIONS"
+            aria-label="时间粒度"
+            data-testid="chart-editor-time-grain-select"
+            @update:model-value="handleTimeGrainChange(String($event))"
+          />
+        </div>
 
-        <Select
+        <SelectField
           :model-value="modelValue.snapshot_split_mode ?? 'none'"
-          @update:model-value="handleSnapshotSplitChange(String($event))"
-        >
-          <SelectTrigger class="h-control-lg bg-card" data-testid="chart-editor-snapshot-split-select">
-            <SelectValue placeholder="历史拆分" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem v-for="opt in SNAPSHOT_SPLIT_OPTIONS" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+          :options="SNAPSHOT_SPLIT_OPTIONS"
+          placeholder="历史拆分"
+          aria-label="历史拆分"
+          trigger-class="bg-card"
+          data-testid="chart-editor-snapshot-split-select"
+          @update:model-value="handleSnapshotSplitChange"
+        />
       </div>
     </section>
 
@@ -938,7 +901,7 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
           type="button"
           role="radio"
           :aria-checked="modelValue.chart_type === opt.value"
-          class="h-control-sm rounded-md px-1 text-caption font-medium transition-all"
+          class="h-control-sm rounded-md px-1 text-caption font-medium transition-colors"
           :class="
             modelValue.chart_type === opt.value
               ? 'bg-card text-foreground shadow-1'
@@ -969,6 +932,7 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
       <button
         type="button"
         class="flex w-full items-center justify-between text-caption font-medium text-muted-foreground hover:text-foreground"
+        :aria-expanded="displaySectionOpen"
         @click="displaySectionOpen = !displaySectionOpen"
       >
         <span>显示与目标</span>
@@ -978,50 +942,58 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
 
       <div v-if="displaySectionOpen" class="mt-space-3 flex flex-col gap-space-3">
         <!-- Stacked toggle -->
-        <div
+        <CheckboxField
           v-if="showStackedToggle"
-          class="flex items-center justify-between gap-space-2"
-        >
-          <span class="text-body text-foreground">堆叠展示</span>
-          <Switch
-            :model-value="modelValue.stacked"
-            @update:model-value="updateConfig({ stacked: Boolean($event) })"
-          />
-        </div>
+          id="chart-editor-stacked"
+          :model-value="modelValue.stacked"
+          label="堆叠展示"
+          @update:model-value="updateConfig({ stacked: $event })"
+        />
 
         <!-- Compare previous toggle -->
-        <div v-if="showComparePreviousToggle" class="flex flex-col gap-1">
-          <div class="flex items-center justify-between gap-space-2">
-            <span class="text-body text-foreground">对比上期</span>
-            <Switch
-              :model-value="modelValue.compare_previous"
-              @update:model-value="updateConfig({ compare_previous: Boolean($event) })"
-            />
-          </div>
-          <p
-            v-if="modelValue.compare_previous && !hasTemporalWindow"
-            class="m-0 text-caption text-muted-foreground"
-          >
-            请添加相对时间筛选条件（如本月/本季度）以启用上期环比对比
-          </p>
-        </div>
+        <CheckboxField
+          v-if="showComparePreviousToggle"
+          id="chart-editor-compare-previous"
+          :model-value="modelValue.compare_previous"
+          label="对比上期"
+          :helper-text="
+            modelValue.compare_previous && !hasTemporalWindow
+              ? '当前未配置时间窗口，请添加相对时间筛选条件'
+              : ''
+          "
+          @update:model-value="updateConfig({ compare_previous: $event })"
+        >
+          <template #label-action>
+            <FieldHelpTip label="对比上期说明">
+              需配置时间维度或添加相对时间筛选条件（如本月/本季度）以启用上期环比对比
+            </FieldHelpTip>
+          </template>
+        </CheckboxField>
 
         <!-- Target Reference Line -->
-        <div v-if="showTargetInput" class="flex items-center justify-between gap-space-3">
-          <span class="shrink-0 text-body text-foreground">
-            {{ analysisMode === 'stage_duration' ? '预警线（天）' : '目标线' }}
-          </span>
-          <Input
-            type="number"
-            min="0"
-            step="any"
-            :model-value="modelValue.target_value !== null && modelValue.target_value !== undefined ? String(modelValue.target_value) : ''"
-            :placeholder="analysisMode === 'stage_duration' ? '输入天数（如 15）' : '输入目标值（如 4000000）'"
-            class="h-control max-w-44 bg-card text-right tabular-nums text-body"
-            data-testid="chart-editor-target-input"
-            @update:model-value="handleTargetInput"
-          />
-        </div>
+        <InputField
+          v-if="showTargetInput"
+          id="chart-editor-target"
+          type="number"
+          min="0"
+          step="any"
+          :label="analysisMode === 'stage_duration' ? '预警线（天）' : '目标线'"
+          :model-value="modelValue.target_value !== null && modelValue.target_value !== undefined ? String(modelValue.target_value) : ''"
+          :placeholder="analysisMode === 'stage_duration' ? '输入天数（如 15）' : '输入目标值（如 4000000）'"
+          control-class="bg-card text-right tabular-nums text-body"
+          data-testid="chart-editor-target-input"
+          @update:model-value="handleTargetInput"
+        >
+          <template #label-action>
+            <FieldHelpTip :label="analysisMode === 'stage_duration' ? '预警线说明' : '目标线说明'">
+              {{
+                analysisMode === 'stage_duration'
+                  ? '设置后在图表中绘制虚线预警参考线，便于识别停留超期阶段'
+                  : '设置后在图表中绘制虚线目标参考线，并自动计算目标达成率'
+              }}
+            </FieldHelpTip>
+          </template>
+        </InputField>
       </div>
     </section>
   </aside>

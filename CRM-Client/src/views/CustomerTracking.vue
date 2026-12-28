@@ -39,6 +39,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
+  DetailFieldTable,
   DetailGroup,
   DetailHero,
   DetailInfoStrip,
@@ -48,7 +49,6 @@ import {
   DetailSheetSkeleton,
   DetailSheetSurface,
   MobileDetailBar,
-  SpecTable,
   type DetailInfoItem,
   type DetailInfoTone,
   type SpecTableItem,
@@ -1462,7 +1462,7 @@ watchEffect(() => {
             class="h-8 rounded-full px-3 text-xs"
             @click="followUpDialogOpen = true"
           >
-            <Plus class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+            <Plus class="size-icon-sm" aria-hidden="true" />
             记跟进
           </Button>
         </template>
@@ -1595,13 +1595,13 @@ watchEffect(() => {
                     <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
                   </div>
                   <p v-else-if="!isMobile" class="text-body font-medium text-muted-foreground">-</p>
-                  <SpecTable v-if="!isMobile" :items="selectedSourceSpecItems" />
+                  <DetailFieldTable v-if="!isMobile" :items="selectedSourceSpecItems" />
                 </template>
               </component>
 
               <!-- 档案：仅桌面，排在来源跟进之后 -->
               <DetailGroup v-if="!isMobile" title="档案">
-                <SpecTable :items="trackingArchiveItems">
+                <DetailFieldTable :items="trackingArchiveItems">
                   <template #value-owner>
                     <PersonAvatar
                       :name="selectedTask.owner_info?.name"
@@ -1609,7 +1609,7 @@ watchEffect(() => {
                       :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
                     />
                   </template>
-                </SpecTable>
+                </DetailFieldTable>
               </DetailGroup>
             </div>
           </template>

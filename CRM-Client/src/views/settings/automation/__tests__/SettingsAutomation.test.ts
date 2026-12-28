@@ -5,6 +5,7 @@ import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import automationApi from '@/api/automation'
 import { getStatusPresentation } from '@/utils/statusPresentation'
 import SettingsAutomationListPage from '../SettingsAutomationListPage.vue'
+import SettingsAutomationDetailPage from '../SettingsAutomationDetailPage.vue'
 import AutomationConfirmationPage from '../AutomationConfirmationPage.vue'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
@@ -12,6 +13,9 @@ import { useTeamStore } from '@/stores/team'
 vi.mock('@/api/automation', () => ({
   default: {
     list: vi.fn(),
+    get: vi.fn(),
+    listRuns: vi.fn(),
+    recipients: vi.fn(),
     getConfirmation: vi.fn(),
     confirmCard: vi.fn(),
     cancelCard: vi.fn(),
@@ -31,7 +35,7 @@ const createTestRouter = (): Router =>
       { path: '/assistant', component: { template: '<div />' } },
       { path: '/settings/automation', component: SettingsAutomationListPage },
       { path: '/settings/automation/new', component: { template: '<div />' } },
-      { path: '/settings/automation/:id', component: { template: '<div />' } },
+      { path: '/settings/automation/:id', component: SettingsAutomationDetailPage },
       { path: '/settings/automation/:id/edit', component: { template: '<div />' } },
       { path: '/settings/automation/:id/runs/:runId', component: { template: '<div />' } },
       { path: '/settings/roles', component: { template: '<div />' } },
@@ -53,7 +57,7 @@ describe('automation frontend contracts', () => {
     expect(getStatusPresentation('automationConfirmation', 'EXPIRED')).toEqual({ label: '已过期', tone: 'warning' })
   })
 
-  it('renders both assistant workflows and linkage rules placeholder card, plus migration banner', async () => {
+  it('renders DataTable with TopBarTabs, migration banner, and Switch without !min-h-0', async () => {
     const teamStore = useTeamStore()
     teamStore.currentTeam = { id: 101, name: '测试团队', role: 'admin', is_owner: false } as never
     const permStore = usePermissionStore()
@@ -95,13 +99,65 @@ describe('automation frontend contracts', () => {
     })
     await flushPromises()
 
+    expect(wrapper.find('h1').exists()).toBe(false)
     expect(wrapper.text()).toContain('原「提醒规则」已升级并迁移至「自动化」')
     expect(wrapper.text()).toContain('助手型流程')
+    expect(wrapper.text()).toContain('联动规则')
     expect(wrapper.text()).toContain('商机阶段停留提醒')
+
+    const switches = wrapper.findAll('[role="switch"]')
+    expect(switches.length).toBeGreaterThan(0)
+    for (const sw of switches) {
+      expect(sw.attributes('class') ?? '').not.toContain('!min-h-0')
+      expect(sw.attributes('class') ?? '').not.toContain('!min-w-0')
+    }
+
+    const linkageTab = wrapper.findAll('[role="tab"]').find((btn) => btn.text().includes('联动规则'))
+    if (!linkageTab) throw new Error('expected linkage tab')
+    await linkageTab.trigger('mousedown', { button: 0 })
+    await linkageTab.trigger('click')
+    await flushPromises()
     expect(wrapper.text()).toContain('联动规则将在后续版本提供')
   })
 
-  it('allows standalone confirmation page to render without automation:read permission', async () => {
+  it('does not flash unauthorized while permissions are pending and renders retry action on failure', async () => {
+    const teamStore = useTeamStore()
+    teamStore.currentTeam = { id: 101, name: '测试团队', role: 'member', is_owner: false } as never
+    const permStore = usePermissionStore()
+    permStore.permissions = []
+    permStore.loadState = 'loading'
+
+    const router = createTestRouter()
+    await router.push('/settings/automation/aut_demo1')
+    await router.isReady()
+
+    const detailWrapper = mount(SettingsAutomationDetailPage, {
+      global: { plugins: [router] },
+    })
+    await flushPromises()
+
+    expect(detailWrapper.text()).not.toContain('无权访问自动化')
+
+    permStore.loadState = 'error'
+    await flushPromises()
+    expect(detailWrapper.text()).toContain('重试权限同步')
+
+    permStore.permissions = [
+      { id: 1, code: 'automation:read', name: 'automation:read', resource: 'automation', action: 'read' },
+    ]
+    permStore.loadState = 'ready'
+    vi.mocked(automationApi.get).mockRejectedValueOnce(new Error('network down'))
+    vi.mocked(automationApi.recipients).mockResolvedValue({ users: [], roles: [] })
+    vi.mocked(automationApi.listRuns).mockResolvedValue({ items: [], total_formal_runs: 0 })
+
+    const retryWrapper = mount(SettingsAutomationDetailPage, {
+      global: { plugins: [router] },
+    })
+    await flushPromises()
+    expect(retryWrapper.text()).toContain('重新加载')
+  })
+
+  it('allows standalone confirmation page to render without automation:read permission and uses DateField in edit mode', async () => {
     const permStore = usePermissionStore()
     permStore.permissions = []
     permStore.loadState = 'ready'
@@ -142,9 +198,38 @@ describe('automation frontend contracts', () => {
     })
     await flushPromises()
 
+    expect(wrapper.find('main').exists()).toBe(false)
+    expect(wrapper.find('h1').exists()).toBe(false)
     expect(wrapper.text()).toContain('自动化写入确认')
     expect(wrapper.text()).toContain('华东电力')
     expect(wrapper.text()).toContain('回访确认方案')
     expect(wrapper.text()).toContain('确认写入')
+
+    const editBtn = wrapper.findAll('button').find((btn) => btn.text().includes('修改内容'))
+    if (!editBtn) throw new Error('expected edit button')
+    await editBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('保存修改')
+    expect(wrapper.findAll('button').some((btn) => btn.text().includes('确认写入'))).toBe(false)
+    expect(wrapper.text()).toContain('2026/12/28')
+  })
+
+  it('renders retry button in ErrorState #action when confirmation page fails to load', async () => {
+    const permStore = usePermissionStore()
+    permStore.permissions = []
+    permStore.loadState = 'ready'
+
+    vi.mocked(automationApi.getConfirmation).mockRejectedValueOnce(new Error('timeout'))
+
+    const router = createTestRouter()
+    await router.push('/automation-confirm/acf_fail')
+    await router.isReady()
+
+    const wrapper = mount(AutomationConfirmationPage, {
+      global: { plugins: [router] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('重新加载')
   })
 })

@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { ClipboardCheck, ListChecks, Stamp } from 'lucide-vue-next'
 import GlobalSearchModal from '@/components/global-search/GlobalSearchModal.vue'
+import { recentEntityIcon } from '@/components/global-search/useGlobalSearchSession'
 import type { PermissionResponse } from '@/schemas/auth'
 import { useApprovalStore } from '@/stores/approval'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
@@ -10,6 +12,7 @@ import { useGlobalSearchStore } from '@/stores/globalSearch'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { takeAssistantSearchPrompt } from '@/components/sales-assistant/assistantSearchPrompt'
+import { ENTITY_TYPE_ICONS } from '@/utils/entityIcons'
 
 const routerMock = vi.hoisted(() => ({
   push: vi.fn().mockResolvedValue(undefined),
@@ -58,14 +61,14 @@ const dialogStubs = {
     template: '<div v-if="open" data-test-dialog><slot /></div>',
   },
   DialogContent: {
+    props: ['size', 'elevated', 'hideClose'],
     inheritAttrs: false,
-    template: '<div data-test-dialog-content><slot /></div>',
+    template: '<div data-test-dialog-content :data-size="size" :data-elevated="String(Boolean(elevated))"><slot /></div>',
   },
   DialogTitle: { template: '<div><slot /></div>' },
   DialogDescription: { template: '<div><slot /></div>' },
   Teleport: true,
 }
-
 describe('GlobalSearchModal', () => {
   beforeEach(() => {
     mobileViewportRef.value = false
@@ -502,8 +505,11 @@ describe('GlobalSearchModal', () => {
     searchStore.openModal()
     await flushPromises()
 
-    // Desktop Dialog must NOT be mounted on mobile; dedicated mobile page mounts instead
-    expect(wrapper.find('[data-test-dialog]').exists()).toBe(false)
+    // Mobile mounts dedicated GlobalSearchMobilePage inside full-screen elevated DialogContent
+    const dialogContent = wrapper.get('[data-test-dialog-content]')
+    expect(dialogContent.attributes('data-size')).toBe('full')
+    expect(dialogContent.attributes('data-elevated')).toBe('true')
+    expect(wrapper.find('[data-testid="gs-footer-primary-btn"]').exists()).toBe(false)
     const mobilePage = wrapper.get('[data-testid="mobile-global-search-page"]')
     expect(mobilePage.text()).toContain('最近看过')
     expect(mobilePage.text()).toContain('常用页面直达')
@@ -527,7 +533,7 @@ describe('GlobalSearchModal', () => {
     expect(mobilePage.text()).toContain('确认客路今年私有化扩容计划')
   })
 
-  it('flushes debounce on mobile keyboard submit, hides floating dock on 0-hit, and preserves body scroll lock on sheet handoff', async () => {
+  it('flushes debounce on mobile keyboard submit, hides floating dock on 0-hit, and hands off cleanly to DetailSheet', async () => {
     mobileViewportRef.value = true
     apiMocks.quickSearch
       .mockResolvedValueOnce({
@@ -561,12 +567,10 @@ describe('GlobalSearchModal', () => {
         ],
       })
 
-    document.body.style.overflow = ''
     const wrapper = mountModal()
     const searchStore = useGlobalSearchStore()
     searchStore.openModal()
     await flushPromises()
-    expect(document.body.style.overflow).toBe('hidden')
 
     const mobilePage = wrapper.get('[data-testid="mobile-global-search-page"]')
     const input = mobilePage.get('input[aria-label="全站搜索"]')
@@ -579,10 +583,15 @@ describe('GlobalSearchModal', () => {
     expect(apiMocks.quickSearch).toHaveBeenCalledTimes(1)
     expect(apiMocks.quickSearch).toHaveBeenLastCalledWith(expect.objectContaining({ q: '不存在的单据' }))
 
-    // On 0-hit, empty card carries both CTAs and floating bottom dock must NOT duplicate it
+    // On 0-hit, empty card carries primary search-activities CTA + outline assistant CTA; floating dock hidden
     expect(mobilePage.find('[data-testid="mobile-gs-activities-bar"]').exists()).toBe(false)
+    const mobilePrimaryButtons = mobilePage
+      .findAll('button')
+      .filter(btn => btn.classes().includes('bg-primary'))
+    expect(mobilePrimaryButtons).toHaveLength(1)
+    expect(mobilePrimaryButtons[0]?.text()).toContain('在跟进内容中搜')
 
-    // Search a hit and tap card -> hands off to DetailSheet without wiping body scroll lock
+    // Search a hit and tap card -> closes mobile search dialog and opens DetailSheet
     await input.setValue('客路')
     await form.trigger('submit')
     await flushPromises()
@@ -590,13 +599,356 @@ describe('GlobalSearchModal', () => {
 
     await mobilePage.get('[role="option"]').trigger('click')
     await flushPromises()
+    expect(searchStore.modalOpen).toBe(false)
     expect(searchStore.activeSheet).toEqual({
       type: 'customer',
       customerId: 'cus_kelu01',
       targetPanel: null,
       targetActivityId: null,
     })
-    expect(document.body.style.overflow).toBe('hidden')
-    document.body.style.overflow = ''
+  })
+
+  it('does not hijack Tab key to cycle category tabs and renders Kbd without Tab shortcut hint', async () => {
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    const selectedBefore = wrapper.get('[role="tab"][aria-selected="true"]')
+    expect(selectedBefore.text()).toContain('全部')
+
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true, bubbles: true })
+    input.element.dispatchEvent(tabEvent)
+    await flushPromises()
+
+    expect(tabEvent.defaultPrevented).toBe(false)
+    expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('全部')
+    expect(wrapper.findAll('kbd').map(el => el.text())).toContain('Esc')
+    expect(wrapper.text()).not.toContain('切分类')
+  })
+
+  it('enforces a single black capsule primary CTA synced with Enter across Tier-1 empty and Tier-2 empty', async () => {
+    apiMocks.quickSearch.mockResolvedValue({
+      query: '完全查不到的词',
+      selected_type: 'all',
+      counts: { all: 0, customer: 0, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+      groups: [],
+    })
+    apiMocks.searchActivities.mockResolvedValue({
+      query: '完全查不到的词',
+      mode_used: 'keyword',
+      degraded_reason: null,
+      scope_label: '仅含你有权查看的客户',
+      total: 0,
+      items: [],
+    })
+
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    await input.setValue('完全查不到的词')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    // Tier-1 empty: single black capsule primary CTA is "搜跟进内容", never bg-brand
+    const primaryTier1 = wrapper.get('[data-testid="gs-footer-primary-btn"]')
+    expect(primaryTier1.text()).toContain('搜跟进内容')
+    expect(primaryTier1.classes()).toContain('bg-primary')
+    expect(primaryTier1.classes()).toContain('rounded-pill')
+    expect(primaryTier1.classes()).not.toContain('bg-brand')
+
+    const assistantFooterTier1 = wrapper.get('[data-testid="gs-footer-assistant-btn"]')
+    expect(assistantFooterTier1.classes()).not.toContain('bg-primary')
+    expect(assistantFooterTier1.classes()).not.toContain('bg-brand')
+
+    const tier1PrimaryButtons = wrapper
+      .findAll('button')
+      .filter(btn => btn.classes().includes('bg-primary'))
+    expect(tier1PrimaryButtons).toHaveLength(1)
+
+    // Pressing Enter triggers Tier-2 activity search (exact same action as primary CTA)
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(apiMocks.searchActivities).toHaveBeenCalledWith(
+      expect.objectContaining({ q: '完全查不到的词' }),
+    )
+
+    // Tier-2 empty: single black capsule primary CTA switches to "去销售助手问" and hides duplicate footer link
+    const primaryTier2 = wrapper.get('[data-testid="gs-footer-primary-btn"]')
+    expect(primaryTier2.text()).toContain('去销售助手问')
+    expect(primaryTier2.classes()).toContain('bg-primary')
+    expect(primaryTier2.classes()).toContain('rounded-pill')
+    expect(primaryTier2.classes()).not.toContain('bg-brand')
+    expect(wrapper.find('[data-testid="gs-footer-assistant-btn"]').exists()).toBe(false)
+
+    const tier2PrimaryButtons = wrapper
+      .findAll('button')
+      .filter(btn => btn.classes().includes('bg-primary'))
+    expect(tier2PrimaryButtons).toHaveLength(1)
+
+    // Pressing Enter now hands off directly to Sales Assistant
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(conversationApiMock.createConversation).toHaveBeenCalledTimes(1)
+    expect(routerMock.push).toHaveBeenCalledWith({
+      path: '/assistant',
+      query: { c: 'conv_new_01' },
+    })
+  })
+
+  it('uses unified ENTITY_TYPE_ICONS for invoice, approval, and tracking across search results and quick pages', async () => {
+    expect(ENTITY_TYPE_ICONS.invoice).toBe(Stamp)
+    expect(ENTITY_TYPE_ICONS.approval).toBe(ClipboardCheck)
+    expect(ENTITY_TYPE_ICONS.tracking).toBe(ListChecks)
+    expect(recentEntityIcon('invoice')).toBe(Stamp)
+    expect(recentEntityIcon('deal_journey')).toBe(ENTITY_TYPE_ICONS.journey)
+
+    apiMocks.quickSearch.mockResolvedValue({
+      query: 'INV',
+      selected_type: 'all',
+      counts: { all: 1, customer: 0, contact: 0, opportunity: 0, contract: 0, invoice: 1 },
+      groups: [
+        {
+          entity_type: 'invoice',
+          label: '发票',
+          total: 1,
+          items: [
+            {
+              entity_type: 'invoice',
+              entity_id: '701',
+              open_target_type: 'invoice',
+              open_target_id: '701',
+              title: '云杉智算科技有限公司',
+              title_highlights: [],
+              code: 'INV20261201',
+              code_highlights: [{ start: 0, end: 3 }],
+              subtitle_parts: [],
+              badge: { label: '已开票', tone: 'success' },
+            },
+          ],
+        },
+      ],
+    })
+
+    const wrapper = mountModal(['customer:view:all', 'contract:view:own'])
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    // Zero-input quick pages render unified ClipboardCheck (审批中心) and ListChecks (客户追踪)
+    expect(wrapper.findComponent(ClipboardCheck).exists()).toBe(true)
+    expect(wrapper.findComponent(ListChecks).exists()).toBe(true)
+
+    // Invoice search result renders unified Stamp icon and StatusBadge
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    await input.setValue('INV')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    expect(wrapper.findComponent(Stamp).exists()).toBe(true)
+    const statusBadge = wrapper.get('[role="status"]')
+    expect(statusBadge.text()).toContain('已开票')
+    expect(statusBadge.attributes('data-tone')).toBe('success')
+  })
+
+  it('steps ArrowDown 1-by-1 without skipping, keeps single data-active row & aria-activedescendant, and invokes Enter once', async () => {
+    apiMocks.quickSearch.mockResolvedValue({
+      query: '云杉',
+      selected_type: 'all',
+      counts: { all: 3, customer: 3, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+      groups: [
+        {
+          entity_type: 'customer',
+          label: '客户',
+          total: 3,
+          items: [
+            { entity_type: 'customer', entity_id: 'cus_1', open_target_type: 'customer', open_target_id: 'cus_1', title: '云杉一号', title_highlights: [], subtitle_parts: [] },
+            { entity_type: 'customer', entity_id: 'cus_2', open_target_type: 'customer', open_target_id: 'cus_2', title: '云杉二号', title_highlights: [], subtitle_parts: [] },
+            { entity_type: 'customer', entity_id: 'cus_3', open_target_type: 'customer', open_target_id: 'cus_3', title: '云杉三号', title_highlights: [], subtitle_parts: [] },
+          ],
+        },
+      ],
+    })
+
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    const openSpy = vi.spyOn(searchStore, 'openCustomerSheet')
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    expect(input.attributes('aria-controls')).toBe('global-search-listbox')
+    expect(input.attributes('aria-expanded')).toBe('true')
+
+    await input.setValue('云杉')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-active="true"]')).toHaveLength(1)
+    expect(input.attributes('aria-activedescendant')).toBe('gs-opt-quick-0')
+
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.findAll('[data-active="true"]')).toHaveLength(1)
+    expect(input.attributes('aria-activedescendant')).toBe('gs-opt-quick-1')
+
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.findAll('[data-active="true"]')).toHaveLength(1)
+    expect(input.attributes('aria-activedescendant')).toBe('gs-opt-quick-2')
+
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    expect(openSpy).toHaveBeenCalledWith('cus_3')
+  })
+
+  it('ignores Safari same-tick keydown Enter right after compositionend', async () => {
+    apiMocks.quickSearch.mockResolvedValue({
+      query: '云杉',
+      selected_type: 'all',
+      counts: { all: 1, customer: 1, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+      groups: [
+        {
+          entity_type: 'customer',
+          label: '客户',
+          total: 1,
+          items: [
+            { entity_type: 'customer', entity_id: 'cus_1', open_target_type: 'customer', open_target_id: 'cus_1', title: '云杉一号', title_highlights: [], subtitle_parts: [] },
+          ],
+        },
+      ],
+    })
+
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    await input.setValue('云杉')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    await input.trigger('compositionstart')
+    await input.trigger('compositionend')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(searchStore.activeSheet).toBeNull()
+
+    vi.advanceTimersByTime(10)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(searchStore.activeSheet).toEqual({
+      type: 'customer',
+      customerId: 'cus_1',
+      targetPanel: null,
+      targetActivityId: null,
+    })
+  })
+
+  it('switches primaryAction and Enter to retry when quickError occurs after a prior successful query', async () => {
+    apiMocks.quickSearch
+      .mockResolvedValueOnce({
+        query: '云杉',
+        selected_type: 'all',
+        counts: { all: 1, customer: 1, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+        groups: [
+          {
+            entity_type: 'customer',
+            label: '客户',
+            total: 1,
+            items: [
+              { entity_type: 'customer', entity_id: 'cus_1', open_target_type: 'customer', open_target_id: 'cus_1', title: '云杉一号', title_highlights: [], subtitle_parts: [] },
+            ],
+          },
+        ],
+      })
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce({
+        query: '云杉',
+        selected_type: 'customer',
+        counts: { all: 1, customer: 1, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+        groups: [
+          {
+            entity_type: 'customer',
+            label: '客户',
+            total: 1,
+            items: [
+              { entity_type: 'customer', entity_id: 'cus_1', open_target_type: 'customer', open_target_id: 'cus_1', title: '云杉一号', title_highlights: [], subtitle_parts: [] },
+            ],
+          },
+        ],
+      })
+
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    await input.setValue('云杉')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    // Switch to 客户 tab whose fetch rejects while stale quickResponse remains
+    const customerTab = wrapper.findAll('[role="tab"]').find((el) => el.text().includes('客户'))
+    if (!customerTab) throw new Error('expected customer tab')
+    await customerTab.trigger('click')
+    await flushPromises()
+
+    const primaryBtn = wrapper.get('[data-testid="gs-footer-primary-btn"]')
+    expect(primaryBtn.text()).toContain('重新加载')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    expect(searchStore.activeSheet).toBeNull()
+    expect(apiMocks.quickSearch).toHaveBeenCalledTimes(3)
+  })
+
+  it('moves active wash and data-active cleanly on ArrowDown without leaving stale highlight on item 0', async () => {
+    apiMocks.quickSearch.mockResolvedValue({
+      query: '客户',
+      selected_type: 'all',
+      counts: { all: 2, customer: 2, contact: 0, opportunity: 0, contract: 0, invoice: 0 },
+      groups: [
+        {
+          entity_type: 'customer',
+          label: '客户',
+          total: 2,
+          items: [
+            { entity_type: 'customer', entity_id: 'cus_1', open_target_type: 'customer', open_target_id: 'cus_1', title: '客户甲', title_highlights: [], subtitle_parts: [] },
+            { entity_type: 'customer', entity_id: 'cus_2', open_target_type: 'customer', open_target_id: 'cus_2', title: '客户乙', title_highlights: [], subtitle_parts: [] },
+          ],
+        },
+      ],
+    })
+
+    const wrapper = mountModal()
+    const searchStore = useGlobalSearchStore()
+    searchStore.openModal()
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="全站搜索"]')
+    await input.setValue('客户')
+    vi.advanceTimersByTime(160)
+    await flushPromises()
+
+    const initialOptions = wrapper.findAll('[role="option"]')
+    expect(initialOptions).toHaveLength(2)
+    expect(initialOptions[0]?.attributes('data-active')).toBe('true')
+    expect(initialOptions[0]?.classes()).toContain('bg-wash-selected')
+    expect(initialOptions[1]?.attributes('data-active')).toBeUndefined()
+
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+
+    const nextOptions = wrapper.findAll('[role="option"]')
+    expect(input.attributes('aria-activedescendant')).toBe('gs-opt-quick-1')
+    expect(wrapper.findAll('[role="option"][data-active="true"]')).toHaveLength(1)
+    expect(nextOptions[0]?.attributes('data-active')).toBeUndefined()
+    expect(nextOptions[0]?.classes()).not.toContain('bg-wash-selected')
+    expect(nextOptions[1]?.attributes('data-active')).toBe('true')
+    expect(nextOptions[1]?.classes()).toContain('bg-wash-selected')
+    expect(nextOptions[1]?.attributes('aria-selected')).toBe('true')
   })
 })

@@ -5,6 +5,7 @@
  * 标签 12/16 muted + 值 16/24 600 tabular + 次行 12/16 muted（可带 88×4 进度条）。
  * 值/次行支持插槽（`#value-<key>` / `#sub-<key>`），tone 经 data-tone 由 base.css 提供。
  */
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { DetailInfoItem } from './detailInfo'
 
@@ -27,11 +28,24 @@ const hasSub = (item: DetailInfoItem): boolean =>
 <template>
   <div :class="cn('strip__cell', props.item.classes, props.class)" :data-testid="props.item.cellTestId">
     <span class="strip__k">{{ props.item.label }}</span>
+    <Tooltip v-if="props.item.tooltip">
+      <TooltipTrigger as-child>
+        <span
+          class="strip__v"
+          :data-tone="props.item.tone"
+          :class="props.item.valueClass"
+          tabindex="0"
+        >
+          <slot :name="`value-${props.item.key}`">{{ displayValue(props.item) }}</slot>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{{ props.item.tooltip }}</TooltipContent>
+    </Tooltip>
     <span
+      v-else
       class="strip__v"
       :data-tone="props.item.tone"
       :class="props.item.valueClass"
-      :title="props.item.tooltip"
     >
       <slot :name="`value-${props.item.key}`">{{ displayValue(props.item) }}</slot>
     </span>

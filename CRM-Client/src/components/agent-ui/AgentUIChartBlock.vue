@@ -20,6 +20,7 @@ import {
   ChartTooltip,
   type ChartConfig,
 } from '@/components/ui/chart'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { AgentUIValue } from '@/schemas/agent-contracts'
 import type { ChartBlock, ChartDatum, ChartTone, VerifyRoute } from '@/types/agentUi'
 import { formatAgentUIValue } from './agentUIFormatting'
@@ -498,7 +499,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
 
 <template>
   <section
-    class="overflow-hidden rounded-lg border border-hairline bg-card shadow-1"
+    class="overflow-hidden rounded-lg border border-hairline bg-card"
     :data-agent-ui-chart="block.chart_type"
     :aria-label="block.title"
   >
@@ -555,7 +556,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
         >
           <span
             v-if="block.header_badge.dot"
-            class="inline-block size-1.5 rounded-full"
+            class="inline-block size-2 rounded-full"
             :style="{ backgroundColor: toneIndicatorColor(block.header_badge.tone) }"
             aria-hidden="true"
           />
@@ -647,7 +648,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             v-for="item in drilldownDatums"
             :key="item.key"
             type="button"
-            class="inline-flex min-h-7 items-center gap-1 rounded-pill border border-hairline bg-muted/40 px-2.5 py-0.5 text-caption font-medium text-foreground transition-colors hover:border-brand/30 hover:bg-brand/10 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+            class="inline-flex h-control-sm items-center gap-1 rounded-pill border border-hairline bg-muted/40 px-2.5 py-0.5 text-caption font-medium text-foreground transition-colors hover:bg-wash-hover hover:text-tone-brand disabled:pointer-events-none disabled:opacity-disabled max-[767px]:h-auto max-[767px]:min-h-touch-target"
             :disabled="disabled === true"
             :data-chart-drilldown-key="item.key"
             @click="triggerDrilldown(item.drilldownActionId)"
@@ -669,12 +670,17 @@ const funnelStages = computed<FunnelStage[]>(() => {
           :key="row.datum.key"
           class="grid grid-cols-[minmax(4.5rem,7rem)_minmax(0,1fr)_auto] items-center gap-space-3"
         >
-          <span class="truncate text-caption font-medium text-foreground" :title="row.datum.label">
-            {{ row.datum.label }}
-          </span>
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <span class="truncate text-caption font-medium text-foreground">
+                {{ row.datum.label }}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>{{ row.datum.label }}</TooltipContent>
+          </Tooltip>
           <div class="relative h-3 w-full overflow-hidden rounded-pill bg-muted/60">
             <div
-              class="h-full rounded-pill transition-all"
+              class="h-full rounded-pill transition-[width]"
               :style="{ width: `${row.widthPercent}%`, backgroundColor: row.color }"
             />
             <div
@@ -688,9 +694,9 @@ const funnelStages = computed<FunnelStage[]>(() => {
             class="text-caption font-semibold tabular-nums"
             :class="
               row.tone === 'danger'
-                ? 'text-destructive'
+                ? 'text-tone-danger'
                 : row.tone === 'warning'
-                  ? 'text-[hsl(var(--status-warning))]'
+                  ? 'text-tone-warning'
                   : 'text-foreground'
             "
           >
@@ -829,7 +835,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
           </VisSingleContainer>
         </ChartContainer>
 
-        <ul class="m-0 grid list-none gap-space-1.5 p-0" data-chart-donut-list>
+        <ul class="m-0 grid list-none gap-space-1 p-0" data-chart-donut-list>
           <li
             v-for="item in datums"
             :key="item.key"
@@ -838,7 +844,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             <button
               v-if="item.drilldownActionId"
               type="button"
-              class="flex w-full min-h-9 items-center justify-between gap-space-2 rounded-md border border-transparent px-space-2 py-1 text-left transition-colors hover:border-hairline hover:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+              class="flex w-full min-h-control items-center justify-between gap-space-2 rounded-md border border-transparent px-space-2 py-1 text-left transition-colors hover:border-hairline hover:bg-wash-hover disabled:pointer-events-none disabled:opacity-disabled max-[767px]:min-h-touch-target"
               :disabled="disabled === true"
               :data-chart-drilldown-key="item.key"
               @click="triggerDrilldown(item.drilldownActionId)"
@@ -859,7 +865,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             </button>
             <div
               v-else
-              class="flex min-h-8 items-center justify-between gap-space-2 rounded-md px-space-2 py-1"
+              class="flex min-h-control items-center justify-between gap-space-2 rounded-md px-space-2 py-1"
             >
               <span class="flex min-w-0 items-center gap-2">
                 <span
@@ -895,7 +901,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             :disabled="stage.datum.drilldownActionId ? disabled === true : undefined"
             class="grid w-full gap-1.5 rounded-md border border-hairline bg-card px-space-3 py-space-2 text-left transition-colors"
             :class="stage.datum.drilldownActionId
-              ? 'cursor-pointer hover:border-brand/30 hover:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50'
+              ? 'cursor-pointer hover:bg-wash-hover disabled:pointer-events-none disabled:opacity-disabled'
               : ''"
             :data-chart-drilldown-key="stage.datum.drilldownActionId ? stage.datum.key : undefined"
             @click="stage.datum.drilldownActionId ? triggerDrilldown(stage.datum.drilldownActionId) : undefined"
@@ -920,7 +926,7 @@ const funnelStages = computed<FunnelStage[]>(() => {
             </div>
             <div class="h-2.5 w-full overflow-hidden rounded-pill bg-muted/60">
               <div
-                class="h-full rounded-pill transition-all"
+                class="h-full rounded-pill transition-[width]"
                 :style="{ width: `${stage.widthPercent}%`, backgroundColor: stage.color }"
               />
             </div>

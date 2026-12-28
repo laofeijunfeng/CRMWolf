@@ -5,7 +5,8 @@ import { toast } from 'vue-sonner'
 
 import {
   listUncoveredQuestions,
-  transitionUncoveredQuestion
+  transitionUncoveredQuestion,
+  type ListUncoveredQuestionsParams
 } from '@/api/assistantUncoveredQuestions'
 import {
   UNCOVERED_NOTE_MAX_LENGTH,
@@ -25,20 +26,31 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-import { DataTable, LoadingSkeleton, StatusBadge } from '@/components/crmwolf'
+import {
+  CopyableText,
+  DataTable,
+  InputField,
+  LoadingSkeleton,
+  SegmentedChoiceControl,
+  StatusBadge,
+  TextareaField,
+  TopBarTabs,
+  type ActionConfig,
+  type TableRowActionSet
+} from '@/components/crmwolf'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { defineListFields } from '@/components/crmwolf/listFieldCatalog'
 import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { settingsListColumn } from '@/views/settings/settingsListCatalog'
-import { useSettingsPagination } from '@/views/settings/useSettingsPagination'
+import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
+import type { TabItem } from '@/stores/header'
+import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
+import { formatDateRelative } from '@/utils/format'
 import SettingsContent from '@/views/settings/SettingsContent.vue'
 
 usePageTitle()
@@ -51,13 +63,17 @@ interface PendingAction {
   row: UncoveredView
 }
 
-const STATUS_FILTERS: readonly { value: StatusFilter; label: string }[] = [
-  { value: 'ALL', label: '全部' },
-  { value: 'OPEN', label: '待处理' },
-  { value: 'IN_PROGRESS', label: '处理中' },
-  { value: 'RESOLVED', label: '已解决' },
-  { value: 'DISMISSED', label: '已忽略' }
+const DEFAULT_PAGE_SIZE = 20
+
+const STATUS_TABS: TabItem[] = [
+  { key: 'ALL', label: '全部' },
+  { key: 'OPEN', label: '待处理' },
+  { key: 'IN_PROGRESS', label: '处理中' },
+  { key: 'RESOLVED', label: '已解决' },
+  { key: 'DISMISSED', label: '已忽略' }
 ]
+
+const STATUS_FILTER_KEYS = new Set<StatusFilter>(['ALL', 'OPEN', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'])
 
 const STATUS_LABELS: Readonly<Record<UncoveredStatus, string>> = {
   OPEN: '待处理',
@@ -86,15 +102,30 @@ const RESOLUTION_KIND_LABELS: Readonly<Record<UncoveredResolutionKind, string>> 
   query: '补充查询能力'
 }
 
+const RESOLUTION_KIND_OPTIONS = [
+  { value: 'registry', label: '补充注册 / 口径', tone: 'choice' as const },
+  { value: 'query', label: '补充查询能力', tone: 'choice' as const }
+]
+
 const teamStore = useTeamStore()
+const permissionStore = usePermissionStore()
 const { currentTeam } = storeToRefs(teamStore)
 const { canAccess, permissionsUnavailable, permissionsPending } = useSettingsAccess()
 const settingsItem = getSettingsNavigationItem('uncovered-questions')
 const hasAccess = computed(() => settingsItem !== undefined && canAccess(settingsItem))
+const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
+
+const retryPermissions = async (): Promise<void> => {
+  await teamStore.retryPermissionSync()
+}
 
 const items = ref<UncoveredView[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const loadError = ref<FeedbackError | null>(null)
+const listRequestId = ref(0)
 const statusFilter = ref<StatusFilter>('ALL')
 const submittedSearch = ref('')
 const busyId = ref<number | null>(null)
@@ -104,56 +135,92 @@ const fields: ListFieldDefinition[] = defineListFields([
   settingsListColumn({ key: 'reason', label: '原因', column: { width: '140px' } }),
   settingsListColumn({ key: 'status', label: '状态', column: { width: '110px' } }),
   settingsListColumn({ key: 'resolution', label: '闭环记录', column: { width: '240px' } }),
-  settingsListColumn({ key: 'created_time', label: '记录时间', column: { width: '170px' } }),
-  settingsListColumn({ key: 'actions', label: '操作', column: { width: '210px' } })
+  settingsListColumn({ key: 'created_time', label: '记录时间', column: { width: '170px' } })
 ])
-
-const displayed = computed(() => {
-  const query = submittedSearch.value.trim().toLowerCase()
-  return items.value.filter(item => {
-    if (statusFilter.value !== 'ALL' && item.status !== statusFilter.value) return false
-    if (query.length === 0) return true
-    const haystack = [
-      item.detail,
-      item.week,
-      REASON_LABELS[item.reason],
-      ...item.tags.objects,
-      ...item.tags.fields,
-      ...item.tags.calibers,
-      item.resolution_ref ?? '',
-      item.resolution_case ?? '',
-      item.resolution_note ?? ''
-    ]
-      .join(' ')
-      .toLowerCase()
-    return haystack.includes(query)
-  })
-})
-
-const {
-  page,
-  pageSize,
-  total,
-  paginatedItems,
-  handlePageChange,
-  handlePageSizeChange
-} = useSettingsPagination(displayed, { resetOn: [submittedSearch, statusFilter] })
 
 const load = async (): Promise<void> => {
   if (!hasAccess.value || currentTeam.value === null) return
+  const requestId = ++listRequestId.value
   loading.value = true
   loadError.value = null
   try {
-    const response = await listUncoveredQuestions({ limit: 200, offset: 0 })
+    const params: ListUncoveredQuestionsParams = {
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value
+    }
+    if (statusFilter.value !== 'ALL') {
+      params.status = statusFilter.value
+    }
+    const query = submittedSearch.value.trim()
+    if (query.length > 0) {
+      params.q = query
+    }
+    const response = await listUncoveredQuestions(params)
+    if (requestId !== listRequestId.value) return
+    if (response.total > 0 && page.value > 1 && (page.value - 1) * pageSize.value >= response.total) {
+      page.value = Math.max(1, Math.ceil(response.total / pageSize.value))
+      void load()
+      return
+    }
     items.value = response.items
+    total.value = response.total
   } catch (error) {
+    if (requestId !== listRequestId.value) return
     loadError.value = toFeedbackError(error, '加载待补问题列表')
   } finally {
-    loading.value = false
+    if (requestId === listRequestId.value) {
+      loading.value = false
+    }
   }
 }
 
-const replaceItem = (updated: UncoveredView): void => {
+const handleStatusTabChange = (nextKey: string): void => {
+  if (!STATUS_FILTER_KEYS.has(nextKey as StatusFilter)) return
+  const nextStatus = nextKey as StatusFilter
+  if (statusFilter.value === nextStatus) return
+  statusFilter.value = nextStatus
+  page.value = 1
+  void load()
+}
+
+const handleSearchApply = (value: string): void => {
+  submittedSearch.value = value.trim()
+  page.value = 1
+  void load()
+}
+
+const handleSearchClear = (): void => {
+  submittedSearch.value = ''
+  page.value = 1
+  void load()
+}
+
+const handleFilterReset = (): void => {
+  submittedSearch.value = ''
+  statusFilter.value = 'ALL'
+  page.value = 1
+  void load()
+}
+
+const handlePageChange = (nextPage: number): void => {
+  const normalized = Number.isFinite(nextPage) ? Math.max(1, Math.trunc(nextPage)) : 1
+  if (normalized === page.value) return
+  page.value = normalized
+  void load()
+}
+
+const handlePageSizeChange = (nextPageSize: number): void => {
+  const normalized = Number.isFinite(nextPageSize) ? Math.max(1, Math.trunc(nextPageSize)) : DEFAULT_PAGE_SIZE
+  pageSize.value = normalized
+  page.value = 1
+  void load()
+}
+
+const applyUpdatedRow = (updated: UncoveredView): void => {
+  if (statusFilter.value !== 'ALL' && updated.status !== statusFilter.value) {
+    void load()
+    return
+  }
   items.value = items.value.map(item => (item.id === updated.id ? updated : item))
 }
 
@@ -165,7 +232,7 @@ const startProgress = async (row: UncoveredView): Promise<void> => {
       status: 'IN_PROGRESS',
       note: ''
     })
-    replaceItem(updated)
+    applyUpdatedRow(updated)
     toast.success('已标记为处理中')
   } catch (error) {
     toast.error('状态流转失败', {
@@ -183,26 +250,59 @@ const resolutionKind = ref<UncoveredResolutionKind>('registry')
 const resolutionRef = ref('')
 const resolutionCase = ref('')
 const note = ref('')
-const formError = ref('')
+const refError = ref('')
+const caseError = ref('')
+const noteError = ref('')
+const submitError = ref('')
 const submitting = ref(false)
 
-const dialogOpen = computed({
-  get: (): boolean => pendingAction.value !== null,
-  set: (open: boolean): void => {
-    if (!open && submitting.value) return
-    if (!open) {
-      pendingAction.value = null
-      formError.value = ''
-    }
-  }
-})
+const dialogOpen = computed(() => pendingAction.value !== null)
+const isDialogDirty = computed(() =>
+  pendingAction.value !== null && (
+    resolutionKind.value !== 'registry' ||
+    resolutionRef.value.trim().length > 0 ||
+    resolutionCase.value.trim().length > 0 ||
+    note.value.trim().length > 0
+  )
+)
 
-const openActionDialog = async (mode: DialogMode, row: UncoveredView): Promise<void> => {
+const closeActionDialog = (): void => {
+  pendingAction.value = null
   resolutionKind.value = 'registry'
   resolutionRef.value = ''
   resolutionCase.value = ''
   note.value = ''
-  formError.value = ''
+  refError.value = ''
+  caseError.value = ''
+  noteError.value = ''
+  submitError.value = ''
+}
+
+const dialogCloseGuard = useDialogCloseGuard({
+  isDirty: isDialogDirty,
+  submitting,
+  emitOpen: (open) => {
+    if (!open) closeActionDialog()
+  }
+})
+
+const handleResolutionKindChange = (value: string): void => {
+  if (value === 'registry' || value === 'query') {
+    resolutionKind.value = value
+    submitError.value = ''
+  }
+}
+
+const openActionDialog = async (mode: DialogMode, row: UncoveredView): Promise<void> => {
+  dialogCloseGuard.reset()
+  resolutionKind.value = 'registry'
+  resolutionRef.value = ''
+  resolutionCase.value = ''
+  note.value = ''
+  refError.value = ''
+  caseError.value = ''
+  noteError.value = ''
+  submitError.value = ''
   pendingAction.value = { mode, row }
   await nextTick()
   const focusId = mode === 'resolve' ? 'uncovered-resolution-ref' : 'uncovered-dismiss-note'
@@ -216,15 +316,11 @@ const confirmAction = async (): Promise<void> => {
   if (target.mode === 'resolve') {
     const refText = resolutionRef.value.trim()
     const caseText = resolutionCase.value.trim()
-    if (refText === '') {
-      formError.value = '请填写补充的字段、指标或需求引用'
-      return
-    }
-    if (caseText === '') {
-      formError.value = '请填写对应的评测回归用例名'
-      return
-    }
-    formError.value = ''
+    refError.value = refText === '' ? '请填写补充的字段、指标或需求引用' : ''
+    caseError.value = caseText === '' ? '请填写对应的评测回归用例名' : ''
+    if (refError.value !== '' || caseError.value !== '') return
+
+    submitError.value = ''
     submitting.value = true
     try {
       const updated = await transitionUncoveredQuestion(target.row.id, {
@@ -234,17 +330,19 @@ const confirmAction = async (): Promise<void> => {
         resolution_case: caseText,
         note: note.value.trim()
       })
-      replaceItem(updated)
+      applyUpdatedRow(updated)
       toast.success('已标记为已解决')
-      pendingAction.value = null
+      dialogCloseGuard.approveClose()
+      closeActionDialog()
     } catch (error) {
       if (assistantApiErrorStatus(error) === 409) {
-        pendingAction.value = null
+        dialogCloseGuard.approveClose()
+        closeActionDialog()
         toast.error(assistantApiErrorDetail(error, '这条待补问题已被处理，列表已更新'))
         void load()
         return
       }
-      formError.value = assistantApiErrorDetail(error, toFeedbackError(error, '提交解决记录').description)
+      submitError.value = assistantApiErrorDetail(error, toFeedbackError(error, '提交解决记录').description)
     } finally {
       submitting.value = false
     }
@@ -253,30 +351,68 @@ const confirmAction = async (): Promise<void> => {
 
   const noteText = note.value.trim()
   if (noteText === '') {
-    formError.value = '请填写忽略原因'
+    noteError.value = '请填写忽略原因'
     return
   }
-  formError.value = ''
+  noteError.value = ''
+  submitError.value = ''
   submitting.value = true
   try {
     const updated = await transitionUncoveredQuestion(target.row.id, {
       status: 'DISMISSED',
       note: noteText
     })
-    replaceItem(updated)
+    applyUpdatedRow(updated)
     toast.success('已标记为已忽略')
-    pendingAction.value = null
+    dialogCloseGuard.approveClose()
+    closeActionDialog()
   } catch (error) {
     if (assistantApiErrorStatus(error) === 409) {
-      pendingAction.value = null
+      dialogCloseGuard.approveClose()
+      closeActionDialog()
       toast.error(assistantApiErrorDetail(error, '这条待补问题已被处理，列表已更新'))
       void load()
       return
     }
-    formError.value = assistantApiErrorDetail(error, toFeedbackError(error, '提交忽略说明').description)
+    submitError.value = assistantApiErrorDetail(error, toFeedbackError(error, '提交忽略说明').description)
   } finally {
     submitting.value = false
   }
+}
+
+const getRowActions = (row: UncoveredView): TableRowActionSet => {
+  const primaryActions: ActionConfig[] = []
+  const secondaryActions: ActionConfig[] = []
+  const disabled = busyId.value !== null
+
+  if (row.status === 'OPEN') {
+    primaryActions.push({
+      id: 'advance-stage',
+      label: '开始处理',
+      desktopPrimary: true,
+      disabled,
+      handler: (rawRow) => { void startProgress(rawRow as UncoveredView) }
+    })
+  }
+  if (row.status === 'OPEN' || row.status === 'IN_PROGRESS') {
+    primaryActions.push({
+      id: 'complete',
+      label: '已解决',
+      desktopPrimary: true,
+      disabled,
+      handler: (rawRow) => { void openActionDialog('resolve', rawRow as UncoveredView) }
+    })
+    secondaryActions.push({
+      id: 'mark-invalid',
+      label: '忽略',
+      destructive: true,
+      risk: 'destructive',
+      disabled,
+      handler: (rawRow) => { void openActionDialog('dismiss', rawRow as UncoveredView) }
+    })
+  }
+
+  return { primaryActions, secondaryActions }
 }
 
 const formatTagsSummary = (row: UncoveredView): string => {
@@ -290,6 +426,7 @@ const formatTagsSummary = (row: UncoveredView): string => {
 watch(
   [hasAccess, (): string => String(currentTeam.value?.id ?? '')],
   () => {
+    page.value = 1
     void load()
   },
   { immediate: true }
@@ -302,8 +439,14 @@ watch(
       v-if="permissionsUnavailable"
       variant="error"
       title="权限信息暂不可用"
-      description="暂时无法确认你的团队设置权限，请稍后重试。"
-    />
+      description="暂时无法确认你的团队设置权限。请重试权限同步，避免在权限不明确时继续操作。"
+    >
+      <template #action>
+        <Button type="button" variant="outline" size="sm" :loading="retryingPermissions" @click="retryPermissions">
+          重试权限同步
+        </Button>
+      </template>
+    </ErrorState>
     <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
     <ErrorState
       v-else-if="!hasAccess"
@@ -315,7 +458,7 @@ watch(
       v-else
       density="compact"
       :fields="fields"
-      :data="paginatedItems"
+      :data="items"
       :loading="loading"
       :load-error="loadError"
       :page="page"
@@ -327,40 +470,34 @@ watch(
       compact-pagination
       empty-title="暂无待补问题"
       :empty-reason="submittedSearch.trim() !== '' || statusFilter !== 'ALL' ? 'filtered' : 'not-created'"
+      :get-row-actions="getRowActions"
       search-enabled
       :search="submittedSearch"
       search-placeholder="搜索缺口摘要、对象、字段或用例名"
       :search-loading="loading"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
-      @search-apply="(value: string) => { submittedSearch = value.trim() }"
-      @search-clear="() => { submittedSearch = '' }"
-      @filter-reset="() => { submittedSearch = ''; statusFilter = 'ALL' }"
+      @search-apply="handleSearchApply"
+      @search-clear="handleSearchClear"
+      @filter-reset="handleFilterReset"
       @retry="load"
     >
       <template #toolbarLeft>
-        <div class="flex flex-wrap items-center gap-space-1" role="group" aria-label="按状态筛选">
-          <Button
-            v-for="tab in STATUS_FILTERS"
-            :key="tab.value"
-            type="button"
-            size="sm"
-            :variant="statusFilter === tab.value ? 'secondary' : 'ghost'"
-            :data-testid="`uncovered-filter-${tab.value}`"
-            @click="statusFilter = tab.value"
-          >
-            {{ tab.label }}
-          </Button>
-        </div>
+        <TopBarTabs
+          :tabs="STATUS_TABS"
+          :active-tab="statusFilter"
+          :show-custom-menu="false"
+          @change="handleStatusTabChange"
+        />
       </template>
 
       <template #cell-detail="{ row }">
-        <div class="space-y-1">
-          <p class="m-0 text-sm text-foreground [overflow-wrap:anywhere]">
+        <div class="data-table-stacked-cell gap-space-1">
+          <p class="m-0 text-body text-foreground [overflow-wrap:anywhere]">
             {{ row.detail || '（未记录缺口摘要）' }}
           </p>
           <p class="m-0 text-caption text-muted-foreground [overflow-wrap:anywhere]">
-            <span>{{ row.week }}</span>
+            <span class="tabular-nums">{{ row.week }}</span>
             <template v-if="formatTagsSummary(row)">
               <span> · {{ formatTagsSummary(row) }}</span>
             </template>
@@ -382,12 +519,15 @@ watch(
       </template>
 
       <template #cell-resolution="{ row }">
-        <div v-if="row.status === 'RESOLVED'" class="space-y-0.5 text-caption">
-          <p class="m-0 text-foreground">
-            {{ row.resolution_kind ? RESOLUTION_KIND_LABELS[row.resolution_kind] : '已解决' }}
-            <span v-if="row.resolution_ref"> · {{ row.resolution_ref }}</span>
+        <div v-if="row.status === 'RESOLVED'" class="data-table-stacked-cell gap-space-1 text-caption">
+          <p class="m-0 text-foreground [overflow-wrap:anywhere]">
+            <span>{{ row.resolution_kind ? RESOLUTION_KIND_LABELS[row.resolution_kind] : '已解决' }}</span>
+            <template v-if="row.resolution_ref">
+              <span> · </span>
+              <CopyableText :value="row.resolution_ref" label="能力引用" />
+            </template>
           </p>
-          <p v-if="row.resolution_case" class="m-0 text-muted-foreground">
+          <p v-if="row.resolution_case" class="m-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">
             用例：{{ row.resolution_case }}
           </p>
         </div>
@@ -398,57 +538,53 @@ watch(
       </template>
 
       <template #cell-created_time="{ row }">
-        <span>{{ new Date(row.created_time).toLocaleString('zh-CN') }}</span>
+        <span class="tabular-nums text-muted-foreground">{{ formatDateRelative(row.created_time) }}</span>
       </template>
 
-      <template #cell-actions="{ row }">
-        <div class="flex gap-space-1">
-          <Button
-            v-if="row.status === 'OPEN'"
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="uncovered-start"
-            :loading="busyId === row.id"
-            :disabled="busyId !== null"
-            @click="startProgress(row)"
-          >
-            开始处理
-          </Button>
-          <Button
-            v-if="row.status === 'OPEN' || row.status === 'IN_PROGRESS'"
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="uncovered-resolve"
-            :disabled="busyId !== null"
-            @click="openActionDialog('resolve', row)"
-          >
-            已解决
-          </Button>
-          <Button
-            v-if="row.status === 'OPEN' || row.status === 'IN_PROGRESS'"
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-testid="uncovered-dismiss"
-            :disabled="busyId !== null"
-            @click="openActionDialog('dismiss', row)"
-          >
-            忽略
-          </Button>
-          <span
-            v-if="row.status === 'RESOLVED' || row.status === 'DISMISSED'"
-            class="text-caption text-muted-foreground"
-          >
-            —
-          </span>
+      <template #mobile-card="{ row }">
+        <div class="flex items-start justify-between gap-space-2">
+          <p class="m-0 font-medium text-foreground [overflow-wrap:anywhere]">
+            {{ row.detail || '（未记录缺口摘要）' }}
+          </p>
+          <StatusBadge
+            type="generic"
+            :status="STATUS_TONES[row.status]"
+            :label="STATUS_LABELS[row.status]"
+            size="small"
+            class="shrink-0"
+          />
+        </div>
+        <div class="mt-space-1 flex flex-wrap gap-x-space-3 gap-y-space-1 text-caption text-muted-foreground">
+          <span>{{ REASON_LABELS[row.reason] }}</span>
+          <span class="tabular-nums">{{ row.week }}</span>
+          <span v-if="formatTagsSummary(row)" class="[overflow-wrap:anywhere]">{{ formatTagsSummary(row) }}</span>
+        </div>
+        <div v-if="row.status === 'RESOLVED'" class="mt-space-2 grid gap-space-1 text-caption">
+          <p class="m-0 text-foreground [overflow-wrap:anywhere]">
+            <span>{{ row.resolution_kind ? RESOLUTION_KIND_LABELS[row.resolution_kind] : '已解决' }}</span>
+            <template v-if="row.resolution_ref">
+              <span> · </span>
+              <CopyableText :value="row.resolution_ref" label="能力引用" />
+            </template>
+          </p>
+          <p v-if="row.resolution_case" class="m-0 font-mono text-muted-foreground [overflow-wrap:anywhere]">
+            用例：{{ row.resolution_case }}
+          </p>
+        </div>
+        <p
+          v-else-if="row.status === 'DISMISSED' && row.resolution_note"
+          class="mt-space-2 mb-0 text-caption text-muted-foreground [overflow-wrap:anywhere]"
+        >
+          {{ row.resolution_note }}
+        </p>
+        <div class="mt-space-2 text-caption text-muted-foreground tabular-nums">
+          记录时间：{{ formatDateRelative(row.created_time) }}
         </div>
       </template>
     </DataTable>
 
-    <Dialog :open="dialogOpen" @update:open="dialogOpen = $event">
-      <DialogContent>
+    <Dialog :open="dialogOpen" @update:open="dialogCloseGuard.handleOpenChange">
+      <DialogContent :size="pendingAction?.mode === 'dismiss' ? 'sm' : 'md'">
         <DialogHeader>
           <DialogTitle>
             {{ pendingAction?.mode === 'resolve' ? '标记为已解决' : '忽略这条待补问题' }}
@@ -462,95 +598,83 @@ watch(
           </DialogDescription>
         </DialogHeader>
 
-        <div v-if="pendingAction" class="space-y-4">
+        <div v-if="pendingAction" class="grid gap-space-4">
           <p class="m-0 text-caption text-muted-foreground [overflow-wrap:anywhere]">
             {{ pendingAction.row.detail || '（未记录缺口摘要）' }}
           </p>
 
           <template v-if="pendingAction.mode === 'resolve'">
-            <div class="space-y-2">
-              <Label>解决类型</Label>
-              <div class="flex gap-space-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="resolutionKind === 'registry' ? 'default' : 'outline'"
-                  data-testid="uncovered-kind-registry"
-                  @click="resolutionKind = 'registry'"
-                >
-                  补充注册 / 口径
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  :variant="resolutionKind === 'query' ? 'default' : 'outline'"
-                  data-testid="uncovered-kind-query"
-                  @click="resolutionKind = 'query'"
-                >
-                  补充查询能力
-                </Button>
-              </div>
-            </div>
-
-            <div class="space-y-1.5">
-              <Label for="uncovered-resolution-ref">能力引用（必填）</Label>
-              <Input
-                id="uncovered-resolution-ref"
-                v-model="resolutionRef"
-                data-testid="uncovered-resolution-ref"
-                placeholder="例如：contract.actual_margin 或 PR #412"
-                :maxlength="UNCOVERED_REF_MAX_LENGTH"
-                @update:model-value="formError = ''"
+            <div class="grid gap-space-2">
+              <span id="uncovered-resolution-kind-label" class="text-caption font-medium text-foreground">
+                解决类型
+              </span>
+              <SegmentedChoiceControl
+                :model-value="resolutionKind"
+                :options="RESOLUTION_KIND_OPTIONS"
+                labelled-by="uncovered-resolution-kind-label"
+                id-prefix="uncovered-kind"
+                @update:model-value="handleResolutionKindChange"
               />
             </div>
 
-            <div class="space-y-1.5">
-              <Label for="uncovered-resolution-case">回归用例名（必填）</Label>
-              <Input
-                id="uncovered-resolution-case"
-                v-model="resolutionCase"
-                data-testid="uncovered-resolution-case"
-                placeholder="例如：gc_contract_margin_parity"
-                :maxlength="UNCOVERED_REF_MAX_LENGTH"
-                @update:model-value="formError = ''"
-              />
-            </div>
+            <InputField
+              id="uncovered-resolution-ref"
+              label="能力引用"
+              required
+              :model-value="resolutionRef"
+              data-testid="uncovered-resolution-ref"
+              placeholder="例如：contract.actual_margin 或 PR 编号 412"
+              :maxlength="UNCOVERED_REF_MAX_LENGTH"
+              :error="refError"
+              @update:model-value="(val) => { resolutionRef = String(val); refError = ''; submitError = '' }"
+            />
 
-            <div class="space-y-1.5">
-              <Label for="uncovered-resolve-note">处理说明（选填）</Label>
-              <Textarea
-                id="uncovered-resolve-note"
-                v-model="note"
-                data-testid="uncovered-resolve-note"
-                placeholder="可补充实现背景或注意事项"
-                :rows="3"
-                :maxlength="UNCOVERED_NOTE_MAX_LENGTH"
-              />
-            </div>
+            <InputField
+              id="uncovered-resolution-case"
+              label="回归用例名"
+              required
+              :model-value="resolutionCase"
+              data-testid="uncovered-resolution-case"
+              placeholder="例如：gc_contract_margin_parity"
+              :maxlength="UNCOVERED_REF_MAX_LENGTH"
+              :error="caseError"
+              @update:model-value="(val) => { resolutionCase = String(val); caseError = ''; submitError = '' }"
+            />
+
+            <TextareaField
+              id="uncovered-resolve-note"
+              label="处理说明"
+              :model-value="note"
+              data-testid="uncovered-resolve-note"
+              placeholder="可补充实现背景或注意事项（选填）"
+              :rows="3"
+              :maxlength="UNCOVERED_NOTE_MAX_LENGTH"
+              @update:model-value="(val) => { note = val === undefined ? '' : String(val); submitError = '' }"
+            />
           </template>
 
           <template v-else>
-            <div class="space-y-1.5">
-              <Label for="uncovered-dismiss-note">忽略原因（必填）</Label>
-              <Textarea
-                id="uncovered-dismiss-note"
-                v-model="note"
-                data-testid="uncovered-dismiss-note"
-                placeholder="请说明为什么无需补充，例如不属于 CRM 业务范围"
-                :rows="4"
-                :maxlength="UNCOVERED_NOTE_MAX_LENGTH"
-                @update:model-value="formError = ''"
-              />
-            </div>
+            <TextareaField
+              id="uncovered-dismiss-note"
+              label="忽略原因"
+              required
+              :model-value="note"
+              data-testid="uncovered-dismiss-note"
+              placeholder="请说明为什么无需补充，例如不属于 CRM 业务范围"
+              :rows="4"
+              :maxlength="UNCOVERED_NOTE_MAX_LENGTH"
+              :error="noteError"
+              @update:model-value="(val) => { note = val === undefined ? '' : String(val); noteError = ''; submitError = '' }"
+            />
           </template>
 
-          <p v-if="formError" class="m-0 text-sm text-tone-danger" role="alert">
-            {{ formError }}
+          <p v-if="submitError" class="m-0 text-body text-tone-danger" role="alert">
+            {{ submitError }}
           </p>
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="ghost" :disabled="submitting" @click="dialogOpen = false">
+          <Button type="button" variant="outline" :disabled="submitting" @click="dialogCloseGuard.requestClose">
             取消
           </Button>
           <Button

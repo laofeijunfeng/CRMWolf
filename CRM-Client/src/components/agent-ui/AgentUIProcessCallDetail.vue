@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import { Badge } from '@/components/ui/badge'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 import {
   formatElapsed,
@@ -71,7 +72,13 @@ const details = computed<CallDetail[]>(() => props.calls.map(detailOf))
     <section v-for="call in details" :key="call.key" class="grid gap-space-1" data-agent-ui-call>
       <div class="flex flex-wrap items-center gap-space-1">
         <span class="text-caption font-medium text-foreground">{{ call.tool }}</span>
-        <Badge v-if="call.clipped" variant="status" data-tone="warning" class="font-medium" :title="call.clipTitle ?? undefined">已裁剪</Badge>
+        <Tooltip v-if="call.clipped && call.clipTitle">
+          <TooltipTrigger as-child>
+            <Badge variant="status" data-tone="warning" class="font-medium">已裁剪</Badge>
+          </TooltipTrigger>
+          <TooltipContent>{{ call.clipTitle }}</TooltipContent>
+        </Tooltip>
+        <Badge v-else-if="call.clipped" variant="status" data-tone="warning" class="font-medium">已裁剪</Badge>
         <Badge v-if="call.truncated" variant="status" data-tone="neutral" class="font-medium">已截断</Badge>
         <Badge v-if="call.retried" variant="status" data-tone="neutral" class="font-medium">已重试</Badge>
         <span

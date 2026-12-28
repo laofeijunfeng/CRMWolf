@@ -23,8 +23,8 @@ const { filterState } = useCommand()
 </script>
 
 <template>
-  <div class="flex items-center border-b px-3" cmdk-input-wrapper>
-    <Search class="mr-2 h-4 w-4 shrink-0 opacity-50" />
+  <div class="flex items-center gap-space-2 border-b px-3" cmdk-input-wrapper>
+    <Search class="size-icon-sm shrink-0 opacity-50" />
     <ListboxFilter
       v-bind="omitUndefined({ ...forwardedProps, ...$attrs })"
       v-model="filterState.search"

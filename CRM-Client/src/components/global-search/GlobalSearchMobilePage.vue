@@ -1,21 +1,40 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
   Clock,
-  RefreshCw,
   Search,
+  SearchX,
   Sparkles,
   X,
 } from 'lucide-vue-next'
+import {
+  ErrorState,
+  LoadingSkeleton,
+  MobileMonogram,
+  StatusBadge,
+} from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import GlobalSearchMobileActivityCard from './GlobalSearchMobileActivityCard.vue'
 import GlobalSearchMobileCard from './GlobalSearchMobileCard.vue'
 import { formatRelativeRecentTime } from './highlightText'
-import { CATEGORY_TABS, type GlobalSearchSession } from './useGlobalSearchSession'
+import {
+  CATEGORY_TABS,
+  resolveSearchBadgeProps,
+  type GlobalSearchSession,
+} from './useGlobalSearchSession'
+
 const props = defineProps<{
   session: GlobalSearchSession
 }>()
@@ -28,6 +47,17 @@ const queryModel = computed<string>({
     props.session.setQuery(value)
   },
 })
+
+function handleOpenChange(open: boolean): void {
+  if (!open) {
+    props.session.closeModal()
+  }
+}
+
+function blurThen(action: () => void): void {
+  inputRef.value?.blur()
+  action()
+}
 
 function handleClear(): void {
   props.session.clearQuery()
@@ -54,31 +84,6 @@ function handleFormSubmit(): void {
   inputRef.value?.blur()
 }
 
-function handleOverlayKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    props.session.closeModal()
-  }
-}
-
-let previousBodyOverflow: string | null = null
-
-function lockBodyScroll(locked: boolean): void {
-  if (typeof document === 'undefined') return
-  if (locked) {
-    if (previousBodyOverflow === null) {
-      previousBodyOverflow = document.body.style.overflow
-      document.body.style.overflow = 'hidden'
-    }
-  } else if (previousBodyOverflow !== null) {
-    // If handing off to an opening DetailSheet, let Reka's scroll lock own body overflow.
-    if (!props.session.hasActiveSheet.value) {
-      document.body.style.overflow = previousBodyOverflow
-    }
-    previousBodyOverflow = null
-  }
-}
-
 function scrollActiveTabIntoView(): void {
   void nextTick(() => {
     const activeTabEl = tabsRef.value?.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -91,7 +96,6 @@ function scrollActiveTabIntoView(): void {
 watch(
   () => props.session.modalOpen.value,
   (open) => {
-    lockBodyScroll(open)
     if (open) {
       void nextTick(() => {
         inputRef.value?.focus()
@@ -110,28 +114,29 @@ watch(
     }
   },
 )
-
-onBeforeUnmount(() => {
-  lockBodyScroll(false)
-})
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="gs-mobile-page">
+  <Dialog :open="session.modalOpen.value" @update:open="handleOpenChange">
+    <DialogContent
+      size="full"
+      :elevated="true"
+      :hide-close="true"
+      class="gs-mobile-dialog-content flex flex-col gap-0 overflow-hidden bg-background p-0"
+    >
+      <DialogTitle class="sr-only">全站快捷搜索</DialogTitle>
+      <DialogDescription class="sr-only">
+        搜索客户、联系人、商机、合同、发票以及客户跟进记录
+      </DialogDescription>
+
       <div
-        v-if="session.modalOpen.value"
-        role="dialog"
-        aria-modal="true"
-        aria-label="全站快捷搜索"
         class="gs-mobile-page"
         data-testid="mobile-global-search-page"
-        @keydown="handleOverlayKeydown"
       >
         <!-- Sticky Native Mobile Search Header -->
         <header class="gs-mobile-header">
           <form class="gs-mobile-search-row" @submit.prevent="handleFormSubmit">
-            <div class="gs-mobile-search-pill">
+            <div class="gs-mobile-search-pill h-touch-target">
               <Search class="gs-mobile-search-icon" aria-hidden="true" />
               <input
                 ref="inputRef"
@@ -143,7 +148,7 @@ onBeforeUnmount(() => {
                 autocorrect="off"
                 spellcheck="false"
                 class="gs-mobile-search-input"
-                placeholder="搜索客户、联系人、手机号、合同号..."
+                placeholder="搜索客户、联系人、手机号、合同号…"
                 aria-label="全站搜索"
                 @compositionstart="session.setComposing(true)"
                 @compositionend="session.setComposing(false)"
@@ -151,24 +156,26 @@ onBeforeUnmount(() => {
               <button
                 v-if="session.query.value.length > 0"
                 type="button"
-                class="gs-mobile-clear-btn"
+                class="gs-mobile-clear-btn h-touch-target min-w-touch-target"
                 aria-label="清空搜索词"
                 @click="handleClear"
               >
-                <X class="size-3.5" aria-hidden="true" />
+                <span class="gs-mobile-clear-badge" aria-hidden="true">
+                  <X class="size-icon-xs" />
+                </span>
               </button>
             </div>
 
             <button
               type="button"
-              class="gs-mobile-cancel-btn"
+              class="gs-mobile-cancel-btn h-touch-target min-w-touch-target"
               @click="session.closeModal()"
             >
               取消
             </button>
           </form>
 
-          <!-- Unified Horizontal Category Pill Strip (aligned with Mockup 4 & CRMWolf Mobile v2) -->
+          <!-- Unified Horizontal Category Pill Strip -->
           <div
             ref="tabsRef"
             class="gs-mobile-tabs"
@@ -181,7 +188,7 @@ onBeforeUnmount(() => {
               type="button"
               role="tab"
               :aria-selected="session.activeTab.value === tab.key"
-              class="gs-mobile-tab-pill"
+              class="gs-mobile-tab-pill h-touch-target"
               :class="
                 session.activeTab.value === tab.key
                   ? 'gs-mobile-tab-pill--active'
@@ -202,7 +209,7 @@ onBeforeUnmount(() => {
               type="button"
               role="tab"
               :aria-selected="session.isActivitiesTab.value"
-              class="gs-mobile-tab-pill gs-mobile-tab-pill--activities"
+              class="gs-mobile-tab-pill gs-mobile-tab-pill--activities h-touch-target"
               :class="
                 session.isActivitiesTab.value
                   ? 'gs-mobile-tab-pill--activities-active'
@@ -210,7 +217,7 @@ onBeforeUnmount(() => {
               "
               @click="session.selectTab('activities')"
             >
-              <Sparkles class="size-3.5 shrink-0" aria-hidden="true" />
+              <Sparkles class="size-icon-xs shrink-0" aria-hidden="true" />
               <span>跟进内容</span>
               <span
                 v-if="session.tabCount('activities') !== null"
@@ -223,9 +230,8 @@ onBeforeUnmount(() => {
         </header>
 
         <!-- Scrollable Native Mobile Body -->
-        <main
+        <div
           class="gs-mobile-body"
-          role="listbox"
           :aria-label="session.isZeroInput.value ? '最近看过与常用页面' : '搜索结果'"
         >
           <!-- ZERO-INPUT STATE: iOS Inset Grouped White Cards -->
@@ -236,27 +242,42 @@ onBeforeUnmount(() => {
                 <span class="gs-mobile-section-hint">仅自己可见</span>
               </div>
 
-              <div v-if="session.recentShowSkeleton.value" class="space-y-space-2">
-                <Skeleton v-for="i in 3" :key="i" class="h-control-lg w-full rounded-xl" />
+              <div v-if="session.recentShowSkeleton.value">
+                <LoadingSkeleton type="list" :rows="3" />
               </div>
 
-              <div v-else-if="session.recentError.value" class="gs-mobile-group-card gs-mobile-empty-row">
-                <span class="text-caption text-muted-foreground">{{ session.recentError.value }}</span>
-                <Button variant="ghost" size="sm" @click="session.loadRecentViewsOnOpen()">
-                  <RefreshCw class="mr-1 size-3.5" aria-hidden="true" />
-                  重试
-                </Button>
+              <div v-else-if="session.recentError.value" class="gs-mobile-group-card">
+                <ErrorState
+                  :title="session.recentError.value"
+                  class="min-h-0 py-space-4"
+                >
+                  <template #action>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      @click="session.loadRecentViewsOnOpen()"
+                    >
+                      重新加载
+                    </Button>
+                  </template>
+                </ErrorState>
               </div>
 
-              <div
-                v-else-if="session.recentViews.value.length === 0"
-                class="gs-mobile-group-card gs-mobile-empty-row text-caption text-muted-foreground"
-              >
-                <Clock class="size-4 shrink-0 opacity-65" aria-hidden="true" />
-                <span>最近打开的客户、商机、合同、发票会出现在这里</span>
+              <div v-else-if="session.recentViews.value.length === 0" class="gs-mobile-group-card">
+                <Empty density="compact">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <Clock aria-hidden="true" />
+                    </EmptyMedia>
+                    <EmptyDescription>
+                      最近打开的客户、商机、合同、发票会出现在这里
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
               </div>
 
-              <div v-else class="gs-mobile-group-card">
+              <div v-else class="gs-mobile-group-card" role="listbox" aria-label="最近看过">
                 <button
                   v-for="(item, idx) in session.recentViews.value"
                   :key="`${item.entity_type}:${item.entity_id}`"
@@ -265,18 +286,19 @@ onBeforeUnmount(() => {
                   aria-selected="false"
                   class="gs-mobile-group-row"
                   :class="idx > 0 ? 'gs-mobile-group-row--divided' : ''"
-                  @click="session.openRecentItem(item)"
+                  @click="blurThen(() => session.openRecentItem(item))"
                 >
+                  <MobileMonogram
+                    v-if="item.entity_type === 'customer' || item.entity_type === 'contact'"
+                    :name="item.title"
+                    tone="neutral"
+                  />
                   <span
-                    class="gs-mobile-row-avatar tone-surface flex shrink-0 items-center justify-center font-semibold select-none"
-                    :class="item.entity_type === 'contact' ? 'rounded-full' : 'rounded-xl'"
-                    :data-tone="session.recentAvatarTone(item.entity_type)"
+                    v-else
+                    class="gs-mobile-row-icon flex shrink-0 items-center justify-center bg-surface-inset text-muted-foreground select-none"
                     aria-hidden="true"
                   >
-                    <template v-if="(item.entity_type === 'customer' || item.entity_type === 'contact') && item.monogram">
-                      {{ item.monogram }}
-                    </template>
-                    <component :is="session.recentEntityIcon(item.entity_type)" v-else class="size-4" />
+                    <component :is="session.recentEntityIcon(item.entity_type)" class="size-icon-lg" />
                   </span>
 
                   <span class="min-w-0 flex-1">
@@ -284,9 +306,14 @@ onBeforeUnmount(() => {
                     <span v-if="item.subtitle" class="mt-0.5 block truncate text-caption text-muted-foreground">{{ item.subtitle }}</span>
                   </span>
 
-                  <span class="flex shrink-0 items-center gap-1 text-caption text-muted-foreground tabular-nums">
+                  <span class="flex shrink-0 items-center gap-space-1 text-caption text-muted-foreground tabular-nums">
+                    <StatusBadge
+                      v-if="item.badge"
+                      v-bind="resolveSearchBadgeProps(item.badge)"
+                      size="small"
+                    />
                     <span>{{ formatRelativeRecentTime(item.viewed_at) }}</span>
-                    <ChevronRight class="size-4 opacity-45" aria-hidden="true" />
+                    <ChevronRight class="size-icon-sm opacity-50" aria-hidden="true" />
                   </span>
                 </button>
               </div>
@@ -297,7 +324,7 @@ onBeforeUnmount(() => {
                 <span>常用页面直达</span>
               </div>
 
-              <div class="gs-mobile-group-card">
+              <div class="gs-mobile-group-card" role="listbox" aria-label="常用页面直达">
                 <button
                   v-for="(page, idx) in session.quickPages.value"
                   :key="page.path"
@@ -309,18 +336,17 @@ onBeforeUnmount(() => {
                   @click="session.openQuickPage(page)"
                 >
                   <span
-                    class="gs-mobile-row-avatar tone-surface flex shrink-0 items-center justify-center rounded-xl"
-                    data-tone="neutral"
+                    class="gs-mobile-row-icon flex shrink-0 items-center justify-center bg-surface-inset text-muted-foreground select-none"
                     aria-hidden="true"
                   >
-                    <component :is="page.icon" class="size-4" />
+                    <component :is="page.icon" class="size-icon-lg" />
                   </span>
 
                   <span class="min-w-0 flex-1 truncate text-body font-medium text-foreground">
                     {{ page.label }}
                   </span>
 
-                  <span class="flex shrink-0 items-center gap-1.5">
+                  <span class="flex shrink-0 items-center gap-space-2">
                     <span
                       v-if="page.badge !== undefined"
                       class="tone-surface inline-flex shrink-0 items-center rounded-pill px-space-2 py-0.5 text-caption font-medium tabular-nums"
@@ -331,7 +357,7 @@ onBeforeUnmount(() => {
                     <span v-else-if="page.hint" class="text-caption text-muted-foreground">
                       {{ page.hint }}
                     </span>
-                    <ChevronRight class="size-4 text-muted-foreground opacity-45" aria-hidden="true" />
+                    <ChevronRight class="size-icon-sm text-muted-foreground opacity-50" aria-hidden="true" />
                   </span>
                 </button>
               </div>
@@ -343,7 +369,7 @@ onBeforeUnmount(() => {
           <!-- TIER-2 ON-DEMAND ACTIVITIES MODE -->
           <template v-else-if="session.isActivitiesTab.value">
             <div class="gs-mobile-activity-scope">
-              <Sparkles class="size-3.5 shrink-0 text-brand" aria-hidden="true" />
+              <Sparkles class="size-icon-xs shrink-0 text-brand" aria-hidden="true" />
               <template v-if="session.activityResponse.value && !session.needsActivitySubmit.value">
                 <span>
                   {{ session.activityResponse.value.mode_used === 'hybrid' ? '关键词 + 语义匹配' : '关键词匹配' }}
@@ -361,71 +387,107 @@ onBeforeUnmount(() => {
               {{ session.activityResponse.value.degraded_reason }}
             </div>
 
-            <div v-if="session.activityShowSkeleton.value" class="space-y-space-2">
-              <Skeleton v-for="i in 3" :key="i" class="h-control-lg w-full rounded-xl" />
+            <div v-if="session.activityShowSkeleton.value">
+              <LoadingSkeleton type="list" :rows="3" />
             </div>
 
-            <div v-else-if="session.activityError.value" class="gs-mobile-empty-card">
-              <p class="text-body text-muted-foreground">{{ session.activityError.value }}</p>
-              <Button variant="outline" size="sm" @click="session.runActivitySearch()">
-                <RefreshCw class="mr-1.5 size-3.5" aria-hidden="true" />
-                重试
-              </Button>
+            <div v-else-if="session.activityError.value" class="gs-mobile-state-card">
+              <ErrorState
+                :title="session.activityError.value"
+              >
+                <template #action>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    @click="session.runActivitySearch()"
+                  >
+                    重新加载
+                  </Button>
+                </template>
+              </ErrorState>
             </div>
 
             <div
               v-else-if="session.needsActivitySubmit.value || session.activityResponse.value === null"
-              class="gs-mobile-empty-card"
+              class="gs-mobile-state-card"
             >
-              <p class="text-body text-muted-foreground">
-                在可见客户的跟进记录与会议纪要中搜「{{ session.trimmedQuery.value }}」
-              </p>
-              <Button size="sm" @click="session.runActivitySearch()">
-                <Sparkles class="mr-1.5 size-3.5" aria-hidden="true" />
-                立即搜索跟进内容
-              </Button>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Sparkles aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>搜索跟进记录与会议纪要</EmptyTitle>
+                  <EmptyDescription>
+                    在可见客户的跟进记录与会议纪要中搜「{{ session.trimmedQuery.value }}」
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent class="w-full">
+                  <Button
+                    type="button"
+                    class="w-full"
+                    @click="session.runActivitySearch()"
+                  >
+                    <Sparkles aria-hidden="true" />
+                    立即搜索跟进内容
+                  </Button>
+                </EmptyContent>
+              </Empty>
             </div>
 
             <div
               v-else-if="session.activityItems.value.length === 0 && !session.activityLoading.value"
-              class="gs-mobile-empty-card"
+              class="gs-mobile-state-card"
             >
-              <p class="text-body text-muted-foreground">
-                在可见客户的跟进记录和会议纪要中，未找到与「{{ session.trimmedQuery.value }}」相关的内容
-              </p>
-              <Button
-                class="w-full"
-                :disabled="session.handoffBusy.value"
-                @click="session.askSalesAssistant()"
-              >
-                <Sparkles class="mr-1.5 size-4" aria-hidden="true" />
-                去销售助手问「{{ session.trimmedQuery.value }}」
-                <ArrowUpRight class="ml-1 size-4" aria-hidden="true" />
-              </Button>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>未找到相关跟进内容</EmptyTitle>
+                  <EmptyDescription>
+                    在可见客户的跟进记录和会议纪要中，未找到与「{{ session.trimmedQuery.value }}」相关的内容
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent class="w-full">
+                  <Button
+                    type="button"
+                    class="w-full"
+                    :disabled="session.handoffBusy.value"
+                    @click="session.askSalesAssistant()"
+                  >
+                    <Sparkles aria-hidden="true" />
+                    去销售助手问「{{ session.trimmedQuery.value }}」
+                    <ArrowUpRight aria-hidden="true" />
+                  </Button>
+                </EmptyContent>
+              </Empty>
             </div>
 
             <div v-else class="space-y-space-2">
-              <GlobalSearchMobileActivityCard
-                v-for="item in session.activityItems.value"
-                :key="item.activity_id"
-                :item="item"
-                @select="session.openActivityItem(item)"
-              />
-
+              <div class="space-y-space-2" role="listbox" aria-label="跟进内容结果">
+                <GlobalSearchMobileActivityCard
+                  v-for="item in session.activityItems.value"
+                  :key="item.activity_id"
+                  :item="item"
+                  @select="blurThen(() => session.openActivityItem(item))"
+                />
+              </div>
               <button
                 v-if="session.activityItems.value.length > 0"
                 type="button"
-                class="gs-mobile-assistant-card"
+                class="gs-mobile-assistant-card tone-surface"
+                data-tone="brand"
                 :disabled="session.handoffBusy.value"
                 @click="session.askSalesAssistant()"
               >
-                <span class="flex min-w-0 items-center gap-space-2 text-control-sm text-foreground">
-                  <Sparkles class="size-4 shrink-0 text-brand" aria-hidden="true" />
+                <span class="flex min-w-0 items-center gap-space-2 text-body text-foreground">
+                  <Sparkles class="size-icon-sm shrink-0 text-brand" aria-hidden="true" />
                   <span class="truncate">需要跨客户归纳结论或汇总金额？</span>
                 </span>
-                <span class="inline-flex shrink-0 items-center gap-0.5 text-control-sm font-semibold text-brand">
+                <span class="inline-flex shrink-0 items-center gap-space-1 text-body font-semibold text-brand">
                   问助手
-                  <ArrowUpRight class="size-3.5" aria-hidden="true" />
+                  <ArrowUpRight class="size-icon-xs" aria-hidden="true" />
                 </span>
               </button>
             </div>
@@ -433,20 +495,25 @@ onBeforeUnmount(() => {
 
           <!-- TIER-1 REAL-TIME GROUPED CARDS -->
           <template v-else>
-            <div v-if="session.quickShowSkeleton.value" class="space-y-space-2">
-              <Skeleton v-for="i in 4" :key="i" class="h-control-lg w-full rounded-xl" />
+            <div v-if="session.quickShowSkeleton.value">
+              <LoadingSkeleton type="list" :rows="4" />
             </div>
 
-            <div v-else-if="session.quickError.value" class="gs-mobile-empty-card">
-              <p class="text-body text-muted-foreground">{{ session.quickError.value }}</p>
-              <Button
-                variant="outline"
-                size="sm"
-                @click="session.runQuickSearch(session.trimmedQuery.value, session.activeTab.value === 'activities' ? 'all' : session.activeTab.value)"
+            <div v-else-if="session.quickError.value" class="gs-mobile-state-card">
+              <ErrorState
+                :title="session.quickError.value"
               >
-                <RefreshCw class="mr-1.5 size-3.5" aria-hidden="true" />
-                重试
-              </Button>
+                <template #action>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    @click="session.runQuickSearch(session.trimmedQuery.value, session.activeTab.value === 'activities' ? 'all' : session.activeTab.value)"
+                  >
+                    重新加载
+                  </Button>
+                </template>
+              </ErrorState>
             </div>
 
             <div
@@ -455,32 +522,39 @@ onBeforeUnmount(() => {
                 session.quickResponse.value !== null &&
                 session.flatQuickItems.value.length === 0
               "
-              class="gs-mobile-empty-card"
+              class="gs-mobile-state-card"
             >
-              <p class="text-body font-semibold text-foreground">
-                未找到与「{{ session.trimmedQuery.value }}」相关的单据
-              </p>
-              <p class="text-caption text-muted-foreground">
-                试试拼音首字母（如 yskj）、手机号尾号，或到历史跟进与销售助手中查找
-              </p>
-              <div class="mt-space-2 flex w-full flex-col gap-space-2">
-                <Button
-                  class="w-full"
-                  :disabled="session.handoffBusy.value"
-                  @click="session.askSalesAssistant()"
-                >
-                  去销售助手问「{{ session.trimmedQuery.value }}」
-                  <ArrowUpRight class="ml-1 size-4" aria-hidden="true" />
-                </Button>
-                <Button
-                  variant="outline"
-                  class="w-full bg-card"
-                  @click="session.switchToActivitiesTab()"
-                >
-                  <Sparkles class="mr-1.5 size-4 text-brand" aria-hidden="true" />
-                  在跟进内容中搜「{{ session.trimmedQuery.value }}」
-                </Button>
-              </div>
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <SearchX aria-hidden="true" />
+                  </EmptyMedia>
+                  <EmptyTitle>未找到与「{{ session.trimmedQuery.value }}」相关的单据</EmptyTitle>
+                  <EmptyDescription>
+                    试试拼音首字母（如 yskj）、手机号尾号，或到历史跟进与销售助手中查找
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent class="w-full gap-space-2">
+                  <Button
+                    type="button"
+                    class="w-full"
+                    @click="session.switchToActivitiesTab()"
+                  >
+                    <Sparkles aria-hidden="true" />
+                    在跟进内容中搜「{{ session.trimmedQuery.value }}」
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    class="w-full bg-card"
+                    :disabled="session.handoffBusy.value"
+                    @click="session.askSalesAssistant()"
+                  >
+                    去销售助手问「{{ session.trimmedQuery.value }}」
+                    <ArrowUpRight aria-hidden="true" />
+                  </Button>
+                </EmptyContent>
+              </Empty>
             </div>
 
             <div v-else class="space-y-space-4">
@@ -489,7 +563,7 @@ onBeforeUnmount(() => {
                 :key="group.entity_type"
               >
                 <div class="gs-mobile-section-head">
-                  <span class="flex items-center gap-1.5">
+                  <span class="flex items-center gap-space-1">
                     <span>{{ group.label }}</span>
                     <span class="tabular-nums opacity-70">{{ group.total }}</span>
                   </span>
@@ -500,24 +574,24 @@ onBeforeUnmount(() => {
                     @click="session.selectTab(group.entity_type)"
                   >
                     查看全部
-                    <ArrowRight class="size-3" aria-hidden="true" />
+                    <ArrowRight class="size-icon-xs" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div class="space-y-space-2">
+                <div class="space-y-space-2" role="listbox" :aria-label="group.label">
                   <GlobalSearchMobileCard
                     v-for="item in group.items"
                     :key="`${item.entity_type}:${item.entity_id}`"
                     :item="item"
-                    @select="session.openQuickItem(item)"
+                    @select="blurThen(() => session.openQuickItem(item))"
                   />
                 </div>
               </section>
             </div>
           </template>
-        </main>
+        </div>
 
-        <!-- Floating Soft-Brand Bottom Follow-up Bar (aligned with Mockup 4) -->
+        <!-- Floating Bottom Follow-up Bar -->
         <div
           v-if="
             !session.isZeroInput.value &&
@@ -529,40 +603,47 @@ onBeforeUnmount(() => {
         >
           <button
             type="button"
-            class="gs-mobile-bottom-bar"
+            class="gs-mobile-bottom-bar tone-surface"
+            data-tone="brand"
             data-testid="mobile-gs-activities-bar"
             @click="session.switchToActivitiesTab()"
           >
             <span class="flex min-w-0 items-center gap-space-2">
-              <Sparkles class="size-4 shrink-0 text-brand" aria-hidden="true" />
-              <span class="truncate text-control-sm font-medium text-brand">
+              <Sparkles class="size-icon-sm shrink-0 text-brand" aria-hidden="true" />
+              <span class="truncate text-body font-medium text-tone-brand">
                 搜「{{ session.trimmedQuery.value }}」在历史跟进里聊过的话
               </span>
             </span>
-            <span class="inline-flex shrink-0 items-center gap-0.5 text-control-sm font-semibold text-brand">
+            <span class="inline-flex shrink-0 items-center gap-space-1 text-body font-semibold text-brand">
               查看
-              <ArrowRight class="size-3.5" aria-hidden="true" />
+              <ArrowRight class="size-icon-xs" aria-hidden="true" />
             </span>
           </button>
         </div>
       </div>
-    </Transition>
-  </Teleport>
+    </DialogContent>
+  </Dialog>
 </template>
+
+<style lang="scss">
+@media (max-width: 767px) {
+  .crm-dialog-content.gs-mobile-dialog-content {
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: hidden !important;
+  }
+}
+</style>
 
 <style scoped lang="scss">
 @use '@/styles/tokens.scss' as *;
 
 .gs-mobile-page {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--z-modal-elevated, 1200) + 1);
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  width: 100%;
   height: 100dvh;
   background: hsl(var(--background));
-  padding-top: var(--safe-top);
   overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
@@ -570,8 +651,9 @@ onBeforeUnmount(() => {
 
 .gs-mobile-header {
   flex-shrink: 0;
+  min-height: calc(56px + var(--safe-top));
   background: hsl(var(--background));
-  padding: $space-3 var(--mobile-page-x, #{$space-4}) $space-1;
+  padding: calc(#{$space-2} + var(--safe-top)) var(--mobile-page-x, #{$space-4}) $space-1;
 }
 
 .gs-mobile-search-row {
@@ -583,14 +665,13 @@ onBeforeUnmount(() => {
 .gs-mobile-search-pill {
   flex: 1;
   min-width: 0;
-  height: var(--entry-record-h, 40px);
   display: flex;
   align-items: center;
   gap: $space-2;
-  padding: 0 $space-2 0 $space-3;
+  padding: 0 $space-1 0 $space-3;
   border-radius: var(--radius-pill);
   background: hsl(var(--card));
-  border: 1.5px solid hsl(var(--border) / 0.85);
+  border: 1px solid hsl(var(--border));
   box-shadow: var(--mobile-card-shadow, var(--shadow-1));
   transition: border-color var(--duration-base) var(--ease-standard);
 
@@ -600,8 +681,8 @@ onBeforeUnmount(() => {
 }
 
 .gs-mobile-search-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
   flex-shrink: 0;
   color: hsl(var(--muted-foreground));
 }
@@ -641,38 +722,34 @@ onBeforeUnmount(() => {
 }
 
 .gs-mobile-clear-btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
   padding: 0;
   flex-shrink: 0;
-  border-radius: var(--radius-pill);
-  background: hsl(var(--muted));
-  color: hsl(var(--muted-foreground));
+  background: transparent;
   touch-action: manipulation;
   user-select: none;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -9px;
-  }
 
   &:active {
     transform: scale(var(--press-scale));
   }
 }
 
+.gs-mobile-clear-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+
 .gs-mobile-cancel-btn {
   flex-shrink: 0;
-  min-width: 0;
-  min-height: var(--entry-record-h, 40px);
-  padding: 0 $space-1;
+  padding: 0 $space-2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -692,8 +769,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: $space-2;
-  margin: $space-3 calc(-1 * var(--mobile-page-x, #{$space-4})) 0;
-  padding: 2px var(--mobile-page-x, #{$space-4}) $space-2;
+  margin: $space-2 calc(-1 * var(--mobile-page-x, #{$space-4})) 0;
+  padding: $space-1 var(--mobile-page-x, #{$space-4}) $space-2;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -705,19 +782,17 @@ onBeforeUnmount(() => {
 }
 
 .gs-mobile-tab-pill {
-  position: relative;
   flex-shrink: 0;
-  height: 34px;
-  min-height: 34px;
-  min-width: 0;
+  min-width: var(--touch-target);
   padding: 0 $space-3;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   scroll-margin-inline: var(--mobile-page-x, #{$space-4});
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--control-gap-sm, 4px);
-  font-size: var(--font-size-control-sm);
+  font-size: var(--font-size-body);
   font-weight: 500;
   white-space: nowrap;
   touch-action: manipulation;
@@ -726,12 +801,6 @@ onBeforeUnmount(() => {
     background-color var(--duration-base) var(--ease-standard),
     color var(--duration-base) var(--ease-standard),
     transform var(--duration-base) var(--ease-standard);
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -5px 0;
-  }
 
   &:active {
     transform: scale(var(--press-scale));
@@ -753,16 +822,16 @@ onBeforeUnmount(() => {
 }
 
 .gs-mobile-tab-pill--activities-active {
-  background: hsl(var(--brand));
-  color: hsl(var(--brand-foreground));
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
   font-weight: 600;
   box-shadow: var(--shadow-2);
 }
 
 .gs-mobile-tab-pill--activities-idle {
-  background: color-mix(in srgb, hsl(var(--brand)) 10%, hsl(var(--card)));
-  color: hsl(var(--brand));
-  border-color: hsl(var(--brand) / 0.16);
+  background: color-mix(in srgb, hsl(var(--brand)) 12%, hsl(var(--card)));
+  color: color-mix(in srgb, hsl(var(--brand)) var(--status-fg-mix), hsl(var(--foreground)));
+  border-color: hsl(var(--brand) / 0.2);
   box-shadow: var(--shadow-1);
 }
 
@@ -775,7 +844,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: $space-2 var(--mobile-page-x, #{$space-4}) $space-6;
+  padding: $space-2 var(--mobile-page-x, #{$space-4}) calc(#{$space-6} + var(--safe-bottom));
 }
 
 .gs-mobile-section + .gs-mobile-section {
@@ -797,27 +866,21 @@ onBeforeUnmount(() => {
 }
 
 .gs-mobile-view-all-btn {
-  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  min-height: 24px;
-  min-width: 0;
-  padding: 0 $space-1;
+  gap: var(--control-gap-sm, 4px);
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
+  padding: 0 $space-2;
   font-size: var(--font-size-caption);
   font-weight: 500;
   color: hsl(var(--brand));
   touch-action: manipulation;
   user-select: none;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -10px -6px;
-  }
 }
 
-.gs-mobile-group-card {
+.gs-mobile-group-card,
+.gs-mobile-state-card {
   border-radius: var(--mobile-card-radius, var(--radius-xl));
   border: 1px solid var(--hairline);
   background: hsl(var(--card));
@@ -825,19 +888,11 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.gs-mobile-empty-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: $space-2;
-  padding: $space-3 $space-4;
-}
-
 .gs-mobile-group-row {
   position: relative;
   width: 100%;
   min-width: 0;
-  min-height: 56px;
+  min-height: 60px;
   display: flex;
   align-items: center;
   gap: $space-3;
@@ -848,7 +903,7 @@ onBeforeUnmount(() => {
   transition: background-color var(--duration-base) var(--ease-standard);
 
   &:active {
-    background: hsl(var(--accent));
+    background: var(--wash-hover);
   }
 }
 
@@ -856,16 +911,16 @@ onBeforeUnmount(() => {
   content: '';
   position: absolute;
   top: 0;
-  left: 64px;
+  left: 72px;
   right: $space-4;
   height: 1px;
   background: var(--hairline);
 }
 
-.gs-mobile-row-avatar {
-  width: 36px;
-  height: 36px;
-  font-size: var(--font-size-body);
+.gs-mobile-row-icon {
+  width: var(--mobile-avatar-size, 44px);
+  height: var(--mobile-avatar-size, 44px);
+  border-radius: 13px;
 }
 
 .gs-mobile-pinyin-hint {
@@ -883,24 +938,11 @@ onBeforeUnmount(() => {
   margin-bottom: $space-3;
   padding: $space-2 $space-3;
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--mobile-card-radius, var(--radius-xl));
   background: hsl(var(--card));
   box-shadow: var(--mobile-card-shadow, var(--shadow-1));
   font-size: var(--font-size-caption);
   color: hsl(var(--muted-foreground));
-}
-
-.gs-mobile-empty-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: $space-2;
-  padding: $space-6 $space-4;
-  border-radius: var(--mobile-card-radius, var(--radius-xl));
-  border: 1px solid var(--hairline);
-  background: hsl(var(--card));
-  box-shadow: var(--mobile-card-shadow, var(--shadow-1));
-  text-align: center;
 }
 
 .gs-mobile-assistant-card {
@@ -912,11 +954,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: $space-2;
   padding: $space-3 $space-4;
-  border: 1px solid hsl(var(--brand) / 0.16);
-  border-radius: var(--mobile-panel-radius, var(--radius-lg));
-  background: color-mix(in srgb, hsl(var(--brand)) 10%, hsl(var(--card)));
+  border: 1px solid hsl(var(--brand) / 0.2);
+  border-radius: var(--mobile-card-radius, var(--radius-xl));
+  box-shadow: var(--mobile-card-shadow, var(--shadow-1));
   touch-action: manipulation;
   user-select: none;
+  transition: transform var(--duration-base) var(--ease-standard);
 
   &:active {
     transform: scale(var(--press-scale));
@@ -943,9 +986,8 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: $space-2;
   padding: 0 $space-4;
-  border: 1px solid hsl(var(--brand) / 0.18);
-  border-radius: var(--mobile-panel-radius, var(--radius-lg));
-  background: color-mix(in srgb, hsl(var(--brand)) 11%, hsl(var(--card)));
+  border: 1px solid hsl(var(--brand) / 0.2);
+  border-radius: var(--mobile-card-radius, var(--radius-xl));
   box-shadow: var(--mobile-card-shadow, var(--shadow-1));
   touch-action: manipulation;
   user-select: none;
@@ -954,22 +996,5 @@ onBeforeUnmount(() => {
   &:active {
     transform: scale(var(--press-scale));
   }
-}
-
-.gs-mobile-page-enter-active,
-.gs-mobile-page-leave-active {
-  transition:
-    opacity var(--duration-overlay) var(--ease-standard),
-    transform var(--duration-overlay) var(--ease-standard);
-}
-
-.gs-mobile-page-leave-active {
-  pointer-events: none;
-}
-
-.gs-mobile-page-enter-from,
-.gs-mobile-page-leave-to {
-  opacity: 0;
-  transform: translateY(12px);
 }
 </style>

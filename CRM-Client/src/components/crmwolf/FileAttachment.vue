@@ -8,6 +8,7 @@ import {
   Trash2,
   Upload
 } from 'lucide-vue-next'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -16,6 +17,7 @@ import {
   EmptyTitle
 } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { FileAttachmentItem, FileAttachmentMode } from '@/types/fileAttachment'
 import FilePreviewDialog from './FilePreviewDialog.vue'
 import {
@@ -221,7 +223,7 @@ const previewAllowsDownload = computed(() =>
         <div class="file-attachment__content">
           <div class="file-attachment__name-row">
             <span class="file-attachment__name">{{ file.name }}</span>
-            <span class="file-attachment__type">{{ getTypeLabel(file) }}</span>
+            <Badge variant="secondary" class="file-attachment__type">{{ getTypeLabel(file) }}</Badge>
           </div>
           <div v-if="hasMeta(file)" class="file-attachment__meta">
             <span v-if="formatSize(file.size)">{{ formatSize(file.size) }}</span>
@@ -243,17 +245,21 @@ const previewAllowsDownload = computed(() =>
         </div>
 
         <div class="file-attachment__actions">
-          <Button
-            v-if="allowPreview && file.url && isPreviewable(file)"
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="file-attachment__action"
-            :aria-label="`预览${file.name}`"
-            @click="handlePreview(file)"
-          >
-            <Eye class="w-4 h-4" aria-hidden="true" />
-          </Button>
+          <Tooltip v-if="allowPreview && file.url && isPreviewable(file)">
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-attachment__action"
+                :aria-label="`预览${file.name}`"
+                @click="handlePreview(file)"
+              >
+                <Eye class="size-icon-sm" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>预览</TooltipContent>
+          </Tooltip>
           <Button
             v-if="(downloadDisabledLabel ?? '').trim() !== ''"
             type="button"
@@ -274,17 +280,21 @@ const previewAllowsDownload = computed(() =>
           >
             {{ downloadLabel }}
           </Button>
-          <Button
-            v-else-if="allowDownload"
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="file-attachment__action"
-            :aria-label="`下载${file.name}`"
-            @click="handleDownload(file)"
-          >
-            <Download class="w-4 h-4" aria-hidden="true" />
-          </Button>
+          <Tooltip v-else-if="allowDownload">
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-attachment__action"
+                :aria-label="`下载${file.name}`"
+                @click="handleDownload(file)"
+              >
+                <Download class="size-icon-sm" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>下载</TooltipContent>
+          </Tooltip>
           <Button
             v-if="canUpload"
             type="button"
@@ -296,18 +306,22 @@ const previewAllowsDownload = computed(() =>
           >
             更换
           </Button>
-          <Button
-            v-if="canRemove"
-            type="button"
-            variant="ghost"
-            size="icon"
-            class="file-attachment__action file-attachment__action--danger"
-            :aria-label="`删除${file.name}`"
-            :disabled="disabled"
-            @click="handleRemove(file)"
-          >
-            <Trash2 class="w-4 h-4" aria-hidden="true" />
-          </Button>
+          <Tooltip v-if="canRemove">
+            <TooltipTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="file-attachment__action file-attachment__action--danger"
+                :aria-label="`删除${file.name}`"
+                :disabled="disabled"
+                @click="handleRemove(file)"
+              >
+                <Trash2 class="size-icon-sm" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>删除</TooltipContent>
+          </Tooltip>
         </div>
       </article>
     </div>
@@ -392,7 +406,7 @@ const previewAllowsDownload = computed(() =>
   display: flex;
   flex-direction: column;
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: hsl(var(--card));
   overflow: hidden;
 }
@@ -404,7 +418,7 @@ const previewAllowsDownload = computed(() =>
   gap: $space-2;
   min-height: 40px;
   padding: $space-2 $space-3;
-  border-bottom: 1px solid hsl(var(--border));
+  border-bottom: 1px solid var(--hairline);
 
   &:last-child {
     border-bottom: 0;
@@ -447,14 +461,6 @@ const previewAllowsDownload = computed(() =>
 
 .file-attachment__type {
   flex-shrink: 0;
-  padding: 2px $space-1;
-  border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-sm);
-  color: hsl(var(--muted-foreground));
-  background: hsl(var(--muted));
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  line-height: 1.4;
 }
 
 .file-attachment__meta {
@@ -619,8 +625,15 @@ const previewAllowsDownload = computed(() =>
   .file-attachment__actions {
     grid-column: 1 / -1;
     justify-content: flex-end;
+    gap: $space-2;
   }
 
+  .file-attachment__action {
+    width: var(--touch-target);
+    height: var(--touch-target);
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
   .file-attachment__name-row {
     align-items: flex-start;
     flex-direction: column;

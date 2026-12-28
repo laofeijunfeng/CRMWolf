@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import DashboardWidgetCard from './DashboardWidgetCard.vue'
 import type {
   ChartDrilldownPayload,
@@ -163,6 +164,28 @@ function handleResizeEnd(): void {
     emit('layout-change', flattenRowsToLayoutItems(nextRows))
   }
 }
+function handleDividerKeydown(
+  leftWidget: DashboardWidgetResponse,
+  rightWidget: DashboardWidgetResponse | undefined,
+  event: KeyboardEvent,
+): void {
+  if (!props.canEdit || props.fullscreen || rightWidget === undefined) return
+  let delta = 0
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') delta = -1
+  else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') delta = 1
+  if (delta === 0) return
+  event.preventDefault()
+  const resized = resizeAdjacentWidgetsInRow(
+    props.widgets.map((w) => ({ ...w })),
+    leftWidget.public_id,
+    rightWidget.public_id,
+    delta,
+  )
+  const nextLeft = resized.find((w) => w.public_id === leftWidget.public_id)
+  if (nextLeft === undefined || nextLeft.col_span === leftWidget.col_span) return
+  const nextRows = groupWidgetsIntoRows(resized)
+  emit('layout-change', flattenRowsToLayoutItems(nextRows))
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', handleResizeMove)
@@ -225,17 +248,22 @@ function stateOf(widgetId: string): WidgetQueryState {
         />
 
         <!-- Inter-card column width resize divider (desktop editable boards only) -->
-        <button
-          v-if="canEdit && !fullscreen && wIdx < row.widgets.length - 1"
-          type="button"
-          class="dashboard-resize-handle group/handle hidden md:flex"
-          title="拖拽调整左右卡片宽度"
-          aria-label="拖拽调整左右卡片宽度"
-          data-testid="dashboard-resize-handle"
-          @pointerdown="startDividerResize(widget, row.widgets[wIdx + 1], $event)"
-        >
-          <span class="h-10 w-1 rounded-pill bg-transparent transition-colors group-hover/handle:bg-brand" />
-        </button>
+        <Tooltip v-if="canEdit && !fullscreen && wIdx < row.widgets.length - 1">
+          <TooltipTrigger as-child>
+            <button
+              type="button"
+              tabindex="0"
+              class="dashboard-resize-handle group/handle hidden md:flex"
+              aria-label="拖拽或按方向键调整左右卡片宽度"
+              data-testid="dashboard-resize-handle"
+              @pointerdown="startDividerResize(widget, row.widgets[wIdx + 1], $event)"
+              @keydown="handleDividerKeydown(widget, row.widgets[wIdx + 1], $event)"
+            >
+              <span class="h-10 w-1 rounded-pill bg-transparent transition-colors group-hover/handle:bg-brand group-focus-visible/handle:bg-brand" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>拖拽或按方向键调整左右卡片宽度</TooltipContent>
+        </Tooltip>
       </div>
     </div>
   </div>

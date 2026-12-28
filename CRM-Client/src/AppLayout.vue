@@ -78,7 +78,7 @@
                 :aria-label="getActionLabel(action)"
                 @click="action.handler"
               >
-                <component v-if="action.icon" :is="action.icon" class="w-4 h-4 mr-2" aria-hidden="true" />
+                <component v-if="action.icon" :is="action.icon" class="size-icon-sm" aria-hidden="true" />
                 {{ action.label }}
               </Button>
             </div>
@@ -375,11 +375,15 @@ const handleGlobalSearchKeydown = (event: KeyboardEvent): void => {
     globalSearchStore.toggleModal()
     return
   }
-  if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !globalSearchStore.modalOpen) {
+  if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.defaultPrevented && !globalSearchStore.modalOpen) {
+    if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-dashboard-fullscreen]') !== null) {
+      return
+    }
     const target = event.target
     if (
       target instanceof HTMLElement &&
-      (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'))
+      (target.isContentEditable ||
+        target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]') !== null)
     ) {
       return
     }

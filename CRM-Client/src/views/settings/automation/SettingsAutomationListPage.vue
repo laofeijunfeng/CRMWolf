@@ -2,43 +2,42 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import {
-  ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
-  Filter,
-  MoreHorizontal,
-  Pencil,
-  Plug,
-  Plus,
-  Shield,
-  Sparkles,
-  X,
-} from 'lucide-vue-next'
+import { Plug, Plus, Shield, Sparkles, X } from 'lucide-vue-next'
 import automationApi from '@/api/automation'
 import type { AutomationListItem } from '@/schemas/automation'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import { Switch } from '@/components/ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
-  DataViewStatePanel,
+  DataTable,
   ErrorState,
-  InputField,
   LoadingSkeleton,
-  SelectField,
   StatusBadge,
+  TableToolbarButton,
+  TopBarTabs,
+  defineListFields,
 } from '@/components/crmwolf'
+import type {
+  ActionConfig,
+  ListFilterCondition,
+  ListSortCondition,
+  TableRowActionSet,
+} from '@/components/crmwolf'
+import type { ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useSettingsAccess } from '@/composables/useSettingsAccess'
+import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { getSettingsNavigationItem } from '@/settingsNavigation'
+import type { HeaderAction, TabItem } from '@/stores/header'
 import { usePermissionStore } from '@/stores/permissions'
 import { useTeamStore } from '@/stores/team'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
@@ -61,50 +60,118 @@ const canCreate = computed(() => hasAccess.value && permissionStore.hasPermissio
 const canEdit = computed(() => hasAccess.value && permissionStore.hasPermission('automation:edit'))
 const canPublish = computed(() => hasAccess.value && permissionStore.hasPermission('automation:publish'))
 const canManageRoles = computed(() => permissionStore.hasPermission('role:view'))
+const retryingPermissions = computed(() => permissionStore.loadState === 'loading')
+
+const retryPermissions = async (): Promise<void> => {
+  await teamStore.retryPermissionSync()
+}
+
+const activeTab = ref<'assistant' | 'linkage'>('assistant')
+const automationTabs: TabItem[] = [
+  { key: 'assistant', label: '助手型流程' },
+  { key: 'linkage', label: '联动规则' },
+]
 
 const items = ref<AutomationListItem[]>([])
 const loading = ref(false)
 const loadError = ref<FeedbackError | null>(null)
 const actionBusyId = ref<string | null>(null)
 
-const searchQuery = ref('')
-const statusFilter = ref<'all' | 'published' | 'draft' | 'paused'>('all')
-const triggerFilter = ref<'all' | 'schedule' | 'event' | 'manual'>('all')
-const sortBy = ref<'updated' | 'name'>('updated')
+const submittedSearch = ref('')
+const activeFilters = ref<ListFilterCondition[]>([])
+const activeSorts = ref<ListSortCondition[]>([])
 const migrationDismissed = ref(false)
 
 const showMigrationBanner = computed(
   () => route.query['migrated'] === '1' && !migrationDismissed.value,
 )
 
-const STATUS_LABELS: Record<string, string> = {
-  published: '已发布',
-  draft: '草稿',
-  paused: '已暂停',
-}
+const fields: ListFieldDefinition[] = defineListFields([
+  {
+    key: 'name',
+    label: '名称与一句话规则',
+    type: 'text',
+    column: { fixed: 'left', multiline: true },
+    filter: false,
+    filterDisabledReason: '请使用顶部搜索框搜索名称或规则',
+    sort: true,
+  },
+  {
+    key: 'status',
+    label: '状态',
+    type: 'enum',
+    options: [
+      { value: 'published', label: '已发布' },
+      { value: 'draft', label: '草稿' },
+      { value: 'paused', label: '已暂停' },
+    ],
+    column: { width: '110px' },
+    filter: true,
+    sort: false,
+    sortDisabledReason: '状态不支持排序',
+  },
+  {
+    key: 'trigger_kind',
+    label: '触发方式',
+    type: 'enum',
+    options: [
+      { value: 'schedule', label: '定时' },
+      { value: 'event', label: '事件' },
+      { value: 'manual', label: '手动' },
+    ],
+    column: false,
+    filter: true,
+    sort: false,
+    sortDisabledReason: '触发方式不支持排序',
+  },
+  {
+    key: 'last_run',
+    label: '最近一次运行',
+    column: { width: '240px', multiline: true },
+    filter: false,
+    sort: false,
+    filterDisabledReason: '运行摘要不支持筛选',
+    sortDisabledReason: '运行摘要不支持排序',
+  },
+  {
+    key: 'enabled',
+    label: '启用',
+    column: { width: '80px', align: 'center' },
+    filter: false,
+    sort: false,
+    filterDisabledReason: '请使用状态筛选',
+    sortDisabledReason: '启用状态不支持排序',
+  },
+  {
+    key: 'updated_time',
+    label: '更新时间',
+    type: 'date',
+    column: false,
+    filter: false,
+    filterDisabledReason: '当前列表按更新时间排序',
+    sort: true,
+  },
+])
 
-const TRIGGER_LABELS: Record<string, string> = {
-  schedule: '定时',
-  event: '事件',
-  manual: '手动',
+const matchesEnumFilter = (actualValue: string, cond: ListFilterCondition): boolean => {
+  const raw = cond.value
+  const values = Array.isArray(raw) ? raw.map((v) => String(v)) : raw !== undefined && raw !== null && raw !== '' ? [String(raw)] : []
+  if (cond.op === 'is_empty') return actualValue === ''
+  if (cond.op === 'is_not_empty') return actualValue !== ''
+  if (values.length === 0) return true
+  if (cond.op === 'neq' || cond.op === 'not_in') {
+    return !values.includes(actualValue)
+  }
+  return values.includes(actualValue)
 }
-
-const activeFilterChips = computed(() => {
-  const chips: { key: 'status' | 'trigger'; label: string }[] = []
-  if (statusFilter.value !== 'all') {
-    chips.push({ key: 'status', label: `状态 ${STATUS_LABELS[statusFilter.value] ?? statusFilter.value}` })
-  }
-  if (triggerFilter.value !== 'all') {
-    chips.push({ key: 'trigger', label: `触发方式 ${TRIGGER_LABELS[triggerFilter.value] ?? triggerFilter.value}` })
-  }
-  return chips
-})
 
 const filteredItems = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = submittedSearch.value.trim().toLowerCase()
   const list = items.value.filter((item) => {
-    if (statusFilter.value !== 'all' && item.status !== statusFilter.value) return false
-    if (triggerFilter.value !== 'all' && item.trigger_kind !== triggerFilter.value) return false
+    for (const cond of activeFilters.value) {
+      if (cond.field === 'status' && !matchesEnumFilter(item.status, cond)) return false
+      if (cond.field === 'trigger_kind' && !matchesEnumFilter(item.trigger_kind, cond)) return false
+    }
     if (q.length > 0) {
       const hitName = item.name.toLowerCase().includes(q)
       const hitSentence = item.sentence.toLowerCase().includes(q)
@@ -114,7 +181,16 @@ const filteredItems = computed(() => {
     return true
   })
   return [...list].sort((a, b) => {
-    if (sortBy.value === 'name') return a.name.localeCompare(b.name, 'zh-CN')
+    for (const sort of activeSorts.value) {
+      const dir = sort.direction === 'asc' ? 1 : -1
+      if (sort.field === 'name') {
+        const diff = a.name.localeCompare(b.name, 'zh-CN')
+        if (diff !== 0) return diff * dir
+      } else if (sort.field === 'updated_time') {
+        const diff = a.updated_time.localeCompare(b.updated_time)
+        if (diff !== 0) return diff * dir
+      }
+    }
     return b.updated_time.localeCompare(a.updated_time)
   })
 })
@@ -126,15 +202,11 @@ const {
   paginatedItems,
   handlePageChange,
   handlePageSizeChange,
-} = useSettingsPagination(filteredItems, { resetOn: [searchQuery, statusFilter, triggerFilter, sortBy] })
+} = useSettingsPagination(filteredItems, { resetOn: [submittedSearch, activeFilters, activeSorts] })
 
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-
-const pageSizeOptions = [
-  { value: '10', label: '每页 10 条' },
-  { value: '20', label: '每页 20 条' },
-  { value: '50', label: '每页 50 条' },
-]
+const hasActiveQuery = computed(
+  () => submittedSearch.value.trim() !== '' || activeFilters.value.length > 0,
+)
 
 const loadAutomations = async (): Promise<void> => {
   if (!hasAccess.value || teamStore.currentTeam?.id === undefined) return
@@ -157,15 +229,34 @@ watch(
   { immediate: true },
 )
 
-const clearFilter = (key: 'status' | 'trigger'): void => {
-  if (key === 'status') statusFilter.value = 'all'
-  if (key === 'trigger') triggerFilter.value = 'all'
+const handleTabChange = (nextTab: string): void => {
+  activeTab.value = nextTab === 'linkage' ? 'linkage' : 'assistant'
 }
 
-const clearAllFilters = (): void => {
-  statusFilter.value = 'all'
-  triggerFilter.value = 'all'
-  searchQuery.value = ''
+const handleSearchApply = (value: string): void => {
+  submittedSearch.value = value.trim()
+}
+
+const handleSearchClear = (): void => {
+  submittedSearch.value = ''
+}
+
+const handleFilterApply = (next: ListFilterCondition[]): void => {
+  activeFilters.value = next
+}
+
+const handleClearAll = (): void => {
+  activeFilters.value = []
+  activeSorts.value = []
+  submittedSearch.value = ''
+}
+
+const handleSortApply = (next: ListSortCondition[]): void => {
+  activeSorts.value = next
+}
+
+const handleSortReset = (): void => {
+  activeSorts.value = []
 }
 
 const formatShortTime = (iso: string | null | undefined): string => {
@@ -249,21 +340,110 @@ const handleDelete = async (item: AutomationListItem): Promise<void> => {
     actionBusyId.value = null
   }
 }
+
+const asAutomationHandler = (handler: (row: AutomationListItem) => void): ActionConfig['handler'] => {
+  return (row) => {
+    handler(row as AutomationListItem)
+  }
+}
+
+const getRowActions = (row: AutomationListItem): TableRowActionSet => {
+  const busy = actionBusyId.value === row.public_id
+  const isPublishedActive = row.status === 'published' && row.enabled
+  const canResumeDirectly = row.status === 'paused' && !row.has_unpublished_changes
+  return {
+    primaryActions: [],
+    secondaryActions: [
+      {
+        id: 'detail',
+        label: '查看详情与运行记录',
+        visible: true,
+        handler: asAutomationHandler((item) => {
+          void router.push(`/settings/automation/${item.public_id}`)
+        }),
+      },
+      {
+        id: 'edit',
+        label: '编辑',
+        visible: canEdit.value,
+        handler: asAutomationHandler((item) => {
+          void router.push(`/settings/automation/${item.public_id}/edit`)
+        }),
+      },
+      {
+        label: '暂停',
+        visible: canPublish.value && isPublishedActive,
+        disabled: busy,
+        handler: asAutomationHandler((item) => {
+          void handleToggleEnable(item, false)
+        }),
+      },
+      {
+        label: canResumeDirectly ? '重新启用' : '发布',
+        visible: canPublish.value && !isPublishedActive,
+        disabled: busy,
+        handler: asAutomationHandler((item) => {
+          if (item.status === 'paused' && !item.has_unpublished_changes) {
+            void handleToggleEnable(item, true)
+          } else {
+            void handlePublish(item)
+          }
+        }),
+      },
+      {
+        label: '立即试运行',
+        visible: canEdit.value,
+        disabled: busy,
+        handler: asAutomationHandler((item) => {
+          void handleDryRun(item)
+        }),
+      },
+      {
+        id: 'delete',
+        label: '删除',
+        destructive: true,
+        risk: 'destructive',
+        visible: canEdit.value,
+        disabled: busy,
+        handler: asAutomationHandler((item) => {
+          void handleDelete(item)
+        }),
+      },
+    ],
+  }
+}
+
+useTopBarRegistration({
+  actionDeps: [canCreate],
+  actions: (): HeaderAction[] => [{
+    id: 'create-automation',
+    label: '新建自动化',
+    type: 'primary',
+    icon: Plus,
+    visible: canCreate.value,
+    handler: (): void => {
+      void router.push('/settings/automation/new')
+    },
+  }],
+})
 </script>
 
 <template>
-
   <SettingsContent ariaLabel="自动化设置">
-    <div v-if="permissionsPending" class="py-4">
-      <LoadingSkeleton :rows="4" />
-    </div>
-
     <ErrorState
-      v-else-if="permissionsUnavailable"
-      title="权限状态暂不可用"
-      description="暂时无法校验自动化访问权限，请稍后重试。"
-      @retry="teamStore.retryPermissionSync()"
-    />
+      v-if="permissionsUnavailable"
+      variant="error"
+      title="权限信息暂不可用"
+      description="暂时无法确认你的自动化访问权限，请重试权限同步。"
+    >
+      <template #action>
+        <Button type="button" variant="outline" size="sm" :loading="retryingPermissions" @click="retryPermissions">
+          重试权限同步
+        </Button>
+      </template>
+    </ErrorState>
+
+    <LoadingSkeleton v-else-if="permissionsPending" type="table" :rows="6" />
 
     <ErrorState
       v-else-if="!hasAccess"
@@ -273,363 +453,251 @@ const handleDelete = async (item: AutomationListItem): Promise<void> => {
     />
 
     <template v-else>
-      <header class="flex flex-wrap items-start justify-between gap-4">
-        <div class="min-w-0">
-          <h1 class="text-xl font-semibold tracking-tight text-foreground">自动化</h1>
-          <p class="mt-1 text-sm text-muted-foreground">
-            所有「当...就...」的规则都在这里：助手型流程事后判断、写入前由人确认；联动规则条件满足当场生效。
-          </p>
-        </div>
-        <Button
-          v-if="canCreate"
-          class="shrink-0 rounded-full"
-          @click="router.push('/settings/automation/new')"
-        >
-          <Plus class="mr-1.5 size-4" aria-hidden="true" />
-          新建自动化
-        </Button>
-      </header>
-
-      <div
-        v-if="showMigrationBanner"
-        class="flex items-start justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-sm text-foreground shadow-xs"
-      >
-        <div class="flex items-center gap-2">
-          <Sparkles class="size-4 shrink-0 text-primary" aria-hidden="true" />
+      <Alert v-if="showMigrationBanner" variant="info" class="pr-space-8">
+        <Sparkles class="size-4" aria-hidden="true" />
+        <AlertDescription class="flex items-start justify-between gap-space-3">
           <span>原「提醒规则」已升级并迁移至「自动化」；已有定时提醒均已保留并继续按原计划运行。</span>
-        </div>
-        <Button type="button" variant="ghost" size="icon" aria-label="关闭迁移提示" @click="migrationDismissed = true">
-          <X class="size-4" aria-hidden="true" />
-        </Button>
-      </div>
-
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <InputField
-            :model-value="searchQuery"
-            type="search"
-            placeholder="搜索自动化名称或一句话规则"
-            aria-label="搜索自动化名称或一句话规则"
-            class="w-full sm:w-72"
-            @update:model-value="(v) => { searchQuery = String(v) }"
-          />
-          <Popover>
-            <PopoverTrigger as-child>
-              <Button type="button" variant="outline" size="sm">
-                <Filter class="mr-1.5 size-3.5" aria-hidden="true" />
-                筛选
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" class="w-64">
-              <div class="flex flex-col gap-3">
-                <SelectField
-                  :model-value="statusFilter"
-                  label="状态"
-                  :options="[
-                    { value: 'all', label: '全部状态' },
-                    { value: 'published', label: '已发布' },
-                    { value: 'draft', label: '草稿' },
-                    { value: 'paused', label: '已暂停' },
-                  ]"
-                  @update:model-value="(v) => { statusFilter = v as typeof statusFilter }"
-                />
-                <SelectField
-                  :model-value="triggerFilter"
-                  label="触发方式"
-                  :options="[
-                    { value: 'all', label: '全部触发方式' },
-                    { value: 'schedule', label: '定时' },
-                    { value: 'event', label: '事件' },
-                    { value: 'manual', label: '手动' },
-                  ]"
-                  @update:model-value="(v) => { triggerFilter = v as typeof triggerFilter }"
-                />
-              </div>
-            </PopoverContent>
-          </Popover>
-
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            @click="sortBy = sortBy === 'updated' ? 'name' : 'updated'"
+            variant="ghost"
+            size="icon-sm"
+            class="shrink-0"
+            aria-label="关闭提示"
+            @click="migrationDismissed = true"
           >
-            <ArrowUpDown class="mr-1.5 size-3.5" aria-hidden="true" />
-            {{ sortBy === 'updated' ? '最近更新' : '按名称排序' }}
+            <X class="size-4" aria-hidden="true" />
           </Button>
-        </div>
+        </AlertDescription>
+      </Alert>
 
-        <Button
-          v-if="canManageRoles"
-          type="button"
-          variant="outline"
-          size="sm"
-          @click="router.push('/settings/roles')"
-        >
-          <Shield class="mr-1.5 size-3.5" aria-hidden="true" />
-          管理权限
-        </Button>
-      </div>
-
-      <div
-        v-if="activeFilterChips.length > 0"
-        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs"
-      >
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-muted-foreground">已选筛选</span>
-          <Badge
-            v-for="chip in activeFilterChips"
-            :key="chip.key"
-            variant="secondary"
-            class="gap-1"
-          >
-            {{ chip.label }}
-            <button
-              type="button"
-              class="ml-0.5 rounded-full hover:text-foreground"
-              :aria-label="`清除${chip.label}`"
-              @click="clearFilter(chip.key)"
-            >
-              <X class="size-3" aria-hidden="true" />
-            </button>
-          </Badge>
-        </div>
-        <Button type="button" variant="ghost" size="sm" @click="clearAllFilters">
-          清除全部
-        </Button>
-      </div>
-
-      <ErrorState
-        v-if="loadError"
-        :title="loadError.title"
-        :description="loadError.description"
+      <DataTable
+        density="compact"
+        row-key="public_id"
+        :fields="fields"
+        :data="paginatedItems"
+        :loading="loading"
+        :load-error="loadError"
+        :page="page"
+        :page-size="pageSize"
+        :total="total"
+        :content-hidden="activeTab === 'linkage'"
+        height="calc(100vh - 65px)"
+        height-strategy="fill"
+        scroll-mode="contained"
+        compact-pagination
+        empty-title="还没有配置自动化流程"
+        empty-description="从商机停留、回款催收、合同审批通知或周度客户简报模板开始，几分钟即可上线。"
+        filtered-empty-title="没有符合条件的自动化"
+        filtered-empty-description="试试放宽筛选条件或清空搜索关键词。"
+        :empty-reason="hasActiveQuery ? 'filtered' : 'not-created'"
+        :get-row-actions="getRowActions"
+        :filters="activeFilters"
+        :sorts="activeSorts"
+        row-interactive
+        search-enabled
+        :search="submittedSearch"
+        search-placeholder="搜索自动化名称或一句话规则"
+        :search-loading="loading"
+        @update:page="handlePageChange"
+        @update:page-size="handlePageSizeChange"
+        @search-apply="handleSearchApply"
+        @search-clear="handleSearchClear"
+        @filter-apply="handleFilterApply"
+        @clear-filters="handleClearAll"
+        @filter-reset="handleClearAll"
+        @sort-apply="handleSortApply"
+        @sort-reset="handleSortReset"
         @retry="loadAutomations"
-      />
+        @row-click="(row: AutomationListItem) => router.push(`/settings/automation/${row.public_id}`)"
+      >
+        <template #toolbarLeft>
+          <TopBarTabs
+            :tabs="automationTabs"
+            :active-tab="activeTab"
+            :show-custom-menu="false"
+            @update:active-tab="handleTabChange"
+          />
+        </template>
 
-      <LoadingSkeleton v-else-if="loading" :rows="5" />
-
-      <template v-else>
-        <section class="flex flex-col gap-3" aria-label="助手型流程">
-          <div class="hidden grid-cols-[minmax(0,2.4fr)_110px_minmax(0,1.6fr)_80px_190px] items-center gap-4 px-4 text-xs font-medium text-muted-foreground lg:grid">
-            <span>名称与一句话规则</span>
-            <span>状态</span>
-            <span>最近一次运行</span>
-            <span>启用</span>
-            <span class="text-right">操作</span>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-2.5 px-1">
-            <h2 class="text-sm font-semibold text-foreground">助手型流程</h2>
-            <Badge variant="secondary">{{ filteredItems.length }}</Badge>
-            <span class="text-xs text-muted-foreground">事后判断 · 写入前确认</span>
-          </div>
-
-          <DataViewStatePanel
-            v-if="filteredItems.length === 0"
-            state="empty"
-            :empty-title="items.length === 0 ? '还没有配置自动化流程' : '没有符合条件的自动化'"
-            :empty-description="items.length === 0 ? '从商机停留、回款催收、合同审批通知或周度客户简报模板开始，几分钟即可上线。' : '试试放宽筛选条件或清空搜索关键词。'"
+        <template v-if="canManageRoles || canCreate" #tableTools>
+          <TableToolbarButton
+            v-if="canManageRoles"
+            icon-only
+            tooltip="管理自动化权限"
+            aria-label="管理自动化权限"
+            @click="router.push('/settings/roles')"
           >
-            <template #empty-action>
-              <Button v-if="items.length === 0 && canCreate" size="sm" @click="router.push('/settings/automation/new')">
-                <Plus class="mr-1.5 size-4" aria-hidden="true" />
-                从模板新建自动化
-              </Button>
-              <Button v-else-if="items.length > 0" variant="outline" size="sm" @click="clearAllFilters">
-                清除筛选条件
-              </Button>
-            </template>
-          </DataViewStatePanel>
-          <div v-else class="flex flex-col gap-2.5">
-            <article
-              v-for="item in paginatedItems"
-              :key="item.public_id"
-              class="grid grid-cols-1 items-center gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-xs transition-colors hover:border-primary/30 lg:grid-cols-[minmax(0,2.4fr)_110px_minmax(0,1.6fr)_80px_190px] lg:gap-4"
-            >
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <RouterLink
-                    :to="`/settings/automation/${item.public_id}`"
-                    class="truncate text-sm font-semibold text-foreground hover:text-primary hover:underline"
-                  >
-                    {{ item.name }}
-                  </RouterLink>
-                  <Badge v-if="item.has_unpublished_changes && item.current_version > 0" variant="outline">
-                    有未发布修改
-                  </Badge>
-                </div>
-                <p class="mt-1 line-clamp-2 text-xs text-muted-foreground">
-                  {{ item.sentence }}
-                </p>
-                <p v-if="item.pause_reason" class="mt-1 text-xs text-destructive">
-                  暂停原因：{{ item.pause_reason }}
-                </p>
-              </div>
+            <Shield class="size-4" aria-hidden="true" />
+          </TableToolbarButton>
+          <Button
+            v-if="canCreate"
+            type="button"
+            size="sm"
+            class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+            @click="router.push('/settings/automation/new')"
+          >
+            <Plus class="size-3.5" aria-hidden="true" />
+            新建自动化
+          </Button>
+        </template>
 
-              <div>
-                <StatusBadge type="automation" :status="item.status" size="small" />
-              </div>
+        <template v-if="activeTab === 'linkage'" #replacement>
+          <div class="flex flex-1 items-center justify-center p-space-6">
+            <Empty variant="plain">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Plug aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>联动规则将在后续版本提供</EmptyTitle>
+                <EmptyDescription>
+                  所有「当…就…」的系统自带规则会列在这里：团队习惯类的可关可改，事实类的只能查看。
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </div>
+        </template>
 
-              <div class="min-w-0 text-xs">
-                <template v-if="item.last_run">
-                  <div class="text-muted-foreground">
-                    {{ formatShortTime(item.last_run.created_time) }}
-                    <span v-if="item.last_run.elapsed_ms"> · {{ formatElapsed(item.last_run.elapsed_ms) }}</span>
-                  </div>
-                  <div class="mt-1 flex flex-col items-start gap-1">
-                    <div class="max-w-full overflow-hidden" :title="item.last_run.summary_text || undefined">
+        <template #cell-name="{ row }">
+          <div class="data-table-stacked-cell min-w-0">
+            <div class="flex flex-wrap items-center gap-space-2">
+              <RouterLink
+                :to="`/settings/automation/${row.public_id}`"
+                class="truncate text-body font-medium text-brand hover:underline"
+                @click.stop
+              >
+                {{ row.name }}
+              </RouterLink>
+              <Badge
+                v-if="row.has_unpublished_changes && row.current_version > 0"
+                variant="outline"
+                class="font-medium"
+              >
+                有未发布修改
+              </Badge>
+            </div>
+            <p class="mt-space-1 line-clamp-2 text-caption text-muted-foreground">
+              {{ row.sentence }}
+            </p>
+            <p v-if="row.pause_reason" class="mt-space-1 text-caption text-tone-danger">
+              暂停原因：{{ row.pause_reason }}
+            </p>
+          </div>
+        </template>
+
+        <template #cell-status="{ row }">
+          <StatusBadge type="automation" :status="row.status" size="small" />
+        </template>
+
+        <template #cell-last_run="{ row }">
+          <div class="data-table-stacked-cell min-w-0 text-caption">
+            <template v-if="row.last_run">
+              <div class="tabular-nums text-muted-foreground">
+                {{ formatShortTime(row.last_run.created_time) }}
+                <span v-if="row.last_run.elapsed_ms"> · {{ formatElapsed(row.last_run.elapsed_ms) }}</span>
+              </div>
+              <div class="mt-space-1 flex flex-col items-start gap-space-1">
+                <Tooltip v-if="row.last_run.summary_text">
+                  <TooltipTrigger as-child>
+                    <div class="max-w-full overflow-hidden">
                       <StatusBadge
                         type="automationRun"
-                        :status="item.last_run.status"
-                        :label="item.last_run.summary_text || undefined"
+                        :status="row.last_run.status"
+                        :label="row.last_run.summary_text"
                         size="small"
                         class="max-w-full truncate"
                       />
                     </div>
-                    <RouterLink
-                      :to="`/settings/automation/${item.public_id}/runs/${item.last_run.public_id}`"
-                      class="text-primary hover:underline"
-                    >
-                      查看运行详情
-                    </RouterLink>
-                  </div>
-                </template>
-                <template v-else>
-                  <div class="font-medium text-foreground">尚未运行</div>
-                  <div class="mt-0.5 text-muted-foreground">
-                    {{ item.status === 'draft' ? '发布后才开始接收事件' : '等待下一次触发' }}
-                  </div>
-                </template>
-              </div>
-
-              <div class="flex items-center">
-                <Switch
-                  :model-value="item.enabled"
-                  :disabled="!canPublish || item.status === 'draft' || actionBusyId === item.public_id"
-                  :aria-label="`切换启用状态：${item.name}`"
-                  class="!min-h-0 !min-w-0"
-                  @update:model-value="(val) => handleToggleEnable(item, Boolean(val))"
+                  </TooltipTrigger>
+                  <TooltipContent>{{ row.last_run.summary_text }}</TooltipContent>
+                </Tooltip>
+                <StatusBadge
+                  v-else
+                  type="automationRun"
+                  :status="row.last_run.status"
+                  size="small"
                 />
+                <RouterLink
+                  :to="`/settings/automation/${row.public_id}/runs/${row.last_run.public_id}`"
+                  class="font-medium text-brand hover:underline"
+                  @click.stop
+                >
+                  查看运行详情
+                </RouterLink>
               </div>
-
-              <div class="flex items-center justify-start gap-1.5 lg:justify-end">
-                <Button
-                  v-if="canEdit"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  @click="router.push(`/settings/automation/${item.public_id}/edit`)"
-                >
-                  <Pencil class="mr-1 size-3.5" aria-hidden="true" />
-                  编辑
-                </Button>
-
-                <Button
-                  v-if="canPublish && item.status === 'published' && item.enabled"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  :disabled="actionBusyId === item.public_id"
-                  @click="handleToggleEnable(item, false)"
-                >
-                  暂停
-                </Button>
-                <Button
-                  v-else-if="canPublish"
-                  type="button"
-                  size="sm"
-                  class="rounded-full"
-                  :disabled="actionBusyId === item.public_id"
-                  @click="item.status === 'paused' && !item.has_unpublished_changes ? handleToggleEnable(item, true) : handlePublish(item)"
-                >
-                  发布
-                </Button>
-
-                <DropdownMenu>
-                  <DropdownMenuTrigger as-child>
-                    <Button type="button" variant="ghost" size="icon" :aria-label="`更多操作：${item.name}`">
-                      <MoreHorizontal class="size-4" aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem @click="router.push(`/settings/automation/${item.public_id}`)">
-                      查看详情与运行记录
-                    </DropdownMenuItem>
-                    <DropdownMenuItem v-if="canEdit" @click="handleDryRun(item)">
-                      立即试运行
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator v-if="canEdit" />
-                    <DropdownMenuItem v-if="canEdit" class="text-destructive" @click="handleDelete(item)">
-                      删除
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+            </template>
+            <template v-else>
+              <div class="font-medium text-foreground">尚未运行</div>
+              <div class="mt-space-1 text-muted-foreground">
+                {{ row.status === 'draft' ? '发布后才开始接收事件' : '等待下一次触发' }}
               </div>
-            </article>
+            </template>
           </div>
-        </section>
+        </template>
 
-        <section class="mt-2 flex flex-col gap-3" aria-label="联动规则">
-          <div class="flex flex-wrap items-center gap-2.5 px-1">
-            <h2 class="text-sm font-semibold text-foreground">联动规则</h2>
-            <span class="text-xs text-muted-foreground">条件满足 · 当场生效</span>
-            <Badge variant="secondary">后续版本提供</Badge>
-          </div>
-
-          <div class="flex items-center gap-4 rounded-xl border border-border bg-muted/35 p-4">
-            <div class="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
-              <Plug class="size-5" aria-hidden="true" />
-            </div>
-            <div class="min-w-0">
-              <div class="text-sm font-medium text-foreground">联动规则将在后续版本提供</div>
-              <p class="mt-0.5 text-xs text-muted-foreground">
-                系统自带的规则会列在这里：团队习惯类的可关可改，事实类的只能查看。
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <footer
-          v-if="total > 0"
-          class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground"
-        >
-          <div class="flex items-center gap-3">
-            <span>共 {{ total }} 条自动化</span>
-            <SelectField
-              :model-value="String(pageSize)"
-              :options="pageSizeOptions"
-              aria-label="每页显示条数"
-              class="w-32"
-              @update:model-value="(val) => handlePageSizeChange(Number(val))"
+        <template #cell-enabled="{ row }">
+          <div class="inline-flex items-center justify-center" @click.stop>
+            <Switch
+              size="sm"
+              :model-value="row.enabled"
+              :disabled="!canPublish || row.status === 'draft' || actionBusyId === row.public_id"
+              :aria-label="`切换启用状态：${row.name}`"
+              @update:model-value="(val) => handleToggleEnable(row, Boolean(val))"
             />
           </div>
-          <div class="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              :disabled="page <= 1"
-              aria-label="上一页"
-              @click="handlePageChange(page - 1)"
+        </template>
+
+        <template #mobile-card="{ row }">
+          <div class="flex items-start justify-between gap-space-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-space-2">
+                <RouterLink
+                  :to="`/settings/automation/${row.public_id}`"
+                  class="inline-flex items-center truncate text-body font-medium text-brand hover:underline"
+                  @click.stop
+                >
+                  {{ row.name }}
+                </RouterLink>
+                <StatusBadge type="automation" :status="row.status" size="small" />
+              </div>
+              <p class="mt-space-1 line-clamp-2 text-caption text-muted-foreground">
+                {{ row.sentence }}
+              </p>
+              <p v-if="row.pause_reason" class="mt-space-1 text-caption text-tone-danger">
+                暂停原因：{{ row.pause_reason }}
+              </p>
+            </div>
+            <div
+              class="flex min-h-touch-target min-w-touch-target shrink-0 items-center justify-center"
+              @click.stop
             >
-              <ChevronLeft class="size-4" aria-hidden="true" />
-            </Button>
-            <span class="inline-flex size-8 items-center justify-center rounded-md bg-primary text-xs font-medium text-primary-foreground">
-              {{ page }}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              :disabled="page >= totalPages"
-              aria-label="下一页"
-              @click="handlePageChange(page + 1)"
-            >
-              <ChevronRight class="size-4" aria-hidden="true" />
-            </Button>
+              <Switch
+                :model-value="row.enabled"
+                :disabled="!canPublish || row.status === 'draft' || actionBusyId === row.public_id"
+                :aria-label="`切换启用状态：${row.name}`"
+                @update:model-value="(val) => handleToggleEnable(row, Boolean(val))"
+              />
+            </div>
           </div>
-        </footer>
-      </template>
+
+          <div class="mt-space-2 flex flex-wrap items-center justify-between gap-space-2 text-caption text-muted-foreground">
+            <template v-if="row.last_run">
+              <span class="tabular-nums">
+                最近运行：{{ formatShortTime(row.last_run.created_time) }}
+              </span>
+              <RouterLink
+                :to="`/settings/automation/${row.public_id}/runs/${row.last_run.public_id}`"
+                class="font-medium text-brand hover:underline"
+                @click.stop
+              >
+                查看运行详情
+              </RouterLink>
+            </template>
+            <span v-else>
+              {{ row.status === 'draft' ? '发布后才开始接收事件' : '等待下一次触发' }}
+            </span>
+          </div>
+        </template>
+      </DataTable>
     </template>
   </SettingsContent>
 </template>

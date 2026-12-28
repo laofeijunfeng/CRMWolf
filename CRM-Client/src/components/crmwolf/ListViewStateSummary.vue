@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<{
   applying?: boolean
   applyError?: FeedbackError | null
   saveViewEnabled?: boolean
+  saveViewLabel?: string
   saveViewLoading?: boolean
   showSorts?: boolean
   showHiddenColumns?: boolean
@@ -30,6 +31,7 @@ const props = withDefaults(defineProps<{
   applying: false,
   applyError: null,
   saveViewEnabled: false,
+  saveViewLabel: '另存为视图',
   saveViewLoading: false,
   showSorts: false,
   showHiddenColumns: false,
@@ -387,7 +389,7 @@ onBeforeUnmount(() => {
           data-testid="list-summary-save-view"
           @click="emit('save-view')"
         >
-          另存为视图
+          {{ props.saveViewLabel }}
         </Button>
       </div>
     </div>

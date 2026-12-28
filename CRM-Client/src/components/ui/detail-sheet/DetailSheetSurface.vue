@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Sheet, SheetTitle } from '@/components/ui/sheet'
-import { DetailSheetContent } from '@/components/ui/detail-sheet'
+import DetailSheetContent from './DetailSheetContent.vue'
 
 withDefaults(defineProps<{
   open: boolean

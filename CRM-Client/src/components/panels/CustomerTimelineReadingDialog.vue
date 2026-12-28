@@ -11,6 +11,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import { getActivityPrimaryContent, getText } from '@/utils/activityPrimaryContent'
@@ -68,7 +69,15 @@ const meta = computed(() => {
         <DialogHeader class="timeline-reading-dialog__header">
           <div class="timeline-reading-dialog__pills">
             <CustomerTimelinePill v-if="typePill !== null" :label="typePill.label" :tone="typePill.tone" />
-            <span v-if="scoreBadge !== null" class="timeline-reading-dialog__score" :title="scoreBadge.hint">
+            <Tooltip v-if="scoreBadge !== null && scoreBadge.hint">
+              <TooltipTrigger as-child>
+                <span class="timeline-reading-dialog__score" tabindex="0">
+                  <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{{ scoreBadge.hint }}</TooltipContent>
+            </Tooltip>
+            <span v-else-if="scoreBadge !== null" class="timeline-reading-dialog__score">
               <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
             </span>
             <CustomerTimelinePill

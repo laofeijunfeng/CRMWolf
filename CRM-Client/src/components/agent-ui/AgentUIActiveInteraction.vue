@@ -55,7 +55,7 @@ const {
 <template>
   <section
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
+    class="agent-ui-interaction grid min-w-0 gap-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
@@ -166,6 +166,7 @@ const {
             type="button"
             variant="outline"
             size="sm"
+            class="max-[767px]:min-h-touch-target"
             :disabled="disabled === true || locked === true || submitting"
             @click="retryNoticeChoice"
           >

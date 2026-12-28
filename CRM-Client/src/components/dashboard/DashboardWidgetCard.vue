@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
+  AlertCircle,
   Copy,
   Download,
-  FileSpreadsheet,
   GripVertical,
+  Inbox,
   Lock,
   Maximize2,
   MoreHorizontal,
   Pencil,
-  RefreshCw,
+  SearchX,
   Trash2,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
@@ -26,6 +27,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import DashboardChartRenderer from './DashboardChartRenderer.vue'
+import { getDashboardSeriesColor } from './dashboardPalette'
 import type {
   ChartDrilldownPayload,
   DashboardQueryResponse,
@@ -71,16 +73,27 @@ const emit = defineEmits<{
 
 const cardRootRef = ref<HTMLElement | null>(null)
 const isKpi = computed<boolean>(() => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi')
+const showSkeleton = ref<boolean>(false)
+let skeletonTimer: number | undefined
 
-const SERIES_PALETTE = [
-  'hsl(var(--brand-indicator))',
-  'hsl(var(--status-info-indicator))',
-  'hsl(var(--muted-foreground))',
-  'hsl(var(--status-success-indicator))',
-  'hsl(var(--status-warning-indicator))',
-  'hsl(var(--status-danger-indicator))',
-] as const
+watch(
+  () => props.loading && props.data === null,
+  (pending) => {
+    window.clearTimeout(skeletonTimer)
+    if (!pending) {
+      showSkeleton.value = false
+      return
+    }
+    skeletonTimer = window.setTimeout(() => {
+      showSkeleton.value = true
+    }, 280)
+  },
+  { immediate: true },
+)
 
+onBeforeUnmount(() => {
+  window.clearTimeout(skeletonTimer)
+})
 const legendItems = computed(() => {
   const d = props.data
   if (d === null || d.status !== 'ok') return []
@@ -97,7 +110,7 @@ const legendItems = computed(() => {
   const items = d.series.map((s, idx) => ({
     key: s.key,
     label: showPreviousLegend && s.key === '__single__' ? '本期' : s.label,
-    color: SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))',
+    color: getDashboardSeriesColor(idx),
     dashed: false,
   }))
   if (showPreviousLegend) {
@@ -187,27 +200,33 @@ function handleDragStart(event: DragEvent): void {
       @dragend="emit('drag-end')"
     >
       <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-space-3 gap-y-space-1">
-        <span
-          v-if="canEdit && !fullscreen"
-          class="hidden text-muted-foreground/60 transition-opacity group-hover/card:text-muted-foreground md:inline-flex"
-          title="拖拽标题栏调整位置"
-          aria-hidden="true"
-        >
-          <GripVertical class="h-3.5 w-3.5" />
-        </span>
+        <Tooltip v-if="canEdit && !fullscreen">
+          <TooltipTrigger as-child>
+            <span
+              class="hidden text-muted-foreground/60 transition-opacity group-hover/card:text-muted-foreground md:inline-flex"
+              aria-hidden="true"
+            >
+              <GripVertical class="h-3.5 w-3.5" />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>拖拽标题栏调整位置</TooltipContent>
+        </Tooltip>
 
-        <h3
-          class="m-0 truncate font-medium"
-          :class="[
-            isKpi ? 'text-caption text-muted-foreground' : 'text-body-strong font-semibold text-foreground',
-            fullscreen ? 'cursor-pointer hover:text-brand' : '',
-          ]"
-          :title="fullscreen ? '点击单图放大演示' : widget.title"
-          @click="handleTitleClick"
-        >
-          {{ widget.title }}
-        </h3>
-
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <h3
+              class="m-0 truncate font-medium"
+              :class="[
+                isKpi ? 'text-caption text-muted-foreground' : 'text-body-strong font-semibold text-foreground',
+                fullscreen ? 'cursor-pointer hover:text-brand' : '',
+              ]"
+              @click="handleTitleClick"
+            >
+              {{ widget.title }}
+            </h3>
+          </TooltipTrigger>
+          <TooltipContent>{{ fullscreen ? '点击单图放大演示' : widget.title }}</TooltipContent>
+        </Tooltip>
         <!-- Inline legend (matches Design PNG 1) -->
         <div
           v-if="legendItems.length > 0 || targetLegendText !== null"
@@ -255,6 +274,7 @@ function handleDragStart(event: DragEvent): void {
               : 'tone-surface'
           "
           :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
+          role="status"
           data-testid="widget-header-badge"
         >
           <span
@@ -285,43 +305,47 @@ function handleDragStart(event: DragEvent): void {
           <TooltipContent>该对象已按全局所选关联产品过滤命中记录</TooltipContent>
         </Tooltip>
 
-        <Button
-          v-if="fullscreen"
-          type="button"
-          variant="ghost"
-          size="icon"
-          class="h-control-sm w-7 text-muted-foreground hover:text-foreground"
-          aria-label="放大此图表"
-          @click="emit('zoom', widget)"
-        >
-          <Maximize2 class="h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
+        <Tooltip v-if="fullscreen">
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              class="text-muted-foreground hover:text-foreground"
+              aria-label="放大此图表"
+              @click="emit('zoom', widget)"
+            >
+              <Maximize2 class="size-icon-xs" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>放大此图表</TooltipContent>
+        </Tooltip>
 
         <DropdownMenu v-if="!fullscreen">
           <DropdownMenuTrigger as-child>
             <Button
               type="button"
               variant="ghost"
-              size="icon"
-              class="h-control-sm w-7 text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/card:opacity-100"
+              size="icon-sm"
+              class="text-muted-foreground opacity-80 transition-opacity hover:text-foreground group-hover/card:opacity-100 focus-visible:opacity-100"
               :aria-label="`${widget.title} 更多操作`"
               data-testid="widget-card-menu-btn"
             >
-              <MoreHorizontal class="h-4 w-4" aria-hidden="true" />
+              <MoreHorizontal class="size-icon-sm" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" class="min-w-menu">
             <DropdownMenuItem v-if="canEdit" @select="emit('edit', widget)">
-              <Pencil class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+              <Pencil class="size-icon-xs" aria-hidden="true" />
               编辑配置
             </DropdownMenuItem>
             <DropdownMenuItem v-if="canEdit" @select="emit('copy-current', widget)">
-              <Copy class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+              <Copy class="size-icon-xs" aria-hidden="true" />
               复制到本看板
             </DropdownMenuItem>
             <DropdownMenuSub v-if="(otherEditableBoards ?? []).length > 0">
               <DropdownMenuSubTrigger>
-                <Copy class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+                <Copy class="size-icon-xs" aria-hidden="true" />
                 复制到其他看板
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
@@ -339,20 +363,20 @@ function handleDragStart(event: DragEvent): void {
               :disabled="data === null || data.status !== 'ok' || data.summary_rows.length === 0"
               @select="handleExportCsv"
             >
-              <FileSpreadsheet class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+              <Download class="size-icon-xs" aria-hidden="true" />
               导出汇总 CSV
             </DropdownMenuItem>
             <DropdownMenuItem
               :disabled="data === null || data.status !== 'ok'"
               @select="handleExportPng"
             >
-              <Download class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+              <Download class="size-icon-xs" aria-hidden="true" />
               下载图片 PNG
             </DropdownMenuItem>
             <template v-if="canEdit">
               <DropdownMenuSeparator />
-              <DropdownMenuItem class="text-destructive focus:text-destructive" @select="emit('delete', widget)">
-                <Trash2 class="mr-space-2 h-3.5 w-3.5" aria-hidden="true" />
+              <DropdownMenuItem class="text-tone-danger focus:text-tone-danger" @select="emit('delete', widget)">
+                <Trash2 class="size-icon-xs" aria-hidden="true" />
                 删除卡片
               </DropdownMenuItem>
             </template>
@@ -363,25 +387,29 @@ function handleDragStart(event: DragEvent): void {
 
     <!-- Card Body States -->
     <div class="min-h-0 flex-1" data-dashboard-chart-body>
-      <!-- Loading skeleton -->
-      <div v-if="loading && data === null" class="flex flex-col gap-space-3 py-space-2">
-        <template v-if="isKpi">
-          <Skeleton class="h-8 w-28" />
-          <Skeleton class="h-4 w-full" />
+      <!-- Loading skeleton (280ms delay to avoid flash on fast queries) -->
+      <div v-if="loading && data === null" class="flex flex-col gap-space-3 py-space-2" aria-busy="true">
+        <template v-if="showSkeleton">
+          <template v-if="isKpi">
+            <Skeleton class="h-8 w-28" />
+            <Skeleton class="h-4 w-full" />
+          </template>
+          <template v-else>
+            <Skeleton class="h-44 w-full rounded-lg" />
+          </template>
         </template>
-        <template v-else>
-          <Skeleton class="h-44 w-full rounded-lg" />
-        </template>
+        <div v-else :class="isKpi ? 'h-16' : 'h-44'" />
       </div>
 
       <!-- Request Error -->
       <div
         v-else-if="error !== null"
         class="flex h-full min-h-24 flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-4 text-center"
+        role="alert"
       >
+        <AlertCircle class="size-icon-sm text-tone-danger" aria-hidden="true" />
         <p class="m-0 text-caption text-muted-foreground">{{ error }}</p>
         <Button type="button" variant="outline" size="sm" @click="emit('retry', widget)">
-          <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
           重试
         </Button>
       </div>
@@ -406,6 +434,7 @@ function handleDragStart(event: DragEvent): void {
         v-else-if="data !== null && data.status === 'filtered_empty'"
         class="flex h-full min-h-24 flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-4 text-center"
       >
+        <SearchX class="size-icon-sm text-muted-foreground" aria-hidden="true" />
         <p class="m-0 text-caption text-muted-foreground">当前筛选条件下暂无匹配数据</p>
         <Button
           v-if="hasGlobalFilters"
@@ -423,9 +452,9 @@ function handleDragStart(event: DragEvent): void {
         v-else-if="data === null || data.status === 'empty'"
         class="flex h-full min-h-24 flex-col items-center justify-center gap-space-1 rounded-lg bg-surface-inset px-space-4 py-space-4 text-center"
       >
+        <Inbox class="size-icon-sm text-muted-foreground" aria-hidden="true" />
         <p class="m-0 text-caption text-muted-foreground">暂无数据</p>
       </div>
-
       <!-- OK: Render Chart -->
       <DashboardChartRenderer
         v-else

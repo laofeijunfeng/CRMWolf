@@ -19,7 +19,7 @@ const chipText = (item: AnalysisContextChip): string => (
 <template>
   <div
     v-if="items.length > 0"
-    class="flex flex-wrap items-center gap-space-1.5 text-caption text-muted-foreground"
+    class="flex flex-wrap items-center gap-space-2 text-caption text-muted-foreground"
     role="region"
     :aria-label="subject ? `${subject} 分析条件` : '分析条件'"
     data-agent-ui-analysis-context
@@ -30,8 +30,9 @@ const chipText = (item: AnalysisContextChip): string => (
       :key="`${item.target}:${item.key}`"
       class="inline-flex max-w-full items-center rounded-pill border px-2 py-0.5 text-caption font-medium"
       :class="item.origin === 'current'
-        ? 'border-brand/20 bg-brand/10 text-brand'
+        ? 'tone-surface border-transparent'
         : 'border-hairline bg-muted/60 text-muted-foreground'"
+      :data-tone="item.origin === 'current' ? 'brand' : undefined"
       :data-origin="item.origin"
       data-analysis-context-chip
     >

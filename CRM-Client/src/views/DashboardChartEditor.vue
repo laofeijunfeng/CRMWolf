@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, BookmarkPlus, Download, FileSpreadsheet, Lock } from 'lucide-vue-next'
+import { ArrowLeft, BookmarkPlus, Download, Inbox } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState, SegmentedChoiceControl } from '@/components/crmwolf'
 import DashboardChartConfigPanel from '@/components/dashboard/DashboardChartConfigPanel.vue'
 import DashboardChartRenderer from '@/components/dashboard/DashboardChartRenderer.vue'
 import DashboardEditorTitleInput from '@/components/dashboard/DashboardEditorTitleInput.vue'
 import DashboardSaveTemplateDialog from '@/components/dashboard/DashboardSaveTemplateDialog.vue'
 import DashboardTemplateGalleryModal from '@/components/dashboard/DashboardTemplateGalleryModal.vue'
+import { getDashboardSeriesColor } from '@/components/dashboard/dashboardPalette'
 import { dashboardApi } from '@/api/dashboard'
 import type {
   ChartTemplateItemResponse,
@@ -68,7 +77,9 @@ const hasUnsavedAiDraft = ref<boolean>(false)
 const initialSnapshot = ref<string>('')
 const initializing = ref<boolean>(true)
 const saving = ref<boolean>(false)
+const titleInvalid = ref<boolean>(false)
 const previewLoading = ref<boolean>(false)
+const showPreviewSkeleton = ref<boolean>(false)
 const previewError = ref<string | null>(null)
 const previewData = ref<DashboardQueryResponse | null>(null)
 const highlightedBucketKey = ref<string | null>(null)
@@ -77,6 +88,7 @@ const swapModalOpen = ref<boolean>(false)
 const saveTemplateOpen = ref<boolean>(false)
 
 let queryDebounceTimer: number | undefined
+let previewSkeletonTimer: number | undefined
 let previewAbort: AbortController | null = null
 let skipNextPreviewWatch = false
 const currentSnapshot = computed<string>(() =>
@@ -116,14 +128,25 @@ const TIME_GRAIN_OPTIONS: { value: DashboardTimeGrain; label: string }[] = [
   { value: 'quarter', label: '按季' },
 ]
 
-const SERIES_PALETTE = [
-  'hsl(var(--brand-indicator))',
-  'hsl(var(--status-info-indicator))',
-  'hsl(var(--muted-foreground))',
-  'hsl(var(--status-success-indicator))',
-  'hsl(var(--status-warning-indicator))',
-  'hsl(var(--status-danger-indicator))',
-] as const
+watch(title, () => {
+  if (titleInvalid.value && title.value.trim() !== '') {
+    titleInvalid.value = false
+  }
+})
+
+watch(
+  () => previewLoading.value && previewData.value === null,
+  (pending) => {
+    window.clearTimeout(previewSkeletonTimer)
+    if (!pending) {
+      showPreviewSkeleton.value = false
+      return
+    }
+    previewSkeletonTimer = window.setTimeout(() => {
+      showPreviewSkeleton.value = true
+    }, 280)
+  },
+)
 
 const previewLegend = computed(() => {
   const d = previewData.value
@@ -138,7 +161,7 @@ const previewLegend = computed(() => {
   const list = d.series.map((s, idx) => ({
     key: s.key,
     label: hasCompare && s.key === '__single__' ? '本期' : s.label,
-    color: SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))',
+    color: getDashboardSeriesColor(idx),
     dashed: false,
   }))
   if (hasCompare) {
@@ -294,6 +317,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(queryDebounceTimer)
+  window.clearTimeout(previewSkeletonTimer)
   if (previewAbort !== null) {
     previewAbort.abort()
   }
@@ -333,6 +357,7 @@ function handleBack(): void {
 async function handleSave(): Promise<void> {
   const trimmed = title.value.trim()
   if (trimmed === '') {
+    titleInvalid.value = true
     toast.warning('请输入图表标题')
     return
   }
@@ -399,25 +424,25 @@ function handleExportSummaryCsv(): void {
 
 <template>
   <div
-    class="flex min-h-screen flex-col gap-space-4 bg-background p-[var(--page-padding)]"
+    class="flex min-h-0 flex-col gap-space-4 p-[var(--page-padding)]"
     data-testid="dashboard-chart-editor-page"
   >
-    <!-- Top Editor Bar (matches Design PNG 3) -->
+    <!-- Top Editor Bar -->
     <header class="flex flex-wrap items-center justify-between gap-space-3">
       <div class="flex min-w-0 flex-1 items-center gap-space-3">
         <Button
           type="button"
           variant="outline"
           size="sm"
-          class="h-control-lg shrink-0 rounded-pill border-hairline bg-card px-control-lg shadow-none hover:bg-wash-hover"
+          class="shrink-0 border-hairline bg-card shadow-none hover:bg-wash-hover"
           data-testid="chart-editor-back-btn"
           @click="handleBack"
         >
-          <ArrowLeft class="mr-1.5 h-4 w-4" aria-hidden="true" />
+          <ArrowLeft class="size-icon-xs" aria-hidden="true" />
           {{ boardName }}
         </Button>
 
-        <DashboardEditorTitleInput v-model="title" />
+        <DashboardEditorTitleInput v-model="title" :invalid="titleInvalid" />
       </div>
 
       <div class="flex shrink-0 flex-wrap items-center gap-space-2">
@@ -425,11 +450,11 @@ function handleExportSummaryCsv(): void {
           type="button"
           variant="outline"
           size="sm"
-          class="h-control-lg rounded-pill border-hairline bg-card px-control-lg shadow-none hover:bg-wash-hover"
+          class="border-hairline bg-card shadow-none hover:bg-wash-hover"
           data-testid="chart-editor-save-template-btn"
           @click="saveTemplateOpen = true"
         >
-          <BookmarkPlus class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          <BookmarkPlus class="size-icon-xs" aria-hidden="true" />
           另存为模板
         </Button>
 
@@ -437,19 +462,19 @@ function handleExportSummaryCsv(): void {
           type="button"
           variant="outline"
           size="sm"
-          class="h-control-lg rounded-pill border-hairline bg-card px-control-lg shadow-none hover:bg-wash-hover"
+          class="border-hairline bg-card shadow-none hover:bg-wash-hover"
           :disabled="previewData === null || previewData.status !== 'ok'"
           data-testid="chart-editor-download-png-btn"
           @click="handleDownloadPng"
         >
-          <Download class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          <Download class="size-icon-xs" aria-hidden="true" />
           下载 PNG
         </Button>
 
         <Button
           type="button"
           size="sm"
-          class="h-control-lg rounded-pill px-space-6 font-medium"
+          class="h-control-sm gap-space-1 px-space-4 text-caption font-medium shadow-1"
           :disabled="saving || initializing"
           data-testid="chart-editor-save-btn"
           @click="handleSave"
@@ -460,8 +485,7 @@ function handleExportSummaryCsv(): void {
     </header>
 
     <!-- Main 2-column workspace: Left Preview + Summary Table | Right Progressive Config -->
-    <div class="grid min-h-0 flex-1 grid-cols-1 items-start gap-space-4 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <!-- Left Column -->
+    <div class="grid min-h-0 flex-1 grid-cols-1 items-start gap-space-4 md:grid-cols-[minmax(0,1fr)_340px]">
       <div class="flex min-w-0 flex-col gap-space-4">
         <!-- Live Chart Preview Card -->
         <section
@@ -512,8 +536,9 @@ function handleExportSummaryCsv(): void {
             <div class="flex shrink-0 items-center gap-space-2">
               <span
                 v-if="previewData?.header_badge"
-                class="tone-surface inline-flex items-center gap-1.5 rounded-pill px-2.5 py-0.5 text-caption font-medium"
+                class="tone-surface inline-flex items-center gap-1.5 rounded-pill px-space-2 py-0.5 text-caption font-medium"
                 :data-tone="previewData.header_badge.tone"
+                role="status"
                 data-testid="chart-editor-header-badge"
               >
                 <span
@@ -524,58 +549,54 @@ function handleExportSummaryCsv(): void {
                 {{ previewData.header_badge.label }}
               </span>
 
-              <!-- 按周 / 按月 / 按季 quick switcher (matches Design PNG 3) -->
-              <div
+              <!-- 按周 / 按月 / 按季 quick switcher -->
+              <SegmentedChoiceControl
                 v-if="isPrimaryTemporal && config.chart_type !== 'kpi'"
-                class="inline-flex rounded-pill bg-[var(--surface-segmented)] p-0.5"
-                role="group"
+                :model-value="config.time_grain ?? 'month'"
+                :options="TIME_GRAIN_OPTIONS"
                 aria-label="时间粒度切换"
-              >
-                <button
-                  v-for="opt in TIME_GRAIN_OPTIONS"
-                  :key="opt.value"
-                  type="button"
-                  class="h-control-sm rounded-pill px-space-3 text-caption font-medium transition-all"
-                  :class="
-                    (config.time_grain ?? 'month') === opt.value
-                      ? 'bg-card text-foreground shadow-1'
-                      : 'text-muted-foreground hover:text-foreground'
-                  "
-                  @click="handleTimeGrainChange(opt.value)"
-                >
-                  {{ opt.label }}
-                </button>
-              </div>
+                @update:model-value="handleTimeGrainChange($event as DashboardTimeGrain)"
+              />
             </div>
           </div>
 
           <div class="min-h-64" data-dashboard-chart-body>
-            <Skeleton v-if="previewLoading && previewData === null" class="h-72 w-full rounded-lg" />
+            <div v-if="previewLoading && previewData === null" class="h-72" aria-busy="true">
+              <Skeleton v-if="showPreviewSkeleton" class="h-full w-full rounded-lg" />
+            </div>
 
-            <div
+            <ErrorState
               v-else-if="previewError !== null"
-              class="flex h-64 flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset text-center"
+              title="预览加载失败"
+              :description="previewError"
             >
-              <p class="m-0 text-body text-muted-foreground">{{ previewError }}</p>
-              <Button type="button" variant="outline" size="sm" @click="runPreviewQuery">重试</Button>
-            </div>
+              <template #action>
+                <Button type="button" variant="outline" size="sm" @click="runPreviewQuery">
+                  重试
+                </Button>
+              </template>
+            </ErrorState>
 
-            <div
+            <ErrorState
               v-else-if="previewData !== null && previewData.status === 'permission_denied'"
-              class="flex h-64 flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset text-center"
-            >
-              <Lock class="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-              <p class="m-0 text-body text-muted-foreground">
-                {{ previewData.permission_message ?? '暂无当前对象的数据查看权限' }}
-              </p>
-            </div>
+              variant="forbidden"
+              title="暂无查看权限"
+              :description="previewData.permission_message ?? '暂无当前对象的数据查看权限'"
+            />
 
-            <div
+            <Empty
               v-else-if="previewData === null || previewData.status === 'empty' || previewData.status === 'filtered_empty'"
-              class="flex h-64 items-center justify-center rounded-lg bg-surface-inset text-body text-muted-foreground"
+              density="compact"
+              class="h-64 bg-surface-inset"
             >
-              当前配置与筛选条件下暂无数据
-            </div>
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Inbox aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>暂无数据</EmptyTitle>
+                <EmptyDescription>当前配置与筛选条件下暂无数据</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
 
             <DashboardChartRenderer
               v-else
@@ -601,22 +622,39 @@ function handleExportSummaryCsv(): void {
               type="button"
               variant="outline"
               size="sm"
-              class="h-control rounded-pill border-hairline bg-card px-control-lg text-caption shadow-none hover:bg-wash-hover"
+              class="border-hairline bg-card shadow-none hover:bg-wash-hover"
               :disabled="previewData === null || previewData.summary_rows.length === 0"
               data-testid="chart-editor-export-csv-btn"
               @click="handleExportSummaryCsv"
             >
-              <FileSpreadsheet class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              <Download class="size-icon-xs" aria-hidden="true" />
               导出 CSV
             </Button>
           </div>
 
-          <div
-            v-if="previewData === null || previewData.summary_rows.length === 0"
-            class="py-space-6 text-center text-caption text-muted-foreground"
+          <ErrorState
+            v-if="previewError !== null"
+            title="汇总数据加载失败"
+            :description="previewError"
           >
-            暂无可展示的汇总行
-          </div>
+            <template #action>
+              <Button type="button" variant="outline" size="sm" @click="runPreviewQuery">
+                重试
+              </Button>
+            </template>
+          </ErrorState>
+
+          <Empty
+            v-else-if="previewData === null || previewData.summary_rows.length === 0"
+            density="compact"
+          >
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Inbox aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>暂无可展示的汇总行</EmptyTitle>
+            </EmptyHeader>
+          </Empty>
 
           <div v-else class="overflow-x-auto">
             <table class="w-full border-collapse text-body">
@@ -637,7 +675,7 @@ function handleExportSummaryCsv(): void {
                   v-for="row in previewData.summary_rows"
                   :key="row.bucket_key"
                   class="border-b border-hairline transition-colors last:border-b-0"
-                  :class="highlightedBucketKey === row.bucket_key ? 'bg-brand/10' : 'hover:bg-wash-hover'"
+                  :class="highlightedBucketKey === row.bucket_key ? 'bg-wash-selected' : 'hover:bg-wash-hover'"
                   @mouseenter="highlightedBucketKey = row.bucket_key"
                   @mouseleave="highlightedBucketKey = null"
                 >

@@ -124,9 +124,20 @@ withDefaults(defineProps<Props>(), {
       color var(--duration-base) var(--ease-standard),
       opacity var(--duration-base) var(--ease-standard);
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
       background: var(--wash-hover);
       color: hsl(var(--foreground));
+    }
+
+    &:focus-visible {
+      outline: 2px solid hsl(var(--ring) / 0.5);
+      outline-offset: 2px;
+    }
+
+    &:disabled {
+      cursor: not-allowed;
+      pointer-events: none;
     }
   }
 }
@@ -136,6 +147,11 @@ withDefaults(defineProps<Props>(), {
 .env-row:focus-within .env-row__acts :deep(button),
 .env-row:focus-within .env-row__acts :deep(a) {
   opacity: 1;
+}
+
+.env-row:hover .env-row__acts :deep(button:disabled),
+.env-row:focus-within .env-row__acts :deep(button:disabled) {
+  opacity: var(--disabled-opacity);
 }
 
 @media (hover: none) {
@@ -148,6 +164,10 @@ withDefaults(defineProps<Props>(), {
   .env-row__acts :deep(button),
   .env-row__acts :deep(a) {
     opacity: 1;
+  }
+
+  .env-row__acts :deep(button:disabled) {
+    opacity: var(--disabled-opacity);
   }
 }
 </style>

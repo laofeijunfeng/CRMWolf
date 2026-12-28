@@ -23,7 +23,7 @@ const {
   <section
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-sm:min-h-touch-target items-center justify-between gap-space-2 overflow-hidden px-space-4 py-space-2 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card shadow-1'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
     :data-state="readonly ? 'readonly' : undefined"
     :aria-labelledby="`${block.id}-prompt`"
   >

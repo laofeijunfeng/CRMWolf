@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
-  FileSpreadsheet,
   Info,
-  RefreshCw,
+  Table2,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -206,8 +205,11 @@ watch(
   [(): boolean => props.open, (): DrilldownContext | null => props.context],
   ([isOpen]) => {
     if (isOpen) {
-      page.value = 1
       selectedRow.value = null
+      if (page.value !== 1) {
+        page.value = 1
+        return
+      }
       void fetchDrilldown()
     } else {
       selectedRow.value = null
@@ -215,6 +217,7 @@ watch(
         activeAbort.abort()
         activeAbort = null
       }
+      loading.value = false
     }
   },
   { immediate: true },
@@ -223,6 +226,25 @@ watch(
 watch(page, () => {
   if (props.open && props.context !== null) {
     void fetchDrilldown()
+  }
+})
+
+watch(
+  () => JSON.stringify(props.globalFilters),
+  () => {
+    if (!props.open || props.context === null) return
+    if (page.value !== 1) {
+      page.value = 1
+      return
+    }
+    void fetchDrilldown()
+  },
+)
+
+onBeforeUnmount(() => {
+  if (activeAbort !== null) {
+    activeAbort.abort()
+    activeAbort = null
   }
 })
 
@@ -291,14 +313,14 @@ function handleEscape(event: KeyboardEvent): void {
       <!-- 桌面端纸面抬头（右侧 64px 留给 SheetContent 内置关闭 X） -->
       <DetailSheetHead>
         <div class="flex flex-wrap items-center justify-between gap-space-3">
-          <div class="flex min-w-0 items-center gap-space-2.5">
+          <div class="flex min-w-0 items-center gap-space-2">
             <span
               class="tone-surface inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
               :data-tone="isDwellDrilldown ? 'warning' : 'brand'"
               aria-hidden="true"
             >
               <Clock v-if="isDwellDrilldown" class="h-4 w-4" />
-              <FileSpreadsheet v-else class="h-4 w-4" />
+              <Table2 v-else class="h-4 w-4" />
             </span>
             <h2 class="truncate text-title font-semibold text-foreground">
               {{ data?.title || context?.widgetTitle || '下钻明细' }}
@@ -312,6 +334,7 @@ function handleEscape(event: KeyboardEvent): void {
                   : 'tone-surface'
               "
               :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
+              role="status"
               data-testid="drilldown-header-badge"
             >
               <span
@@ -325,6 +348,7 @@ function handleEscape(event: KeyboardEvent): void {
               v-else-if="data?.badge"
               class="tone-surface inline-flex shrink-0 items-center rounded-pill px-2.5 py-0.5 text-caption font-medium tabular-nums"
               data-tone="danger"
+              role="status"
             >
               {{ data.badge }}
             </span>
@@ -332,6 +356,7 @@ function handleEscape(event: KeyboardEvent): void {
               v-else-if="context?.bucketLabel"
               class="tone-surface inline-flex shrink-0 items-center rounded-pill px-2.5 py-0.5 text-caption font-medium"
               data-tone="brand"
+              role="status"
             >
               {{ context.bucketLabel }}
               <template v-if="context.seriesLabel"> · {{ context.seriesLabel }}</template>
@@ -343,13 +368,13 @@ function handleEscape(event: KeyboardEvent): void {
               type="button"
               variant="outline"
               size="sm"
-              class="h-control-sm rounded-pill px-space-3 text-caption"
+              class="h-control-sm px-space-3 text-caption"
               :disabled="loading || exporting || (data?.total ?? 0) === 0"
               data-testid="drilldown-export-csv-btn"
               @click="handleExportCsv"
             >
-              <Download class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              {{ exporting ? '导出中...' : '导出 CSV' }}
+              <Download class="size-icon-xs" aria-hidden="true" />
+              {{ exporting ? '导出中…' : '导出 CSV' }}
             </Button>
           </div>
         </div>
@@ -357,13 +382,13 @@ function handleEscape(event: KeyboardEvent): void {
 
       <!-- 主体滚动区：无嵌套卡片，无多余空 Footer -->
       <ScrollArea class="min-h-0 flex-1">
-        <div class="flex flex-col gap-space-5 px-space-6 py-space-5 max-sm:px-space-4">
+        <div class="flex flex-col gap-space-4 px-space-6 py-space-4 max-sm:px-space-4">
           <div
             v-if="data?.scope_clipped"
-            class="flex items-center gap-space-2 rounded-lg border border-hairline bg-[var(--surface-subtle)] px-space-3 py-space-2 text-caption text-muted-foreground"
+            class="flex items-center gap-space-2 rounded-lg border border-hairline bg-surface-inset px-space-3 py-space-2 text-caption text-muted-foreground"
           >
             <Info class="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
-            <span>{{ data.scope_clip_reason || '已按您的个人数据权限范围筛选明细' }}</span>
+            <span>{{ data.scope_clip_reason || '已按你的个人数据权限范围筛选明细' }}</span>
           </div>
 
           <DetailSheetSkeleton v-if="loading && data === null" />
@@ -374,7 +399,6 @@ function handleEscape(event: KeyboardEvent): void {
           >
             <template #action>
               <Button type="button" variant="outline" size="sm" @click="fetchDrilldown">
-                <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                 重试
               </Button>
             </template>
@@ -420,7 +444,7 @@ function handleEscape(event: KeyboardEvent): void {
                           }}
                         </span>
                       </div>
-                      <div class="flex shrink-0 items-center justify-end gap-space-1.5">
+                      <div class="flex shrink-0 items-center justify-end gap-space-2">
                         <div class="flex flex-col items-end gap-0.5">
                           <span
                             v-if="
@@ -551,16 +575,16 @@ function handleEscape(event: KeyboardEvent): void {
                 class="flex items-center justify-between border-t border-hairline pt-space-3 text-caption text-muted-foreground"
               >
                 <span class="tabular-nums">{{ rangeLabel }}</span>
-                <div class="flex items-center gap-space-1.5">
+                <div class="flex items-center gap-space-2">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    class="h-7 rounded-pill px-2.5 text-caption"
+                    class="h-control-sm px-control-sm text-caption max-sm:h-touch-target max-sm:min-h-touch-target max-sm:px-space-3"
                     :disabled="page <= 1 || loading"
                     @click="page = Math.max(1, page - 1)"
                   >
-                    <ChevronLeft class="mr-0.5 h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronLeft class="size-icon-xs" aria-hidden="true" />
                     上一页
                   </Button>
                   <span class="px-1.5 tabular-nums text-foreground">{{ page }} / {{ totalPages }}</span>
@@ -568,12 +592,12 @@ function handleEscape(event: KeyboardEvent): void {
                     type="button"
                     variant="outline"
                     size="sm"
-                    class="h-7 rounded-pill px-2.5 text-caption"
+                    class="h-control-sm px-control-sm text-caption max-sm:h-touch-target max-sm:min-h-touch-target max-sm:px-space-3"
                     :disabled="page >= totalPages || loading"
                     @click="page = Math.min(totalPages, page + 1)"
                   >
                     下一页
-                    <ChevronRight class="ml-0.5 h-3.5 w-3.5" aria-hidden="true" />
+                    <ChevronRight class="size-icon-xs" aria-hidden="true" />
                   </Button>
                 </div>
               </div>

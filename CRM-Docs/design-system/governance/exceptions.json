@@ -1,7 +1,7 @@
 {
   "$schema": "./exceptions.schema.json",
   "version": "1.0",
-  "lastVerified": "2026-12-03",
+  "lastVerified": "2026-12-28",
   "exceptions": [
     {
       "id": "FLT-001",
@@ -145,6 +145,98 @@
       "reason": "Label 用于权限 Checkbox 标签，不是文本输入字段。",
       "owner": "frontend-platform",
       "reviewDate": "2027-02-19",
+      "status": "active"
+    },
+    {
+      "id": "LEG-BIM-001",
+      "category": "button-icon-margin",
+      "files": [
+        "CRM-Client/src/components/ApprovalFlowAIDialog.vue",
+        "CRM-Client/src/components/ApprovalSourceFooter.vue",
+        "CRM-Client/src/components/LeadConvertDialog.vue",
+        "CRM-Client/src/components/crmwolf/IndustryHierarchySelectField.vue",
+        "CRM-Client/src/components/crmwolf/MultiSelect.vue",
+        "CRM-Client/src/components/crmwolf/SearchableSelectField.vue",
+        "CRM-Client/src/components/dialogs/CustomerRelationDialog.vue",
+        "CRM-Client/src/components/panels/CustomerMembersPanel.vue",
+        "CRM-Client/src/components/panels/CustomerRelationsPanel.vue",
+        "CRM-Client/src/components/panels/DealJourneysPanel.vue",
+        "CRM-Client/src/components/panels/InvoicesPanel.vue",
+        "CRM-Client/src/components/panels/OpportunityDetailContent.vue",
+        "CRM-Client/src/views/AccountSettings.vue",
+        "CRM-Client/src/views/ApprovalCenter.vue",
+        "CRM-Client/src/views/InviteLogin.vue",
+        "CRM-Client/src/views/settings/SettingsMembersPage.vue"
+      ],
+      "match": "mr-|ml-",
+      "reason": "CRM-322 范围外历史存量按钮图标自带 mr-/ml-，后续按模块迁移统一移除（Q4=A）。",
+      "owner": "frontend-platform",
+      "reviewDate": "2027-06-30",
+      "status": "active"
+    },
+    {
+      "id": "LEG-NOW-001",
+      "category": "narrow-overlay-width",
+      "files": [
+        "CRM-Client/src/components/app-sidebar/NavUser.vue"
+      ],
+      "match": "\\bw-(?:40|44|64)\\b",
+      "reason": "CRM-322 范围外历史存量浮层沿用 w-64，后续按模块迁移至 min-w-menu/w-popover-sm（Q4=A）。",
+      "owner": "frontend-platform",
+      "reviewDate": "2027-06-30",
+      "status": "active"
+    },
+    {
+      "id": "LEG-SCD-001",
+      "category": "semantic-color-drift",
+      "files": [
+        "CRM-Client/src/components/ActivityMarkdownContent.vue",
+        "CRM-Client/src/components/panels/CustomerTradePartiesPanel.vue"
+      ],
+      "match": "text-primary",
+      "reason": "CRM-322 范围外历史存量组件链接沿用 text-primary，后续按模块迁移至 text-brand（Q4=A）。",
+      "owner": "frontend-platform",
+      "reviewDate": "2027-06-30",
+      "status": "active"
+    },
+    {
+      "id": "LEG-TTT-001",
+      "category": "touch-target-trap",
+      "files": [
+        "CRM-Client/src/components/PaymentRecordList.vue",
+        "CRM-Client/src/components/panels/ContactsPanel.vue",
+        "CRM-Client/src/components/panels/ContractsPanel.vue",
+        "CRM-Client/src/components/panels/CustomerMembersPanel.vue",
+        "CRM-Client/src/components/panels/CustomerRelationsPanel.vue",
+        "CRM-Client/src/components/panels/CustomerTradePartiesPanel.vue",
+        "CRM-Client/src/components/panels/DealJourneyDetailContent.vue",
+        "CRM-Client/src/components/panels/DealJourneysPanel.vue",
+        "CRM-Client/src/components/panels/InvoicesPanel.vue",
+        "CRM-Client/src/components/panels/LicensePanel.vue",
+        "CRM-Client/src/components/panels/PaymentsPanel.vue",
+        "CRM-Client/src/views/ApprovalCenter.vue",
+        "CRM-Client/src/views/settings/SettingsAIPage.vue"
+      ],
+      "match": "(?:h-7|min-h-11|h-11|!min-[hw]-0)",
+      "reason": "CRM-322 范围外历史存量控件沿用旧 h-7/min-h-11 尺寸，后续按模块迁移至 h-control-sm/h-touch-target（Q4=A）。",
+      "owner": "frontend-platform",
+      "reviewDate": "2027-06-30",
+      "status": "active"
+    },
+    {
+      "id": "LEG-UCV-001",
+      "category": "undefined-css-var",
+      "files": [
+        "CRM-Client/src/components/MobileMoreHub.vue",
+        "CRM-Client/src/components/crmwolf/DesktopTableRowActions.vue",
+        "CRM-Client/src/components/crmwolf/ListFilterPopover.vue",
+        "CRM-Client/src/components/panels/CustomerLicenseRecords.vue",
+        "CRM-Client/src/components/panels/CustomerTimelineQuickInput.vue"
+      ],
+      "match": "var\\(--(?:danger(?:-foreground)?|font-size-subtitle|line-height-subtitle|icon-md|wash-active)",
+      "reason": "CRM-322 范围外历史存量文件引用未定义 CSS 变量，后续按模块清理至 base.css 令牌（Q4=A）。",
+      "owner": "frontend-platform",
+      "reviewDate": "2027-06-30",
       "status": "active"
     }
   ]

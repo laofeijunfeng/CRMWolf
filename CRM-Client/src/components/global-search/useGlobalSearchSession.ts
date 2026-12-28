@@ -9,17 +9,6 @@ import {
 } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
-import {
-  Building2,
-  ClipboardCheck,
-  FileText,
-  GitBranch,
-  Receipt,
-  Sparkles,
-  Stamp,
-  TrendingUp,
-  UserRound,
-} from 'lucide-vue-next'
 import { assistantConversationsApi } from '@/api/assistantConversations'
 import {
   globalSearchApi,
@@ -29,16 +18,18 @@ import {
   type QuickSearchItem,
   type QuickSearchResponse,
   type RecentViewItem,
+  type SearchBadge,
   type SearchFilterType,
 } from '@/api/globalSearch'
 import { APPROVALS_PATH, canShowBusinessNavItem } from '@/businessNavigation'
+import type { StatusType } from '@/components/crmwolf/StatusBadge.vue'
 import { stashAssistantSearchPrompt } from '@/components/sales-assistant/assistantSearchPrompt'
 import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { useGlobalSearchStore } from '@/stores/globalSearch'
 import { usePermissionStore } from '@/stores/permissions'
-
+import { ENTITY_TYPE_ICONS, getEntityIcon } from '@/utils/entityIcons'
 export type ActiveTab = SearchFilterType | 'activities'
 
 export interface CategoryTabSpec {
@@ -69,16 +60,20 @@ export const CATEGORY_TABS: readonly CategoryTabSpec[] = [
   { key: 'invoice', label: '发票' },
 ]
 
-export const TAB_CYCLE: readonly ActiveTab[] = [
-  'all',
-  'customer',
-  'contact',
-  'opportunity',
-  'contract',
-  'invoice',
-  'activities',
-]
-
+export type GlobalSearchPrimaryActionKind =
+  | 'open-zero-item'
+  | 'open-quick-item'
+  | 'flush-quick-search'
+  | 'search-activities'
+  | 'open-activity-item'
+  | 'ask-assistant'
+  | 'retry-search'
+export interface GlobalSearchPrimaryAction {
+  kind: GlobalSearchPrimaryActionKind
+  label: string
+  disabled: boolean
+  run: () => void
+}
 const DEBOUNCE_MS = 150
 const SKELETON_DELAY_MS = 280
 
@@ -114,6 +109,7 @@ export interface GlobalSearchSession {
   activityItems: ComputedRef<ActivitySearchItem[]>
   currentItemCount: ComputedRef<number>
   isTier1ZeroHit: ComputedRef<boolean>
+  primaryAction: ComputedRef<GlobalSearchPrimaryAction>
   canTriggerPrimaryAction: ComputedRef<boolean>
   hasActiveSheet: ComputedRef<boolean>
   tabCount: (key: ActiveTab) => number | null
@@ -135,9 +131,7 @@ export interface GlobalSearchSession {
   closeModal: () => void
   triggerPrimaryAction: () => void
   recentEntityIcon: (entityType: RecentViewItem['entity_type']) => Component
-  recentAvatarTone: (entityType: RecentViewItem['entity_type']) => string
 }
-
 function formatBadgeWithUnit(count: number, suffix: string): string | undefined {
   if (count <= 0) return undefined
   const label = count > 99 ? '99+' : String(count)
@@ -154,39 +148,28 @@ function isCanceled(error: unknown): boolean {
 }
 
 export function recentEntityIcon(entityType: RecentViewItem['entity_type']): Component {
-  switch (entityType) {
-    case 'customer':
-      return Building2
-    case 'contact':
-      return UserRound
-    case 'opportunity':
-      return TrendingUp
-    case 'contract':
-      return FileText
-    case 'invoice':
-      return Receipt
-    case 'deal_journey':
-      return GitBranch
-  }
+  return getEntityIcon(entityType === 'deal_journey' ? 'journey' : entityType)
 }
 
-export function recentAvatarTone(entityType: RecentViewItem['entity_type']): string {
-  switch (entityType) {
-    case 'customer':
-      return 'brand'
-    case 'opportunity':
-      return 'warning'
-    case 'contract':
-      return 'info'
-    case 'invoice':
-      return 'success'
-    case 'deal_journey':
-      return 'brand'
+export function resolveSearchBadgeProps(badge: SearchBadge): {
+  type: StatusType
+  status: string
+  label: string
+} {
+  switch (badge.tone) {
+    case 'success':
+      return { type: 'generic', status: 'success', label: badge.label }
+    case 'warning':
+      return { type: 'generic', status: 'warning', label: badge.label }
+    case 'danger':
+      return { type: 'generic', status: 'danger', label: badge.label }
+    case 'info':
+    case 'brand':
+      return { type: 'agentFact', status: badge.label, label: badge.label }
     default:
-      return 'neutral'
+      return { type: 'generic', status: 'inactive', label: badge.label }
   }
 }
-
 export function useGlobalSearchSession(): GlobalSearchSession {
   const router = useRouter()
   const globalSearchStore = useGlobalSearchStore()
@@ -254,7 +237,7 @@ export function useGlobalSearchSession(): GlobalSearchSession {
       list.push({
         path: APPROVALS_PATH,
         label: '审批中心',
-        icon: Stamp,
+        icon: ENTITY_TYPE_ICONS.approval,
         badge: formatBadgeWithUnit(pendingApprovalCount.value, '条待我审批'),
         badgeTone: 'danger',
       })
@@ -263,7 +246,7 @@ export function useGlobalSearchSession(): GlobalSearchSession {
       list.push({
         path: '/customer-tracking',
         label: '客户追踪',
-        icon: ClipboardCheck,
+        icon: ENTITY_TYPE_ICONS.tracking,
         badge: formatBadgeWithUnit(pendingConfirmationCount.value, '条待确认'),
         badgeTone: 'neutral',
       })
@@ -273,7 +256,7 @@ export function useGlobalSearchSession(): GlobalSearchSession {
         path: '/assistant',
         label: '销售助手',
         hint: '问数据、记跟进',
-        icon: Sparkles,
+        icon: ENTITY_TYPE_ICONS.assistant,
         badge: formatBadgeWithUnit(pendingAssistantTotal.value, '条待处理'),
         badgeTone: 'brand',
       })
@@ -311,12 +294,127 @@ export function useGlobalSearchSession(): GlobalSearchSession {
       flatQuickItems.value.length === 0,
   )
 
-  const canTriggerPrimaryAction = computed(() => {
-    if (isZeroInput.value) return zeroNavItems.value.length > 0
-    if (isActivitiesTab.value) return !activityLoading.value
-    return !quickLoading.value
+  const primaryAction = computed<GlobalSearchPrimaryAction>(() => {
+    if (isZeroInput.value) {
+      const target = zeroNavItems.value[activeIndex.value] ?? zeroNavItems.value[0]
+      return {
+        kind: 'open-zero-item',
+        label: '打开',
+        disabled: target === undefined,
+        run: (): void => {
+          if (target === undefined) return
+          if (target.kind === 'recent') openRecentItem(target.item)
+          else openQuickPage(target.item)
+        },
+      }
+    }
+
+    if (isActivitiesTab.value) {
+      if (needsActivitySubmit.value) {
+        return {
+          kind: 'search-activities',
+          label: '搜跟进内容',
+          disabled: activityLoading.value,
+          run: (): void => {
+            void runActivitySearch()
+          },
+        }
+      }
+      if (activityError.value !== null) {
+        return {
+          kind: 'retry-search',
+          label: '重新加载',
+          disabled: activityLoading.value,
+          run: (): void => {
+            void runActivitySearch()
+          },
+        }
+      }
+      if (activityResponse.value === null) {
+        return {
+          kind: 'search-activities',
+          label: '搜跟进内容',
+          disabled: activityLoading.value,
+          run: (): void => {
+            void runActivitySearch()
+          },
+        }
+      }
+      const targetActivity = activityItems.value[activeIndex.value] ?? activityItems.value[0]
+      if (targetActivity !== undefined) {
+        return {
+          kind: 'open-activity-item',
+          label: '打开客户时间线',
+          disabled: activityLoading.value,
+          run: (): void => {
+            openActivityItem(targetActivity)
+          },
+        }
+      }
+      return {
+        kind: 'ask-assistant',
+        label: '去销售助手问',
+        disabled: activityLoading.value || handoffBusy.value,
+        run: (): void => {
+          void askSalesAssistant()
+        },
+      }
+    }
+
+    if (quickDebouncePending.value) {
+      return {
+        kind: 'flush-quick-search',
+        label: '立即搜索',
+        disabled: quickLoading.value,
+        run: (): void => {
+          flushQuickSearch()
+        },
+      }
+    }
+    if (quickError.value !== null) {
+      return {
+        kind: 'retry-search',
+        label: '重新加载',
+        disabled: quickLoading.value,
+        run: (): void => {
+          void runQuickSearch(trimmedQuery.value, activeTab.value === 'activities' ? 'all' : activeTab.value)
+        },
+      }
+    }
+    if (quickResponse.value?.query !== trimmedQuery.value) {
+      return {
+        kind: 'flush-quick-search',
+        label: '立即搜索',
+        disabled: quickLoading.value,
+        run: (): void => {
+          flushQuickSearch()
+        },
+      }
+    }
+
+    const targetQuick = flatQuickItems.value[activeIndex.value] ?? flatQuickItems.value[0]
+    if (targetQuick !== undefined) {
+      return {
+        kind: 'open-quick-item',
+        label: '打开详情',
+        disabled: quickLoading.value,
+        run: (): void => {
+          openQuickItem(targetQuick)
+        },
+      }
+    }
+
+    return {
+      kind: 'search-activities',
+      label: '搜跟进内容',
+      disabled: quickLoading.value,
+      run: (): void => {
+        switchToActivitiesTab()
+      },
+    }
   })
 
+  const canTriggerPrimaryAction = computed(() => !primaryAction.value.disabled)
   function tabCount(key: ActiveTab): number | null {
     if (key === 'activities') {
       if (activityResponse.value !== null && lastActivityQuery.value === trimmedQuery.value) {
@@ -657,37 +755,8 @@ export function useGlobalSearchSession(): GlobalSearchSession {
   }
 
   function triggerPrimaryAction(): void {
-    if (isZeroInput.value) {
-      const target = zeroNavItems.value[activeIndex.value]
-      if (!target) return
-      if (target.kind === 'recent') openRecentItem(target.item)
-      else openQuickPage(target.item)
-      return
-    }
-
-    if (isActivitiesTab.value) {
-      if (needsActivitySubmit.value || activityResponse.value === null) {
-        void runActivitySearch()
-        return
-      }
-      const targetActivity = activityItems.value[activeIndex.value]
-      if (targetActivity) {
-        openActivityItem(targetActivity)
-      } else {
-        void askSalesAssistant()
-      }
-      return
-    }
-
-    // Guard against pressing Enter before debounce settles or while quickResponse still holds an older query.
-    if (flushQuickSearch()) return
-
-    const targetQuick = flatQuickItems.value[activeIndex.value]
-    if (targetQuick) {
-      openQuickItem(targetQuick)
-    } else if (!quickLoading.value && flatQuickItems.value.length === 0) {
-      switchToActivitiesTab()
-    }
+    if (primaryAction.value.disabled) return
+    primaryAction.value.run()
   }
 
   watch(query, () => {
@@ -747,6 +816,7 @@ export function useGlobalSearchSession(): GlobalSearchSession {
     activityItems,
     currentItemCount,
     isTier1ZeroHit,
+    primaryAction,
     canTriggerPrimaryAction,
     hasActiveSheet,
     tabCount,
@@ -768,6 +838,5 @@ export function useGlobalSearchSession(): GlobalSearchSession {
     closeModal,
     triggerPrimaryAction,
     recentEntityIcon,
-    recentAvatarTone,
   }
 }

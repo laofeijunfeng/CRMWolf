@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { getActivePinia } from 'pinia'
-import { BookOpen, Copy, History, ListChecks, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Trash2 } from 'lucide-vue-next'
+import { BookOpen, Copy, History, ListChecks, MoreHorizontal, Pencil, Plus, Settings2, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { assistantConversationsApi } from '@/api/assistantConversations'
 import { assistantApiErrorDetail, assistantApiErrorStatus } from '@/components/sales-assistant/assistantApiError'
@@ -55,7 +55,7 @@ const DELETE_FAILED_MESSAGE = '删除会话失败，请稍后重试'
  * 文案用 sr-only 保留，图标按钮的可读名称始终存在。
  */
 const ACTION_CLASS = 'h-touch-target min-w-touch-target px-space-2 sm:h-control-sm sm:min-w-0 sm:px-control-sm'
-const ICON_ACTION_CLASS = 'h-touch-target min-w-touch-target sm:h-control-sm sm:w-control-sm sm:min-w-0'
+const ICON_ACTION_CLASS = 'h-touch-target min-w-touch-target sm:size-control-sm sm:min-w-0'
 
 // 与聊天组件一致：没有 Pinia 的宿主里仍然可挂载，权限一律按未授予处理。
 const permissionStore = getActivePinia() !== undefined ? usePermissionStore() : null
@@ -193,7 +193,7 @@ const deleteCurrent = async (): Promise<void> => {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem @select="preferencesOpen = true">
-            <SlidersHorizontal aria-hidden="true" />
+            <Settings2 aria-hidden="true" />
             我的偏好
           </DropdownMenuItem>
           <DropdownMenuItem @select="preferencesOpen = true">

@@ -288,8 +288,8 @@ describe('AgentUIMetricGroupBlock', () => {
 
     const wrapper = mount(AgentUIMetricGroupBlock, { props: { block } })
     const changes = wrapper.findAll('[data-metric-change]')
-    expect(changes[0]?.classes()).toContain('text-success')
-    expect(changes[1]?.classes()).toContain('text-danger')
+    expect(changes[0]?.classes()).toContain('text-tone-success')
+    expect(changes[1]?.classes()).toContain('text-tone-danger')
 
     await wrapper.get('[data-provenance-verify]').trigger('click')
     expect(wrapper.emitted('verify-route')).toEqual([[provenance.verify_route]])

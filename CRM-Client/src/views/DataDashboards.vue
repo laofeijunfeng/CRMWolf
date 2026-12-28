@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
-import { BarChart3, Plus, RefreshCw, Sparkles } from 'lucide-vue-next'
+import { Inbox, Plus, Sparkles } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -11,7 +12,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { InputField } from '@/components/crmwolf'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
+import { InputField, RefreshProgressBar } from '@/components/crmwolf'
+import ListViewStateSummary from '@/components/crmwolf/ListViewStateSummary.vue'
+import type { FilterSummaryItem } from '@/components/crmwolf/listViewState'
 import { Skeleton } from '@/components/ui/skeleton'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import DashboardTopBar from '@/components/dashboard/DashboardTopBar.vue'
@@ -34,6 +45,7 @@ import { useDashboardStore, type DashboardAiDraft } from '@/stores/dashboard'
 import { useTeamStore } from '@/stores/team'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { cloneWidgetConfig } from '@/utils/dashboardLayout'
 import { toast } from 'vue-sonner'
@@ -73,15 +85,59 @@ const routeBoardId = computed<string | null>(() => {
   return typeof raw === 'string' && raw !== '' ? raw : null
 })
 
+const topBarRef = ref<InstanceType<typeof DashboardTopBar> | null>(null)
 const refreshing = ref(false)
 const templateModalOpen = ref(false)
 const shareDialogOpen = ref(false)
+
+// 280ms delayed skeleton to avoid fast-fetch flash
+const SKELETON_DELAY_MS = 280
+const showInitialSkeleton = ref(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | null = null
+
+const isInitialLoading = computed<boolean>(
+  () => activeLoading.value && activeDashboard.value === null,
+)
+
+watch(
+  isInitialLoading,
+  (loading) => {
+    if (skeletonTimer !== null) {
+      clearTimeout(skeletonTimer)
+      skeletonTimer = null
+    }
+    if (!loading) {
+      showInitialSkeleton.value = false
+      return
+    }
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null
+      if (isInitialLoading.value) {
+        showInitialSkeleton.value = true
+      }
+    }, SKELETON_DELAY_MS)
+  },
+  { immediate: true },
+)
 
 // Quick create / Save-as-new board modal
 const boardDialogOpen = ref(false)
 const boardDialogMode = ref<'create' | 'save-as' | 'copy-preset'>('create')
 const boardDialogName = ref('')
+const boardDialogInitialName = ref('')
 const boardDialogSubmitting = ref(false)
+
+const isBoardDialogDirty = computed<boolean>(
+  () => boardDialogOpen.value && boardDialogName.value.trim() !== boardDialogInitialName.value.trim(),
+)
+
+const boardDialogGuard = useDialogCloseGuard({
+  isDirty: isBoardDialogDirty,
+  submitting: boardDialogSubmitting,
+  emitOpen: (nextOpen) => {
+    boardDialogOpen.value = nextOpen
+  },
+})
 
 // Background freshness check (60s gentle reminder without silent chart jump)
 let freshnessTimer: number | undefined
@@ -180,11 +236,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.clearInterval(freshnessTimer)
+  if (skeletonTimer !== null) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = null
+  }
   if (fullscreenMode.value) {
     dashboardStore.exitFullscreen()
   }
 })
-
 // ------------------------------------------------------------------ Actions
 
 function handleSelectBoard(publicId: string): void {
@@ -208,8 +267,91 @@ function handleBackFromDirectory(): void {
   }
 }
 
+const activeFilterSummaryItems = computed<FilterSummaryItem[]>(() => {
+  const f = globalFilters.value
+  const items: FilterSummaryItem[] = []
+
+  if (f.date_preset !== null && f.date_preset !== undefined && f.date_preset !== '') {
+    const found = datePresetOptions.value.find((p) => p.value === f.date_preset)
+    items.push({
+      id: 'date',
+      field: 'date',
+      fieldLabel: '时间范围',
+      operator: 'eq',
+      operatorLabel: '等于',
+      valueLabel: found?.label ?? f.date_preset,
+      removable: true,
+    })
+  } else if (
+    (f.start_date !== null && f.start_date !== undefined && f.start_date !== '') ||
+    (f.end_date !== null && f.end_date !== undefined && f.end_date !== '')
+  ) {
+    items.push({
+      id: 'date',
+      field: 'date',
+      fieldLabel: '时间范围',
+      operator: 'between',
+      operatorLabel: '介于',
+      valueLabel: `${f.start_date ?? '起始'} 至 ${f.end_date ?? '至今'}`,
+      removable: true,
+    })
+  }
+
+  if (f.owner_ids.length > 0) {
+    const names = f.owner_ids.map(
+      (id) => memberOptions.value.find((m) => m.id === id)?.name ?? id,
+    )
+    items.push({
+      id: 'owners',
+      field: 'owners',
+      fieldLabel: '销售成员',
+      operator: 'in',
+      operatorLabel: '包含',
+      valueLabel: names.join('、'),
+      removable: true,
+    })
+  }
+
+  if (f.product_ids.length > 0) {
+    const labels = f.product_ids.map(
+      (id) => productOptions.value.find((p) => p.value === id)?.label ?? id,
+    )
+    items.push({
+      id: 'products',
+      field: 'products',
+      fieldLabel: '所属产品',
+      operator: 'in',
+      operatorLabel: '包含',
+      valueLabel: labels.join('、'),
+      removable: true,
+    })
+  }
+
+  return items
+})
+
 function handleUpdateGlobalFilters(filters: DashboardGlobalFilters): void {
   dashboardStore.setGlobalFilters(filters)
+}
+
+function handleRemoveFilterChip(id: string): void {
+  const current = globalFilters.value
+  if (id === 'date') {
+    dashboardStore.setGlobalFilters({
+      ...current,
+      date_preset: null,
+      start_date: null,
+      end_date: null,
+    })
+    return
+  }
+  if (id === 'owners') {
+    dashboardStore.setGlobalFilters({ ...current, owner_ids: [] })
+    return
+  }
+  if (id === 'products') {
+    dashboardStore.setGlobalFilters({ ...current, product_ids: [] })
+  }
 }
 
 function handleClearFilters(): void {
@@ -228,13 +370,15 @@ async function handleRefresh(): Promise<void> {
 
 function openBoardDialog(mode: 'create' | 'save-as' | 'copy-preset'): void {
   boardDialogMode.value = mode
-  if (mode === 'save-as' && activeDashboard.value !== null) {
-    boardDialogName.value = `${activeDashboard.value.name}（筛选视图）`
-  } else if (mode === 'copy-preset' && activeDashboard.value !== null) {
-    boardDialogName.value = `${activeDashboard.value.name}（我的副本）`
-  } else {
-    boardDialogName.value = ''
-  }
+  const initialName =
+    mode === 'save-as' && activeDashboard.value !== null
+      ? `${activeDashboard.value.name}（筛选视图）`
+      : mode === 'copy-preset' && activeDashboard.value !== null
+        ? `${activeDashboard.value.name}（我的副本）`
+        : ''
+  boardDialogName.value = initialName
+  boardDialogInitialName.value = initialName
+  boardDialogGuard.reset()
   boardDialogOpen.value = true
 }
 
@@ -253,6 +397,7 @@ async function handleBoardDialogSubmit(): Promise<void> {
       default_filters: defaultFilters,
       pin: true,
     })
+    boardDialogGuard.approveClose()
     boardDialogOpen.value = false
     toast.success(`已创建看板「${created.name}」`)
     void router.push(`/dashboards/${created.public_id}`)
@@ -262,7 +407,6 @@ async function handleBoardDialogSubmit(): Promise<void> {
     boardDialogSubmitting.value = false
   }
 }
-
 // ------------------------------------------------------------------ Widgets & Templates
 
 async function handleAddTemplateToBoard(tpl: ChartTemplateItemResponse): Promise<void> {
@@ -413,7 +557,7 @@ function handleEntityUpdatedInDrilldown(): void {
   <!-- 桌面端统一工作区 -->
   <div
     v-else
-    class="mx-auto flex w-full max-w-[1600px] flex-col gap-space-4 px-space-6 py-space-5"
+    class="flex w-full flex-col gap-space-3 p-[var(--page-padding)]"
     data-testid="data-dashboards-page"
   >
     <!-- 目录视图（/dashboards/directory） -->
@@ -426,19 +570,10 @@ function handleEntityUpdatedInDrilldown(): void {
 
     <!-- 画布视图（/dashboards/:boardId） -->
     <template v-else>
-      <DashboardFullscreenOverlay
-        v-if="fullscreenMode && activeDashboard !== null"
-        :dashboard="activeDashboard"
-        :widget-states="widgetStates"
-        :zoom-widget-id="fullscreenZoomWidgetId"
-        :refreshing="refreshing"
-        @exit="dashboardStore.exitFullscreen()"
-        @update:zoom-widget-id="(id) => { fullscreenZoomWidgetId = id }"
-        @refresh="handleRefresh"
-      />
+      <RefreshProgressBar :active="refreshing" />
 
       <DashboardTopBar
-        v-else
+        ref="topBarRef"
         :pinned-dashboards="pinnedDashboards"
         :active-dashboard="activeDashboard"
         :global-filters="globalFilters"
@@ -460,8 +595,49 @@ function handleEntityUpdatedInDrilldown(): void {
         @copy-preset="openBoardDialog('copy-preset')"
       />
 
-      <!-- 加载骨架屏 -->
-      <div v-if="activeLoading && activeDashboard === null" class="flex flex-col gap-space-4">
+      <ListViewStateSummary
+        v-if="activeFilterSummaryItems.length > 0"
+        :filters="activeFilterSummaryItems"
+        :save-view-enabled="true"
+        save-view-label="另存为新看板"
+        @remove-filter="handleRemoveFilterChip"
+        @edit-filter="topBarRef?.openFilterPopover()"
+        @clear-filters="handleClearFilters"
+        @save-view="openBoardDialog('save-as')"
+      />
+      <!-- 全屏演示模态框（Dialog Portal） -->
+      <DashboardFullscreenOverlay
+        v-if="fullscreenMode && activeDashboard !== null"
+        :dashboard="activeDashboard"
+        :widget-states="widgetStates"
+        :zoom-widget-id="fullscreenZoomWidgetId"
+        :refreshing="refreshing"
+        @exit="dashboardStore.exitFullscreen()"
+        @update:zoom-widget-id="(id) => { fullscreenZoomWidgetId = id }"
+        @refresh="handleRefresh"
+      >
+        <DashboardCanvasGrid
+          v-if="activeDashboard.widgets.length > 0 && fullscreenZoomWidgetId === null"
+          :widgets="activeDashboard.widgets"
+          :widget-states="widgetStates"
+          :can-edit="false"
+          :fullscreen="true"
+          :other-editable-boards="otherEditableBoards"
+          :has-global-filters="hasActiveGlobalFilters"
+          @layout-change="handleLayoutChange"
+          @edit="handleEditWidget"
+          @delete="handleDeleteWidget"
+          @copy-current="handleCopyWidgetToCurrent"
+          @copy-other="handleCopyWidgetToOther"
+          @retry="handleRetryWidget"
+          @drilldown="handleDrilldown"
+          @clear-filters="handleClearFilters"
+          @zoom="handleZoomWidget"
+        />
+      </DashboardFullscreenOverlay>
+
+      <!-- 加载骨架屏（280ms 延迟防闪） -->
+      <div v-if="showInitialSkeleton" class="flex flex-col gap-space-4">
         <div class="grid grid-cols-1 gap-space-4 md:grid-cols-4">
           <Skeleton v-for="i in 4" :key="i" class="h-32 rounded-xl" />
         </div>
@@ -478,8 +654,7 @@ function handleEntityUpdatedInDrilldown(): void {
         :description="activeError"
       >
         <template #action>
-          <Button type="button" variant="outline" size="sm" @click="bootstrapDashboards">
-            <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+          <Button type="button" size="sm" @click="bootstrapDashboards">
             重新加载
           </Button>
         </template>
@@ -488,48 +663,51 @@ function handleEntityUpdatedInDrilldown(): void {
       <!-- 画布主体 -->
       <template v-else-if="activeDashboard !== null">
         <!-- 空白看板引导 -->
-        <div
+        <Empty
           v-if="activeDashboard.widgets.length === 0"
-          class="flex flex-col items-center justify-center gap-space-3 rounded-xl border border-dashed border-hairline bg-card py-20 text-center"
+          variant="dashed"
+          class="rounded-xl border-hairline bg-card py-16"
           data-testid="dashboard-empty-canvas"
         >
-          <span class="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--surface-tint-brand)] text-brand">
-            <BarChart3 class="h-6 w-6" aria-hidden="true" />
-          </span>
-          <h3 class="text-title font-semibold text-foreground">这个看板还没有图表</h3>
-          <p class="max-w-md text-caption text-muted-foreground">
-            从 CRM 常用模板库一键添加图表，或自由选择 9 类核心业务对象组合你的分析视角。
-          </p>
-          <div v-if="canEditActiveDashboard" class="flex items-center gap-space-2 pt-space-2">
-            <Button
-              type="button"
-              class="rounded-pill"
-              data-testid="empty-board-open-templates-btn"
-              @click="templateModalOpen = true"
-            >
-              <Sparkles class="mr-1.5 h-4 w-4" aria-hidden="true" />
-              从模板库添加图表
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              class="rounded-pill"
-              data-testid="empty-board-create-blank-btn"
-              @click="handleCreateBlankChart"
-            >
-              <Plus class="mr-1.5 h-4 w-4" aria-hidden="true" />
-              空白自定义
-            </Button>
-          </div>
-        </div>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Inbox aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>这个看板还没有图表</EmptyTitle>
+            <EmptyDescription>
+              从 CRM 常用模板库一键添加图表，或自由选择 9 类核心业务对象组合你的分析视角。
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent v-if="canEditActiveDashboard">
+            <div class="flex items-center gap-space-2">
+              <Button
+                type="button"
+                data-testid="empty-board-open-templates-btn"
+                @click="templateModalOpen = true"
+              >
+                <Sparkles class="size-icon-sm" aria-hidden="true" />
+                从模板库添加图表
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="empty-board-create-blank-btn"
+                @click="handleCreateBlankChart"
+              >
+                <Plus class="size-icon-sm" aria-hidden="true" />
+                空白自定义
+              </Button>
+            </div>
+          </EmptyContent>
+        </Empty>
 
         <!-- 12 列自由拼板网格 -->
         <DashboardCanvasGrid
-          v-else-if="!(fullscreenMode && fullscreenZoomWidgetId !== null)"
+          v-else-if="!fullscreenMode"
           :widgets="activeDashboard.widgets"
           :widget-states="widgetStates"
           :can-edit="canEditActiveDashboard"
-          :fullscreen="fullscreenMode"
+          :fullscreen="false"
           :other-editable-boards="otherEditableBoards"
           :has-global-filters="hasActiveGlobalFilters"
           @layout-change="handleLayoutChange"
@@ -563,7 +741,7 @@ function handleEntityUpdatedInDrilldown(): void {
     />
 
     <!-- 快速新建 / 另存为 / 复制预置弹窗 -->
-    <Dialog v-model:open="boardDialogOpen">
+    <Dialog :open="boardDialogOpen" @update:open="boardDialogGuard.handleOpenChange">
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>
@@ -601,24 +779,22 @@ function handleEntityUpdatedInDrilldown(): void {
             @update:model-value="(val) => { boardDialogName = String(val) }"
           />
           <DialogFooter>
-            <Button type="button" variant="outline" class="rounded-pill" @click="boardDialogOpen = false">
+            <Button type="button" variant="outline" @click="boardDialogGuard.requestClose()">
               取消
             </Button>
             <Button
               type="submit"
-              class="rounded-pill"
-              :disabled="boardDialogName.trim() === '' || boardDialogSubmitting"
+              :loading="boardDialogSubmitting"
+              :disabled="boardDialogName.trim() === ''"
               data-testid="quick-board-submit-btn"
             >
-              {{ boardDialogSubmitting ? '创建中...' : '确认创建' }}
+              确认创建
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
-
   </div>
-
   <!-- 75% 纸面下钻抽屉（桌面端 & 移动端共用，图 4） -->
   <DashboardDrilldownSheet
     v-model:open="drilldownOpen"

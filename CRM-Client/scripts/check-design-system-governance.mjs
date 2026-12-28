@@ -42,6 +42,56 @@ const GEOMETRY_LITERALS = [
   /\bfont-size\s*:\s*\d+(?:\.\d+)?px/,
 ]
 const CONTENT_PX_WIDTH = /(?<![\w-])(?:[a-z]+:)?max-w-\[\d+px\]/
+const BASE_CSS_PATH = path.join(repoRoot, 'CRM-Client/src/styles/base.css')
+const BASE_CSS_VARS = new Set(
+  (fs.existsSync(BASE_CSS_PATH) ? fs.readFileSync(BASE_CSS_PATH, 'utf8') : '')
+    .match(/--[a-zA-Z0-9_-]+(?=\s*:)/g) ?? [],
+)
+const ALLOWED_RUNTIME_CSS_VAR_PREFIXES = [
+  '--reka-',
+  '--vis-',
+  '--color-',
+  '--sidebar-',
+  '--segmented-choice-',
+  '--tw-',
+  '--assistant-',
+  '--data-table-',
+]
+const ALLOWED_RUNTIME_CSS_VARS = new Set([
+  '--tone',
+  '--tone-indicator',
+])
+const DEAD_TAILWIND_CLASS = /(?<![\w-])(?:(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|top|right|bottom|left|inset|inset-x|inset-y|w|h|min-w|min-h|max-w|max-h|size)-space-(?:0\.5|1\.5|2\.5|3\.5|5|7)|shadow-xs|rounded-xs|h-control-md|w-control-sm|min-h-18|min-h-control-sm)(?![\w.-])/
+const INTERACTIVE_TAGS = new Set(['Button', 'button', 'a', 'RouterLink', 'Input', 'SelectTrigger', 'Switch'])
+const NON_INTERACTIVE_REM_TAGS = new Set(['Skeleton', 'svg', 'SidebarGroupLabel'])
+
+function collectLocalCssVars(lines) {
+  const vars = new Set()
+  const whole = lines.join('\n')
+  for (const match of whole.matchAll(/(?:['"])?(--[a-zA-Z0-9_-]+)(?:['"])?\s*:/g)) {
+    vars.add(match[1])
+  }
+  for (const match of whole.matchAll(/setProperty\(\s*['"](--[a-zA-Z0-9_-]+)['"]/g)) {
+    vars.add(match[1])
+  }
+  return vars
+}
+
+function hasUndefinedCssVar(text, localCssVars) {
+  for (const match of text.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
+    const name = match[1]
+    if (
+      BASE_CSS_VARS.has(name)
+      || ALLOWED_RUNTIME_CSS_VARS.has(name)
+      || ALLOWED_RUNTIME_CSS_VAR_PREFIXES.some((prefix) => name.startsWith(prefix))
+      || localCssVars?.has(name)
+    ) {
+      continue
+    }
+    return true
+  }
+  return false
+}
 
 function isTestFile(filePath) {
   return /\/__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(filePath)
@@ -132,7 +182,7 @@ const RULES = [
   {
     category: 'geometry-token',
     appliesTo: (filePath) => /\.(?:vue|s?css)$/.test(filePath) && !filePath.startsWith(UI) && !filePath.startsWith(STYLES),
-    test: (text, _filePath, tag) => GEOMETRY_LITERALS.some((pattern) => pattern.test(text)) || ((/Content\b/.test(text) || /Content$/.test(tag)) && CONTENT_PX_WIDTH.test(text)),
+    test: (text, _filePath, ctx) => GEOMETRY_LITERALS.some((pattern) => pattern.test(text)) || ((/Content\b/.test(text) || /Content$/.test(ctx.tag)) && CONTENT_PX_WIDTH.test(text)),
     message: '宽度、字号、高度、圆角、内边距走令牌：弹窗用 size，其余用 --control-h-* / --radius-* / 字号令牌，见 foundations/token-values.md。',
   },
   {
@@ -170,6 +220,79 @@ const RULES = [
     // 经 crmwolf 桶导入 ListCard 可能写成多行，按整文件匹配。
     fileTest: (text) => /import\s*\{[^}]*\bListCard\b[^}]*\}\s*from\s*['"]@\/components\/crmwolf(?:\/index\.ts)?['"]/.test(text),
     message: '抽屉内不得使用 ListCard、DetailSheetSectionCard 或 info-card；改用 DetailGroup + DetailRowList + 行型（见 components/detail-sheet-rows.md）。',
+  },
+  {
+    category: 'dead-tailwind-class',
+    appliesTo: (filePath) => !isTestFile(filePath) && /\.(?:vue|ts|tsx|js|jsx)$/.test(filePath),
+    pattern: DEAD_TAILWIND_CLASS,
+    message: '禁止不存在于 tailwind.config.ts 的死类（space-0.5/1.5/2.5/3.5/5/7、shadow-xs、rounded-xs、h-control-md、w-control-sm、min-h-18、min-h-control-sm）。',
+  },
+  {
+    category: 'undefined-css-var',
+    appliesTo: (filePath) => !isTestFile(filePath) && /\.(?:vue|s?css|ts|tsx|js|jsx)$/.test(filePath) && filePath !== 'CRM-Client/src/styles/base.css',
+    test: (text, _filePath, ctx) => hasUndefinedCssVar(text, ctx.localCssVars),
+    message: '禁止引用未在 base.css 或当前文件定义的 CSS 变量。',
+  },
+  {
+    category: 'native-date-input',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => /<(?:input|Input)\b[^>]*\btype=["']date["']/.test(text) || ((ctx.tag === 'input' || ctx.tag === 'Input') && /\btype=["']date["']/.test(text)),
+    message: '禁止使用原生 type="date" 输入框，日期选择统一使用 DateField / DatePicker。',
+  },
+  {
+    category: 'touch-target-trap',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => {
+      if (/(?<![\w-])!min-[hw]-0(?![\w-])/.test(text)) return true
+      if (!/(?<![\w-])(?:h-11|min-h-11|h-7|min-h-7)(?![\w-])/.test(text)) return false
+      if (NON_INTERACTIVE_REM_TAGS.has(ctx.tag) || /<(?:Skeleton|svg|SidebarGroupLabel)\b/.test(text)) return false
+      return INTERACTIVE_TAGS.has(ctx.tag)
+        || /<(?:Button|button|a|RouterLink|Input|SelectTrigger|Switch)\b/.test(text)
+        || /\b(?:role=["'](?:button|tab)["']|@click|size=["']icon["'])/.test(text)
+    },
+    message: '禁止使用 !min-h-0 / !min-w-0 或 rem 陷阱高度（h-11/h-7/min-h-7）破坏触控热区，改用 h-touch-target / h-control-sm / size="sm"。',
+  },
+  {
+    category: 'narrow-overlay-width',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => (/(?:DropdownMenu|Popover|Select)Content\b/.test(text) || /(?:DropdownMenu|Popover|Select)Content$/.test(ctx.tag)) && /(?<![\w-])(?:w-40|w-44|w-64)(?![\w-])/.test(text),
+    message: '浮层内容宽度禁止硬写 w-40 / w-44 / w-64，改用 min-w-menu / w-popover-sm / w-popover-md。',
+  },
+  {
+    category: 'settings-table-contract',
+    appliesTo: (filePath) => /^CRM-Client\/src\/views\/settings\/.*Page\.vue$/.test(filePath) && !isTestFile(filePath),
+    test: () => false,
+    fileTest: (wholeText) => /<DataTable\b/.test(wholeText) && !/:?get-row-actions\b|:?getRowActions\b/.test(wholeText),
+    message: '设置页 DataTable 必须提供 :get-row-actions 契约（行菜单/右键/Shift+F10），只读表请在 exceptions.json 登记。',
+  },
+  {
+    category: 'settings-desktop-h1',
+    appliesTo: (filePath) => filePath.startsWith(`${VIEWS}settings/`) && filePath.endsWith('.vue') && !isTestFile(filePath),
+    pattern: /<h1\b/i,
+    message: '设置页由壳层顶栏承载标题，桌面内容区禁止再放 <h1>。',
+  },
+  {
+    category: 'semantic-color-drift',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => {
+      if (/(?<![\w-])(?:(?:hover|focus|active|group-hover):)?(?:text-destructive|text-warning)(?![\w-])/.test(text)) return true
+      if ((/(?:<a\b|<RouterLink\b|hover:underline)/.test(text) || ctx.tag === 'a' || ctx.tag === 'RouterLink') && /(?<![\w-])text-primary(?![\w-])/.test(text)) return true
+      if ((/<Button\b/.test(text) || ctx.tag === 'Button') && /(?<![\w-])bg-brand(?![\w-/])/.test(text)) return true
+      return false
+    },
+    message: '禁止语义色漂移：危险/警告文字用 text-tone-danger / text-tone-warning，链接用 text-brand，主按钮用默认黑色 Button（禁止 bg-brand）。',
+  },
+  {
+    category: 'transition-all',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    pattern: /\btransition-all\b/,
+    message: '禁止 transition-all，请显式指定过渡属性（如 transition-colors / transition-opacity）。',
+  },
+  {
+    category: 'error-state-retry-prop',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => /<ErrorState\b[^>]*@retry\b/.test(text) || (ctx.tag === 'ErrorState' && /@retry\b/.test(text)),
+    message: 'ErrorState 不支持 @retry 事件，请通过 #action 插槽传入重试 <Button>。',
   },
 ]
 
@@ -243,9 +366,9 @@ function ruleApplies(rule, filePath) {
   return rule.appliesTo ? rule.appliesTo(filePath) : true
 }
 
-function ruleMatches(rule, text, filePath, tag) {
+function ruleMatches(rule, text, filePath, ctx) {
   const scanText = text.replace(/\/\/.*$/, '').replace(/\/\*.*?\*\//g, '')
-  return rule.test ? rule.test(scanText, filePath, tag) : rule.pattern.test(scanText)
+  return rule.test ? rule.test(scanText, filePath, ctx) : rule.pattern.test(scanText)
 }
 
 // 行落在多行开始标签内部时返回该标签名（如 `<DialogContent` 换行写 class），否则为空串。
@@ -254,11 +377,11 @@ function enclosingTag(lines, index) {
   return /<([A-Za-z][\w.-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*$/.exec(before)?.[1] ?? ''
 }
 
-function inspectLine(filePath, line, text, exceptions, tag = '') {
+function inspectLine(filePath, line, text, exceptions, ctx = { tag: '', localCssVars: null }) {
   const violations = []
   for (const rule of RULES) {
     if (!ruleApplies(rule, filePath)) continue
-    if (!ruleMatches(rule, text, filePath, tag)) continue
+    if (!ruleMatches(rule, text, filePath, ctx)) continue
     if (exceptions.some((exception) => exceptionMatches(exception, filePath, rule.category, text))) continue
     violations.push({ category: rule.category, file: filePath, line, message: rule.message, text: text.trim() })
   }
@@ -325,9 +448,12 @@ export function inspectLines(files, options = {}) {
     const added = collectAddedLines(filePath, options)
     if (added.length === 0) continue
     const source = readSourceLines(filePath, options)
+    const localCssVars = collectLocalCssVars(source)
+    const addedLineSet = new Set(added.map(({ line }) => line))
     for (const { line, text } of added) {
-      violations.push(...inspectLine(filePath, line, text, exceptions, enclosingTag(source, line - 1)))
+      violations.push(...inspectLine(filePath, line, text, exceptions, { tag: enclosingTag(source, line - 1), localCssVars }))
     }
+    violations.push(...findButtonIconMargins(filePath, source.join('\n'), exceptions).filter((v) => addedLineSet.has(v.line)))
     // 文件被改动时同时检查整文件级规则（如多行桶导入 ListCard）。
     violations.push(...inspectFile(filePath, source, exceptions))
   }
@@ -338,8 +464,10 @@ export function inspectLines(files, options = {}) {
  * 按全部规则检查给定内容，增量与 --all 共用。
  */
 export function inspectContent(filePath, lines, exceptions = readJson(exceptionsPath).exceptions ?? []) {
+  const localCssVars = collectLocalCssVars(lines)
   return [
-    ...lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, enclosingTag(lines, index))),
+    ...lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, { tag: enclosingTag(lines, index), localCssVars })),
+    ...findButtonIconMargins(filePath, lines.join('\n'), exceptions),
     ...inspectFile(filePath, lines, exceptions),
   ]
 }
@@ -406,26 +534,71 @@ export function measureViewStyles(sources) {
   return { styleLines, deepSelectors }
 }
 
-export function checkStyleRatchet(measured, baseline) {
-  return Object.entries(measured)
-    .filter(([key, value]) => value > baseline[key])
-    .map(([key, value]) => ({ category: 'style-ratchet', file: 'governance/ratchet.json', line: 0, message: `views ${key} ${value} 超过基线 ${baseline[key]}，样式下沉到 crmwolf 或令牌。` }))
+export function measureComponentStyles(sources) {
+  let componentStyleLines = 0
+  let componentDeepSelectors = 0
+  for (const [filePath, content] of sources) {
+    if (!filePath.startsWith(COMPONENTS) || filePath.startsWith(UI) || !filePath.endsWith('.vue')) continue
+    for (const [, body] of content.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) {
+      componentStyleLines += body.replace(/^\n|\n$/g, '').split('\n').length
+      componentDeepSelectors += body.match(/:deep\(/g)?.length ?? 0
+    }
+  }
+  return { componentStyleLines, componentDeepSelectors }
 }
 
-// GATE-09：只有图标的 Button 必须有 aria-label。自闭合与嵌套 Button 不参与匹配。
-const BUTTON_ELEMENT = /<Button\b((?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*)>((?:(?!<Button\b)[\s\S])*?)<\/Button>/g
+export function checkStyleRatchet(measured, baseline) {
+  return Object.entries(measured)
+    .filter(([key, value]) => baseline[key] !== undefined && value > baseline[key])
+    .map(([key, value]) => ({
+      category: 'style-ratchet',
+      file: 'governance/ratchet.json',
+      line: 0,
+      message: `${key.startsWith('component') ? 'components' : 'views'} ${key} ${value} 超过基线 ${baseline[key]}，样式下沉到 crmwolf 或令牌。`,
+    }))
+}
+
+// GATE-09：只有图标的 Button / button 必须有 aria-label。自闭合与嵌套标签不参与匹配。
+const BUTTON_ELEMENT = /<(Button|button)\b((?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*)>((?:(?!<\1\b)[\s\S])*?)<\/\1>/g
 
 export function findIconOnlyButtons(filePath, content, exceptions = []) {
   if (!filePath.endsWith('.vue') || filePath.startsWith(UI) || isTestFile(filePath)) return []
   const violations = []
   for (const match of content.matchAll(BUTTON_ELEMENT)) {
-    const [element, attrs, inner] = match
+    const [element, _tagName, attrs, inner] = match
     if (/(?:^|\s)(?::|v-bind:)?aria-label(?:ledby)?=|\sv-bind=/.test(attrs)) continue
+    if (/<slot\b/.test(inner) || /<img\b[^>]*\balt=/.test(inner)) continue
     const visibleText = inner.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '').trim()
-    if (visibleText || !/<[A-Z]\w*/.test(inner)) continue
+    if (visibleText || !/<[A-Z]\w*|<svg\b|<component\b/.test(inner)) continue
     const text = element.split('\n')[0].trim()
     if (exceptions.some((exception) => exceptionMatches(exception, filePath, 'icon-button-label', text))) continue
-    violations.push({ category: 'icon-button-label', file: filePath, line: content.slice(0, match.index).split('\n').length, message: '只有图标的 Button 必须提供 aria-label。', text })
+    violations.push({ category: 'icon-button-label', file: filePath, line: content.slice(0, match.index).split('\n').length, message: '只有图标的 Button / button 必须提供 aria-label。', text })
+  }
+  return violations
+}
+
+// Button / DropdownMenuItem 内部已自带 flex gap，禁止在内部图标上叠加 mr-* / ml-*（ml-auto / mr-auto 除外）。
+const BUTTON_OR_MENU_ITEM = /<(Button|DropdownMenuItem)\b((?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*)>((?:(?!<\1\b)[\s\S])*?)<\/\1>/g
+const ICON_WITH_MARGIN = /<[A-Z][A-Za-z0-9]*\b(?:[^>"'/]|\/(?!>)|"[^"]*"|'[^']*')*\b:?class="[^"]*\b(?:mr|ml)-(?:0\.5|1|1\.5|2|2\.5|3|4|space-\d+(?:\.\d+)?)[^"]*"/g
+
+export function findButtonIconMargins(filePath, content, exceptions = []) {
+  if (!filePath.endsWith('.vue') || filePath.startsWith(UI) || isTestFile(filePath)) return []
+  const violations = []
+  for (const containerMatch of content.matchAll(BUTTON_OR_MENU_ITEM)) {
+    const [container, , , inner] = containerMatch
+    const innerStart = containerMatch.index + container.indexOf(inner)
+    for (const iconMatch of inner.matchAll(ICON_WITH_MARGIN)) {
+      const iconText = iconMatch[0].split('\n')[0].trim()
+      if (exceptions.some((exception) => exceptionMatches(exception, filePath, 'button-icon-margin', iconText))) continue
+      const line = content.slice(0, innerStart + iconMatch.index).split('\n').length
+      violations.push({
+        category: 'button-icon-margin',
+        file: filePath,
+        line,
+        message: 'Button / DropdownMenuItem 自带 flex 间距，禁止在内部图标上写 mr-* / ml-*。',
+        text: iconText,
+      })
+    }
   }
   return violations
 }
@@ -458,10 +631,12 @@ function readRepositorySources({ staged }) {
 function inspectRepository({ staged }) {
   const exceptions = readJson(exceptionsPath).exceptions ?? []
   const sources = readRepositorySources({ staged })
-  const measured = measureViewStyles(sources)
+  const measured = { ...measureViewStyles(sources), ...measureComponentStyles(sources) }
   const baseline = readJson(ratchetPath)
   for (const [key, value] of Object.entries(measured)) {
-    if (value < baseline[key]) console.log(`views ${key} 已降到 ${value}（基线 ${baseline[key]}），请同步下调 governance/ratchet.json。`)
+    if (baseline[key] !== undefined && value < baseline[key]) {
+      console.log(`${key.startsWith('component') ? 'components' : 'views'} ${key} 已降到 ${value}（基线 ${baseline[key]}），请同步下调 governance/ratchet.json。`)
+    }
   }
   return [
     ...findOrphanComponents(sources, exceptions),

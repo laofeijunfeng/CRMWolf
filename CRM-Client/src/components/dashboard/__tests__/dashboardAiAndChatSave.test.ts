@@ -88,6 +88,7 @@ import AgentUIChartBlock from '@/components/agent-ui/AgentUIChartBlock.vue'
 import DashboardFilterBuilder from '@/components/dashboard/DashboardFilterBuilder.vue'
 import DashboardSaveFromChatPopover from '@/components/dashboard/DashboardSaveFromChatPopover.vue'
 import DashboardTemplateGalleryModal from '@/components/dashboard/DashboardTemplateGalleryModal.vue'
+import { DatePicker } from '@/components/ui/date-picker'
 import { AgentUIBlockSchema } from '@/schemas/agent-contracts'
 import { DashboardWidgetConfigSchema, type DashboardFieldMeta, type DashboardFilterGroup } from '@/schemas/dashboard'
 import type { ChartBlock, ChartDashboardSaveSpec } from '@/types/agentUi'
@@ -326,19 +327,27 @@ describe('DashboardFilterBuilder fixes for AI-generated filters (T4)', () => {
       },
     })
 
-    // Dual date inputs for between
-    const startInput = wrapper.get('[data-testid="filter-between-start"]')
-    const endInput = wrapper.get('[data-testid="filter-between-end"]')
-    expect(startInput.attributes('type')).toBe('date')
-    expect(endInput.attributes('type')).toBe('date')
-    expect((startInput.element as HTMLInputElement).value).toBe('2026-07-01')
-    expect((endInput.element as HTMLInputElement).value).toBe('2026-12-31')
+    // Dual DatePickers for between (no native <input type="date">)
+    expect(wrapper.findAll('input[type="date"]')).toHaveLength(0)
+    const startPicker = wrapper.get('[data-testid="filter-between-start"]')
+    const endPicker = wrapper.get('[data-testid="filter-between-end"]')
+    expect(startPicker.text()).toContain('2026/7/1')
+    expect(endPicker.text()).toContain('2026/12/31')
 
-    // Single date input for gte (NOT datePresets dropdown)
+    // Single DatePicker for gte (NOT datePresets dropdown)
     const singleDate = wrapper.get('[data-testid="filter-date-input"]')
-    expect(singleDate.attributes('type')).toBe('date')
-    expect((singleDate.element as HTMLInputElement).value).toBe('2026-07-01')
+    expect(singleDate.text()).toContain('2026/7/1')
 
+    const datePickers = wrapper.findAllComponents(DatePicker)
+    expect(datePickers).toHaveLength(3)
+    const firstPicker = datePickers[0]
+    if (!firstPicker) throw new Error('expected first date picker')
+    const emitUpdate = (firstPicker.vm as { $emit?: (event: string, value: Date) => void }).$emit
+    expect(typeof emitUpdate).toBe('function')
+    emitUpdate?.call(firstPicker.vm, 'update:modelValue', new Date(2026, 7, 15))
+    await flushPromises()
+    const afterStartDate = wrapper.emitted('update:modelValue')?.slice(-1)[0]?.[0] as DashboardFilterGroup
+    expect(afterStartDate.conditions[0]?.value).toEqual(['2026-08-15', '2026-12-31'])
     // Multi-select chips for in
     const chips = wrapper.findAll('[data-testid="filter-multi-option"]')
     expect(chips).toHaveLength(3)

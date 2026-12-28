@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ChevronRight, Lock, RefreshCw } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { AlertCircle, ChevronRight, Lock, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { StatusBadge } from '@/components/crmwolf'
+import type { StatusDomain } from '@/utils/statusPresentation'
+import { formatCompactCurrency, formatCompactNumber } from '@/utils/format'
+import { getDashboardSeriesColor } from './dashboardPalette'
 import type {
   ChartDrilldownPayload,
   DashboardQueryResponse,
   DashboardTone,
   DashboardWidgetResponse,
 } from '@/schemas/dashboard'
+
 interface Props {
   widget: DashboardWidgetResponse
   loading: boolean
@@ -27,18 +32,42 @@ const emit = defineEmits<{
   'clear-filters': []
 }>()
 
-const SERIES_PALETTE = [
-  'hsl(var(--brand-indicator))',
-  'hsl(var(--status-info-indicator))',
-  'hsl(var(--muted-foreground))',
-  'hsl(var(--status-success-indicator))',
-  'hsl(var(--status-warning-indicator))',
-  'hsl(var(--status-danger-indicator))',
-] as const
+// 280ms delayed skeleton to avoid fast-fetch flash
+const SKELETON_DELAY_MS = 280
+const showCardSkeleton = ref(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | null = null
 
-function seriesColor(idx: number): string {
-  return SERIES_PALETTE[idx % SERIES_PALETTE.length] ?? 'hsl(var(--brand-indicator))'
-}
+const isCardLoading = computed<boolean>(() => props.loading && props.data === null)
+
+watch(
+  isCardLoading,
+  (loading) => {
+    if (skeletonTimer !== null) {
+      clearTimeout(skeletonTimer)
+      skeletonTimer = null
+    }
+    if (!loading) {
+      showCardSkeleton.value = false
+      return
+    }
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null
+      if (isCardLoading.value) {
+        showCardSkeleton.value = true
+      }
+    }, SKELETON_DELAY_MS)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (skeletonTimer !== null) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = null
+  }
+})
+
+const seriesColor = getDashboardSeriesColor
 
 function toneIndicatorColor(tone: DashboardTone | null | undefined): string {
   if (tone === 'danger') return 'hsl(var(--status-danger-indicator))'
@@ -48,6 +77,15 @@ function toneIndicatorColor(tone: DashboardTone | null | undefined): string {
   return 'hsl(var(--muted-foreground) / 0.55)'
 }
 
+const headerBadgeStatus = computed<{ type: StatusDomain; status: string } | null>(() => {
+  const badge = props.data?.header_badge
+  if (badge === null || badge === undefined) return null
+  if (badge.tone === 'brand') return { type: 'agentFact', status: 'brand' }
+  if (badge.tone === 'success' || badge.tone === 'warning' || badge.tone === 'danger') {
+    return { type: 'generic', status: badge.tone }
+  }
+  return { type: 'generic', status: 'inactive' }
+})
 const isKpi = computed<boolean>(
   () => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi',
 )
@@ -113,19 +151,9 @@ function formatShortBucket(label: string): string {
 function formatCompactMoneyOrNumber(val: number, fmt: string | undefined): string {
   if (!Number.isFinite(val)) return '0'
   if (fmt === 'ratio') return `${(val * 100).toFixed(1)}%`
-  const prefix = fmt === 'money' ? '¥' : ''
-  const abs = Math.abs(val)
-  if (abs >= 100000000) {
-    const num = Number((val / 100000000).toFixed(2))
-    return `${prefix}${num.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}亿`
-  }
-  if (abs >= 10000) {
-    const num = Number((val / 10000).toFixed(1))
-    return `${prefix}${num.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}万`
-  }
-  return `${prefix}${Math.round(val).toLocaleString('zh-CN')}`
+  if (fmt === 'money') return formatCompactCurrency(val)
+  return formatCompactNumber(val)
 }
-
 const normalizedTarget = computed<number | null>(() => {
   const d = props.data
   if (d === null || d.target_value === null || d.target_value === undefined || d.target_value <= 0) {
@@ -558,12 +586,12 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
   <!-- ================================================================ -->
   <div
     v-if="isKpi"
-    class="flex flex-col rounded-[var(--mobile-panel-radius)] border border-hairline bg-card p-space-4 shadow-1"
+    class="dashboard-mobile-card flex flex-col border border-hairline bg-card p-space-4"
     data-dashboard-chart-body
   >
-    <template v-if="loading && data === null">
-      <Skeleton class="h-3.5 w-16 rounded" />
-      <Skeleton class="mt-space-2 h-7 w-24 rounded" />
+    <template v-if="showCardSkeleton">
+      <Skeleton class="h-3.5 w-16 rounded-sm" />
+      <Skeleton class="mt-space-2 h-7 w-24 rounded-sm" />
       <Skeleton class="mt-space-2 h-5 w-14 rounded-pill" />
     </template>
 
@@ -573,41 +601,43 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       data-testid="widget-permission-denied"
     >
       <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
-      <div class="flex items-center gap-space-1.5 py-space-2 text-caption text-muted-foreground">
-        <Lock class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <div class="flex items-center gap-space-1 py-space-2 text-caption text-muted-foreground">
+        <Lock class="size-icon-xs shrink-0" aria-hidden="true" />
         <span>暂无查看权限</span>
       </div>
     </div>
 
     <div v-else-if="error !== null" class="flex flex-col gap-space-2">
       <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
-      <button
+      <Button
         type="button"
-        class="inline-flex items-center gap-1 text-caption font-medium text-brand"
+        variant="ghost"
+        size="sm"
+        class="h-touch-target self-start px-space-2 text-caption font-medium text-brand"
         @click="emit('retry', widget)"
       >
-        <RefreshCw class="h-3 w-3" aria-hidden="true" />
+        <RefreshCw class="size-icon-sm" aria-hidden="true" />
         重试加载
-      </button>
+      </Button>
     </div>
 
     <button
       v-else-if="kpi !== null"
       type="button"
-      class="flex w-full flex-col items-start gap-space-1.5 text-left transition-transform active:scale-[0.98]"
+      class="flex w-full flex-col items-start gap-space-1 text-left transition-transform active:scale-[0.98]"
       @click="handleDrilldown(null, null)"
     >
-      <div class="flex w-full items-center justify-between gap-1">
+      <div class="flex w-full items-center justify-between gap-space-1">
         <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
         <span
           v-if="data?.scope_clipped"
-          class="shrink-0 rounded-pill bg-muted px-1.5 py-0.5 text-caption text-muted-foreground"
+          class="shrink-0 rounded-pill bg-muted px-space-2 py-0.5 text-caption text-muted-foreground"
         >
           本人
         </span>
       </div>
 
-      <div class="w-full truncate text-title font-display font-bold tabular-nums tracking-tight text-foreground">
+      <div class="w-full truncate text-title font-display tabular-nums text-foreground">
         {{ kpi.display }}
       </div>
 
@@ -626,9 +656,9 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       </span>
     </button>
 
-    <div v-else class="flex flex-col gap-space-1.5">
+    <div v-else-if="!isCardLoading" class="flex flex-col gap-space-1">
       <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
-      <span class="text-title font-display font-bold tabular-nums text-muted-foreground">—</span>
+      <span class="text-title font-display tabular-nums text-muted-foreground">—</span>
     </div>
   </div>
 
@@ -637,7 +667,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
   <!-- ================================================================ -->
   <article
     v-else
-    class="flex flex-col rounded-[var(--mobile-panel-radius)] border border-hairline bg-card p-space-4 shadow-1"
+    class="dashboard-mobile-card flex flex-col border border-hairline bg-card p-space-4"
     data-dashboard-chart-body
   >
     <!-- Header: single clean row (Title left, Target / Summary right) -->
@@ -654,30 +684,21 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         </span>
       </div>
 
-      <span
-        v-if="data?.status === 'ok' && data.header_badge !== null && data.header_badge !== undefined"
-        class="inline-flex shrink-0 items-center gap-1 rounded-pill px-2 py-0.5 text-caption font-medium tabular-nums"
-        :class="
-          data.header_badge.tone === 'neutral'
-            ? 'bg-muted text-muted-foreground'
-            : 'tone-surface'
-        "
-        :data-tone="data.header_badge.tone !== 'neutral' ? data.header_badge.tone : undefined"
-      >
-        <span
-          v-if="data.header_badge.dot"
-          class="h-1.5 w-1.5 rounded-pill bg-[hsl(var(--tone-indicator))]"
-          aria-hidden="true"
-        />
-        {{ data.header_badge.label }}
-      </span>
+      <StatusBadge
+        v-if="data?.status === 'ok' && data.header_badge !== null && data.header_badge !== undefined && headerBadgeStatus !== null"
+        :type="headerBadgeStatus.type"
+        :status="headerBadgeStatus.status"
+        :label="data.header_badge.label"
+        size="small"
+        class="shrink-0 tabular-nums"
+      />
       <span
         v-else-if="
           (effectiveChartType === 'horizontal_bar' || effectiveChartType === 'donut') &&
           rankedSummaryBadge !== null &&
           data?.status === 'ok'
         "
-        class="tone-surface shrink-0 rounded-pill px-space-2.5 py-0.5 text-caption font-semibold tabular-nums"
+        class="tone-surface shrink-0 rounded-pill px-space-2 py-0.5 text-caption font-semibold tabular-nums text-tone-brand"
         data-tone="brand"
       >
         {{ rankedSummaryBadge }}
@@ -690,8 +711,8 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       </span>
     </header>
 
-    <!-- Loading skeleton -->
-    <div v-if="loading && data === null" class="mt-space-4 flex flex-col gap-space-2.5">
+    <!-- Loading skeleton (280ms delayed) -->
+    <div v-if="showCardSkeleton" class="mt-space-4 flex flex-col gap-space-2">
       <Skeleton class="h-36 w-full rounded-lg" />
     </div>
 
@@ -701,7 +722,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       class="mt-space-3 flex items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-caption text-muted-foreground"
       data-testid="widget-permission-denied"
     >
-      <Lock class="h-4 w-4 shrink-0" aria-hidden="true" />
+      <Lock class="size-icon-sm shrink-0" aria-hidden="true" />
       <span>{{ data.permission_message ?? '暂无查看权限，数据已受保护' }}</span>
     </div>
 
@@ -710,16 +731,16 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       v-else-if="error !== null || data?.status === 'error'"
       class="mt-space-3 flex flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-center"
     >
+      <AlertCircle class="size-icon-sm text-tone-danger" aria-hidden="true" />
       <p class="m-0 text-caption text-muted-foreground">{{ error ?? '图表加载失败，请重试' }}</p>
-      <Button type="button" variant="outline" size="sm" class="rounded-pill" @click="emit('retry', widget)">
-        <RefreshCw class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+      <Button type="button" variant="outline" size="sm" @click="emit('retry', widget)">
         重试
       </Button>
     </div>
 
     <!-- Empty / Filtered empty -->
     <div
-      v-else-if="data === null || data.status === 'empty' || data.status === 'filtered_empty'"
+      v-else-if="!isCardLoading && (data === null || data.status === 'empty' || data.status === 'filtered_empty')"
       class="mt-space-3 flex flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-center"
     >
       <p class="m-0 text-caption text-muted-foreground">
@@ -730,13 +751,11 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         type="button"
         variant="outline"
         size="sm"
-        class="rounded-pill"
         @click="emit('clear-filters')"
       >
         清除筛选
       </Button>
     </div>
-
     <!-- 2A. Purpose-Built Mobile Bar Chart (full-width, no Y-axis clutter, matches Design PNG 6) -->
     <div v-else-if="effectiveChartType === 'bar'" class="mt-space-3 flex flex-col">
       <div
@@ -769,13 +788,13 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
 
         <div
           class="flex h-full items-end px-space-1"
-          :class="barColumns.length > 7 ? 'gap-1' : 'gap-space-2.5'"
+          :class="barColumns.length > 7 ? 'gap-space-1' : 'gap-space-2'"
         >
           <button
             v-for="col in barColumns"
             :key="col.bucketKey"
             type="button"
-            class="group flex h-full min-w-0 flex-1 flex-col items-center justify-end focus-visible:outline-none"
+            class="group flex h-full min-w-0 flex-1 flex-col items-center justify-end"
             :aria-label="`${col.bucketLabel}，点击查看明细`"
             @click="handleDrilldown(col.bucketKey, col.bucketLabel)"
           >
@@ -809,7 +828,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       <!-- Compact X-axis labels -->
       <div
         class="mt-space-2 flex items-center px-space-1"
-        :class="barColumns.length > 7 ? 'gap-1' : 'gap-space-2.5'"
+        :class="barColumns.length > 7 ? 'gap-space-1' : 'gap-space-2'"
       >
         <span
           v-for="col in barColumns"
@@ -844,7 +863,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
 
       <button
         type="button"
-        class="w-full text-left focus-visible:outline-none"
+        class="w-full text-left"
         :aria-label="`查看 ${widget.title} 明细`"
         @click="handleDrilldown(null, null)"
       >
@@ -913,7 +932,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         </svg>
       </button>
 
-      <div class="mt-space-1.5 flex items-center justify-between px-space-1">
+      <div class="mt-space-2 flex items-center justify-between px-space-1">
         <span
           v-for="pt in lineChartModel.xLabels"
           :key="pt.bucketKey"
@@ -934,7 +953,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         v-for="step in mobileFunnelRows"
         :key="step.key"
         type="button"
-        class="flex min-h-11 w-full items-center gap-space-2.5 text-left transition-opacity active:opacity-80"
+        class="flex min-h-touch-target w-full items-center gap-space-2 text-left transition-opacity active:opacity-80"
         @click="handleDrilldown(step.key, step.label)"
       >
         <span class="w-16 shrink-0 truncate text-caption font-medium text-foreground">
@@ -963,7 +982,7 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
         v-for="row in rankedRows"
         :key="row.bucketKey"
         type="button"
-        class="flex min-h-11 w-full items-center justify-between gap-space-3 py-space-2 text-left transition-colors active:bg-wash-hover"
+        class="flex min-h-touch-target w-full items-center justify-between gap-space-3 py-space-2 text-left transition-colors active:bg-wash-hover"
         @click="handleDrilldown(row.bucketKey, row.bucketLabel)"
       >
         <span class="flex min-w-0 items-center gap-space-2">
@@ -1010,3 +1029,10 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
     </div>
   </article>
 </template>
+
+<style scoped>
+.dashboard-mobile-card {
+  border-radius: var(--mobile-card-radius);
+  box-shadow: var(--mobile-card-shadow);
+}
+</style>

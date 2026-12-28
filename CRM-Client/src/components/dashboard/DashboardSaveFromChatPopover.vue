@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, Info, Loader2, Plus, X } from 'lucide-vue-next'
+import { Check, Info, Plus, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
+import { InputField } from '@/components/crmwolf'
 import { dashboardApi } from '@/api/dashboard'
 import type { DashboardSummaryResponse } from '@/schemas/dashboard'
 import type { ChartDashboardSaveSpec } from '@/types/agentUi'
@@ -27,16 +27,47 @@ const emit = defineEmits<{
 
 const router = useRouter()
 
+const SKELETON_DELAY_MS = 280
 const open = ref<boolean>(false)
 const chartTitle = ref<string>(props.spec.default_title)
 const boards = ref<DashboardSummaryResponse[]>([])
 const boardsLoading = ref<boolean>(false)
+const showBoardsSkeleton = ref<boolean>(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | null = null
 const boardsError = ref<string | null>(null)
 const selectedBoardId = ref<string | null>(null)
 const creatingNewBoard = ref<boolean>(false)
 const newBoardName = ref<string>('')
 const submitting = ref<boolean>(false)
 const saveError = ref<string | null>(null)
+
+watch(
+  boardsLoading,
+  (loading) => {
+    if (skeletonTimer !== null) {
+      clearTimeout(skeletonTimer)
+      skeletonTimer = null
+    }
+    if (!loading) {
+      showBoardsSkeleton.value = false
+      return
+    }
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null
+      if (boardsLoading.value) {
+        showBoardsSkeleton.value = true
+      }
+    }, SKELETON_DELAY_MS)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (skeletonTimer !== null) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = null
+  }
+})
 
 const editableBoards = computed<DashboardSummaryResponse[]>(() =>
   boards.value.filter(
@@ -169,7 +200,8 @@ async function handleConfirmSave(): Promise<void> {
       <button
         v-if="spec.saveable"
         type="button"
-        class="inline-flex h-control-sm shrink-0 items-center gap-1 rounded-pill bg-brand/10 px-space-3 text-caption font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+        class="tone-surface inline-flex h-touch-target shrink-0 items-center gap-space-1 rounded-pill px-space-3 text-caption font-medium text-tone-brand transition-colors hover:opacity-90 disabled:pointer-events-none disabled:opacity-disabled sm:h-control-sm"
+        data-tone="brand"
         :disabled="disabled"
         data-testid="chart-save-to-board-trigger"
       >
@@ -178,11 +210,11 @@ async function handleConfirmSave(): Promise<void> {
       <button
         v-else
         type="button"
-        class="inline-flex h-control-sm shrink-0 items-center gap-1 rounded-pill border border-hairline bg-muted/50 px-space-3 text-caption font-medium text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+        class="inline-flex h-touch-target shrink-0 items-center gap-space-1 rounded-pill border border-hairline bg-muted/50 px-space-3 text-caption font-medium text-muted-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-disabled sm:h-control-sm"
         :disabled="disabled"
         data-testid="chart-save-disabled-trigger"
       >
-        <Info class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <Info class="size-icon-xs shrink-0" aria-hidden="true" />
         <span>暂不支持保存</span>
       </button>
     </PopoverTrigger>
@@ -200,34 +232,38 @@ async function handleConfirmSave(): Promise<void> {
         <!-- Popover header -->
         <div class="flex items-center justify-between gap-space-2">
           <h4 class="m-0 text-body font-semibold text-foreground">保存到看板</h4>
-          <button
+          <Button
             type="button"
-            class="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-wash-hover hover:text-foreground"
-            aria-label="关闭保存到看板"
+            variant="ghost"
+            size="icon-sm"
+            class="h-touch-target min-w-touch-target text-muted-foreground hover:text-foreground sm:h-control-sm sm:min-w-0"
+            aria-label="关闭"
             @click="open = false"
           >
-            <X class="h-4 w-4" aria-hidden="true" />
-          </button>
+            <X class="size-icon-sm" aria-hidden="true" />
+          </Button>
         </div>
 
         <!-- Editable chart title -->
-        <Input
-          v-model="chartTitle"
+        <InputField
+          id="save-popover-chart-title"
+          :model-value="chartTitle"
           maxlength="120"
           placeholder="输入图表标题"
-          class="h-control-lg rounded-md text-body"
+          aria-label="图表标题"
           data-testid="save-popover-title-input"
+          @update:model-value="(val) => { chartTitle = String(val) }"
         />
 
         <!-- Editable boards list -->
-        <div v-if="boardsLoading" class="flex flex-col gap-space-2">
+        <div v-if="showBoardsSkeleton" class="flex flex-col gap-space-2">
           <Skeleton class="h-10 rounded-md" />
           <Skeleton class="h-10 rounded-md" />
         </div>
 
         <div
           v-else-if="boardsError !== null"
-          class="flex items-center justify-between gap-space-2 rounded-md border border-hairline bg-surface-inset px-space-3 py-space-2 text-caption text-destructive"
+          class="flex items-center justify-between gap-space-2 rounded-md border border-hairline bg-surface-inset px-space-3 py-space-2 text-caption text-tone-danger"
         >
           <span>{{ boardsError }}</span>
           <button
@@ -239,10 +275,10 @@ async function handleConfirmSave(): Promise<void> {
           </button>
         </div>
 
-        <template v-else>
+        <template v-else-if="!boardsLoading">
           <div
             v-if="editableBoards.length > 0"
-            class="flex max-h-48 flex-col gap-space-1.5 overflow-y-auto"
+            class="flex max-h-48 flex-col gap-space-2 overflow-y-auto"
             role="radiogroup"
             aria-label="选择目标看板"
           >
@@ -252,20 +288,21 @@ async function handleConfirmSave(): Promise<void> {
               type="button"
               role="radio"
               :aria-checked="!creatingNewBoard && selectedBoardId === board.public_id"
-              class="flex w-full items-center justify-between gap-space-2 rounded-md border px-space-3 py-2.5 text-left text-body transition-colors"
+              class="flex min-h-touch-target w-full items-center justify-between gap-space-2 rounded-md border px-space-3 py-space-2 text-left text-body transition-colors sm:min-h-0"
               :class="
                 !creatingNewBoard && selectedBoardId === board.public_id
-                  ? 'border-brand bg-brand/5 font-medium text-brand'
+                  ? 'tone-surface border-brand/30 font-medium text-tone-brand'
                   : 'border-hairline bg-card text-foreground hover:bg-wash-hover'
               "
+              :data-tone="!creatingNewBoard && selectedBoardId === board.public_id ? 'brand' : undefined"
               data-testid="save-popover-board-item"
               :data-board-id="board.public_id"
               @click="selectBoard(board.public_id)"
             >
-              <span class="flex min-w-0 items-center gap-1.5">
+              <span class="flex min-w-0 items-center gap-space-1">
                 <Check
                   v-if="!creatingNewBoard && selectedBoardId === board.public_id"
-                  class="h-3.5 w-3.5 shrink-0 text-brand"
+                  class="size-icon-xs shrink-0"
                   aria-hidden="true"
                 />
                 <span class="truncate">{{ board.name }}</span>
@@ -277,13 +314,16 @@ async function handleConfirmSave(): Promise<void> {
           </div>
 
           <!-- Inline "+ 新建个人看板" (Q1=A auto-expands when 0 editable boards; Q4=A single-step create & save) -->
-          <div v-if="creatingNewBoard" class="flex flex-col gap-1.5">
-            <Input
-              v-model="newBoardName"
+          <div v-if="creatingNewBoard" class="flex flex-col gap-space-2">
+            <InputField
+              id="save-popover-new-board"
+              :model-value="newBoardName"
               maxlength="80"
               placeholder="输入新个人看板名称"
-              class="h-control-lg rounded-md border-brand/60 text-body"
+              aria-label="新个人看板名称"
+              control-class="border-brand/60"
               data-testid="save-popover-new-board-input"
+              @update:model-value="(val) => { newBoardName = String(val) }"
               @keydown.enter.prevent="handleConfirmSave"
             />
             <p class="m-0 text-caption text-muted-foreground">
@@ -294,11 +334,11 @@ async function handleConfirmSave(): Promise<void> {
           <button
             v-else
             type="button"
-            class="flex w-full items-center gap-1.5 rounded-md border border-dashed border-hairline px-space-3 py-2.5 text-left text-body font-medium text-brand transition-colors hover:border-brand/50 hover:bg-brand/5"
+            class="flex min-h-touch-target w-full items-center gap-space-1 rounded-md border border-dashed border-hairline px-space-3 py-space-2 text-left text-body font-medium text-brand transition-colors hover:border-brand/50 hover:bg-wash-hover sm:min-h-0"
             data-testid="save-popover-new-board-btn"
             @click="startCreatingBoard"
           >
-            <Plus class="h-4 w-4 shrink-0" aria-hidden="true" />
+            <Plus class="size-icon-sm shrink-0" aria-hidden="true" />
             <span>新建个人看板</span>
           </button>
         </template>
@@ -306,20 +346,20 @@ async function handleConfirmSave(): Promise<void> {
         <!-- Save failure feedback (preserves title & selection) -->
         <p
           v-if="saveError !== null"
-          class="m-0 text-caption text-destructive"
+          class="m-0 text-caption text-tone-danger"
           role="alert"
           data-testid="save-popover-error"
         >
           {{ saveError }}
         </p>
 
-        <!-- Popover footer buttons (Design PNG 5) -->
+        <!-- Popover footer buttons -->
         <div class="flex items-center justify-end gap-space-2 pt-space-1">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            class="h-control rounded-pill px-space-4"
+            class="h-touch-target px-space-4 sm:h-control"
             :disabled="submitting"
             @click="open = false"
           >
@@ -328,13 +368,13 @@ async function handleConfirmSave(): Promise<void> {
           <Button
             type="button"
             size="sm"
-            class="h-control rounded-pill px-space-4"
-            :disabled="!canConfirm || submitting"
+            class="h-touch-target px-space-4 sm:h-control"
+            :loading="submitting"
+            :disabled="!canConfirm"
             data-testid="save-popover-confirm-btn"
             @click="handleConfirmSave"
           >
-            <Loader2 v-if="submitting" class="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            <span>{{ submitting ? '保存中…' : '确认保存' }}</span>
+            确认保存
           </Button>
         </div>
       </div>
@@ -349,17 +389,19 @@ async function handleConfirmSave(): Promise<void> {
       class="w-popover-sm p-space-3"
       data-testid="chart-save-disabled-popover"
     >
-      <div class="flex flex-col gap-1.5">
+      <div class="flex flex-col gap-space-2">
         <div class="flex items-center justify-between gap-space-2">
           <span class="text-caption font-semibold text-foreground">暂不支持保存到看板</span>
-          <button
+          <Button
             type="button"
-            class="inline-flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground hover:bg-wash-hover hover:text-foreground"
-            aria-label="关闭说明"
+            variant="ghost"
+            size="icon-sm"
+            class="h-touch-target min-w-touch-target text-muted-foreground hover:text-foreground sm:h-control-sm sm:min-w-0"
+            aria-label="关闭"
             @click="open = false"
           >
-            <X class="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+            <X class="size-icon-sm" aria-hidden="true" />
+          </Button>
         </div>
         <p class="m-0 text-caption text-muted-foreground" data-testid="chart-save-disabled-reason">
           {{ spec.disabled_reason ?? '该图表包含暂不支持实时重算的条件，暂无法保存为看板卡片。' }}

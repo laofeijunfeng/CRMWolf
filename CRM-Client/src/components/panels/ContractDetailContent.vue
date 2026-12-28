@@ -1050,7 +1050,7 @@ onBeforeUnmount((): void => {
           >
             <template #action>
               <Button variant="outline" @click="handleRetry">
-                <RefreshCw class="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                <RefreshCw class="size-icon-sm" aria-hidden="true" />
                 重新加载
               </Button>
             </template>
@@ -1188,8 +1188,8 @@ onBeforeUnmount((): void => {
                       <template v-if="item.attachment_name !== null" #actions>
                         <Tooltip>
                           <TooltipTrigger as-child>
-                            <Button type="button" variant="ghost" size="icon" class="h-7 w-7" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
-                              <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                            <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
+                              <Download class="size-icon-sm" aria-hidden="true" />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
@@ -1221,7 +1221,7 @@ onBeforeUnmount((): void => {
                         :aria-label="`下载${pendingContractRevoke.attachment_name}`"
                         @click="downloadContractRevokeAttachment(pendingContractRevoke)"
                       >
-                        <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                        <Download class="size-icon-sm" aria-hidden="true" />
                         {{ pendingContractRevoke.attachment_name }}
                       </Button>
                     </div>
@@ -1255,8 +1255,8 @@ onBeforeUnmount((): void => {
                       <template v-if="item.attachment_name !== null" #actions>
                         <Tooltip>
                           <TooltipTrigger as-child>
-                            <Button type="button" variant="ghost" size="icon" class="h-7 w-7" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
-                              <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                            <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
+                              <Download class="size-icon-sm" aria-hidden="true" />
                             </Button>
                           </TooltipTrigger>
                           <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
@@ -1283,22 +1283,20 @@ onBeforeUnmount((): void => {
                       v-if="file.url && isContractFilePreviewable(file)"
                       type="button"
                       variant="ghost"
-                      size="icon"
-                      class="h-7 w-7"
+                      size="icon-sm"
                       :aria-label="`预览${file.name}`"
                       @click="openContractFilePreview(file)"
                     >
-                      <Eye class="h-3.5 w-3.5" aria-hidden="true" />
+                      <Eye class="size-icon-sm" aria-hidden="true" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
-                      class="h-7 w-7"
+                      size="icon-sm"
                       :aria-label="`下载${file.name}`"
                       @click="handleDownloadContractFile(file)"
                     >
-                      <Download class="h-3.5 w-3.5" aria-hidden="true" />
+                      <Download class="size-icon-sm" aria-hidden="true" />
                     </Button>
                   </template>
                 </FileRow>
@@ -1469,7 +1467,7 @@ onBeforeUnmount((): void => {
                       :aria-label="`下载${pendingContractRevoke.attachment_name}`"
                       @click="downloadContractRevokeAttachment(pendingContractRevoke)"
                     >
-                      <Download class="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                      <Download class="size-icon-sm" aria-hidden="true" />
                       {{ pendingContractRevoke.attachment_name }}
                     </Button>
                   </div>

@@ -57,6 +57,14 @@ _ALLOWED_FROM: dict[str, tuple[str, ...]] = {
     UNCOVERED_DISMISSED: (UNCOVERED_OPEN, UNCOVERED_IN_PROGRESS),
 }
 
+_REASON_LABELS: dict[str, str] = {
+    "not_in_crm": "缺少数据或字段",
+    "unsupported_combination": "暂不支持组合",
+    "permission_denied": "权限不足",
+    "not_found": "未查到记录",
+    "out_of_scope": "超出能力范围",
+}
+
 
 class UncoveredQuestionError(ValueError):
     """Typed domain error carrying an HTTP status code (404/409/422)."""
@@ -179,6 +187,22 @@ def _longest_run(detail: str, question: str, position: int, min_chars: int) -> i
     return best
 
 
+def _matches_query(row: AssistantUncoveredQuestion, row_tags: TagSet, needle: str) -> bool:
+    parts = (
+        row.detail or "",
+        _week_label(_iso_key(row.created_time)),
+        row.reason or "",
+        _REASON_LABELS.get(row.reason, ""),
+        *row_tags.objects,
+        *row_tags.fields,
+        *row_tags.calibers,
+        row.resolution_ref or "",
+        row.resolution_case or "",
+        row.resolution_note or "",
+    )
+    return needle in " ".join(part for part in parts if part).lower()
+
+
 def list_uncovered_questions(
     db: Session,
     *,
@@ -187,10 +211,11 @@ def list_uncovered_questions(
     reason: str | None = None,
     object_tag: str | None = None,
     field_tag: str | None = None,
+    q: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> UncoveredListResponse:
-    """Admin backlog list with team isolation and optional status/reason/object/field filters."""
+    """Admin backlog list with team isolation and optional status/reason/object/field/search filters."""
     if not LIST_LIMIT_MIN <= limit <= LIST_LIMIT_MAX:
         raise UncoveredQuestionError(f"limit must be between {LIST_LIMIT_MIN} and {LIST_LIMIT_MAX}", status_code=422)
     if offset < 0:
@@ -203,13 +228,16 @@ def list_uncovered_questions(
     rows = list_team_rows(db, team_id=team_id, status=status, reason=reason)
     obj_filter = (object_tag or "").strip() or None
     fld_filter = (field_tag or "").strip() or None
+    needle = (q or "").strip().lower()
     filtered: list[AssistantUncoveredQuestion] = []
     for row in rows:
-        if obj_filter or fld_filter:
+        if obj_filter or fld_filter or needle:
             row_tags = _row_tags(row)
             if obj_filter and obj_filter not in row_tags.objects:
                 continue
             if fld_filter and fld_filter not in row_tags.fields:
+                continue
+            if needle and not _matches_query(row, row_tags, needle):
                 continue
         filtered.append(row)
 

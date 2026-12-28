@@ -78,6 +78,7 @@ const stateClass = (step: ProgressDotStep): Record<string, boolean> => ({
 </template>
 
 <style scoped lang="scss">
+@use 'sass:math';
 @use '@/styles/tokens.scss' as *;
 
 // 节点行 16px 高：圆点在第一行居中，名称下一行是小字；连线对齐圆点中心
@@ -189,7 +190,7 @@ $dot: 10px;
   flex: 1 1 0;
   min-width: 16px;
   height: 2px;
-  margin-top: ($dot-row - 2px) / 2;
+  margin-top: math.div($dot-row - 2px, 2);
   background: hsl(var(--border));
 
   &.is-done {

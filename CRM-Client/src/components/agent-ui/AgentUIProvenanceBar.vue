@@ -53,8 +53,9 @@ const onVerifyClick = (): void => {
       <span
         class="inline-flex max-w-full items-center gap-1 rounded-pill border px-2 py-0.5 text-caption font-medium"
         :class="provenance.scope_clipped
-          ? 'border-warning/25 bg-warning/10 text-warning'
+          ? 'tone-surface border-transparent'
           : 'border-hairline bg-card/80 text-muted-foreground'"
+        :data-tone="provenance.scope_clipped ? 'warning' : undefined"
         :title="scopeTitle"
         :data-scope-clipped="provenance.scope_clipped ? 'true' : 'false'"
         data-provenance-scope
@@ -69,7 +70,7 @@ const onVerifyClick = (): void => {
     </div>
     <button
       type="button"
-      class="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 disabled:pointer-events-none disabled:opacity-50"
+      class="inline-flex h-control-sm shrink-0 items-center gap-1 rounded-md px-2 text-caption font-medium text-brand transition-colors hover:bg-wash-hover disabled:pointer-events-none disabled:opacity-disabled max-[767px]:min-h-touch-target"
       :disabled="disabled === true"
       :aria-label="verifyLabel"
       data-provenance-verify

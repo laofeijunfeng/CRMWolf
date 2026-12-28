@@ -399,4 +399,107 @@ describe('TopBarTabs', () => {
     const memberItems = Array.from(memberMenu?.querySelectorAll('.tab-menu-item') ?? []).map((el) => el.textContent?.trim())
     expect(memberItems).toEqual(['复制为我的视图'])
   })
+
+  it('keeps custom Bookmark icon and add-view button while suppressing hover popover when showTabPopover is false', async () => {
+    vi.useFakeTimers()
+    const onAddView = vi.fn()
+    const wrapper = mountTabs({
+      showCustomMenu: true,
+      showTabPopover: false,
+      canAddView: true,
+      addViewLabel: '新建看板',
+      onAddView,
+    })
+
+    const tabItems = wrapper.findAll('.tabs-item')
+    expect(tabItems[0]?.find('.tab-custom-icon').exists()).toBe(false)
+    const customTab = tabItems[2]
+    expect(customTab).toBeDefined()
+    expect(customTab?.find('.tab-custom-icon').exists()).toBe(true)
+
+    const addBtn = wrapper.find('[aria-label="新建看板"]')
+    expect(addBtn.exists()).toBe(true)
+    await addBtn.trigger('click')
+    expect(onAddView).toHaveBeenCalledTimes(1)
+
+    await customTab?.trigger('mouseenter')
+    vi.advanceTimersByTime(200)
+    await wrapper.vm.$nextTick()
+    expect(document.body.querySelector('.tab-view-popover')).toBeNull()
+  })
+
+  it('renders #trailing slot immediately inside shell and reserves its width when folding overflow tabs', async () => {
+    const resizeCallbacks: (() => void)[] = []
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(() => cb([], this as unknown as ResizeObserver))
+      }
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    const manyTabs = [
+      { key: 'all', label: '管理层总览', viewKind: 'built-in' as const },
+      { key: 'sales', label: '销售过程', viewKind: 'built-in' as const },
+      { key: 'custom-1', label: '华东看板', viewKind: 'custom' as const },
+    ]
+    const wrapper = mount(TooltipProvider, {
+      attachTo: document.body,
+      slots: {
+        default: () => h(
+          TopBarTabs,
+          {
+            tabs: manyTabs,
+            activeTab: 'all',
+            showTabPopover: false,
+            canAddView: true,
+          },
+          {
+            trailing: () => h('button', { type: 'button', 'data-testid': 'trailing-dir-btn' }, '全部'),
+          },
+        ),
+      },
+    })
+    mountedWrappers.push(wrapper)
+    await wrapper.vm.$nextTick()
+
+    const shell = wrapper.find('.top-bar-tabs-shell').element as HTMLElement
+    expect(wrapper.find('.top-bar-tabs-shell [data-testid="trailing-dir-btn"]').exists()).toBe(true)
+
+    Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 330 })
+    wrapper.findAll('.tabs-measure-item').forEach((item) => {
+      vi.spyOn(item.element, 'getBoundingClientRect').mockReturnValue({
+        width: 90,
+        height: 32,
+        top: 0,
+        left: 0,
+        right: 90,
+        bottom: 32,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+    })
+    const trailingWrapper = wrapper.find('[data-testid="trailing-dir-btn"]').element.parentElement as HTMLElement
+    vi.spyOn(trailingWrapper, 'getBoundingClientRect').mockReturnValue({
+      width: 32,
+      height: 32,
+      top: 0,
+      left: 0,
+      right: 32,
+      bottom: 32,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    resizeCallbacks.forEach((fn) => fn())
+    await wrapper.vm.$nextTick()
+
+    // 3 tabs = 90*3 + 6*2 = 282px; available = 330 - (32+4 add) - (32+4 trailing) = 258px -> must fold into +N
+    expect(wrapper.find('.tabs-overflow-trigger').exists()).toBe(true)
+    expect(wrapper.findAll('.tabs-item').length).toBeLessThan(3)
+  })
 })

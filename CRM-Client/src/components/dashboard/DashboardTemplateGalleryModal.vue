@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { AlertCircle, Loader2, Plus, Sparkles, Trash2, X } from 'lucide-vue-next'
+import { AlertCircle, Inbox, Loader2, Plus, SearchX, Sparkles, Trash2, X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -9,8 +9,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  Empty,
+  EmptyContent,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ErrorState } from '@/components/crmwolf'
 import { dashboardApi } from '@/api/dashboard'
 import type {
   ChartTemplateCategoryCount,
@@ -83,21 +91,44 @@ const selectedTemplate = computed<ChartTemplateItemResponse | null>(
   () => items.value.find((item) => item.key === selectedKey.value) ?? items.value[0] ?? null,
 )
 
+const loadError = ref<string | null>(null)
+const showSkeleton = ref<boolean>(false)
 let searchTimer: number | undefined
+let skeletonTimer: number | undefined
+
+watch(
+  () => dashboardStore.templatesLoading,
+  (loading) => {
+    window.clearTimeout(skeletonTimer)
+    if (!loading) {
+      showSkeleton.value = false
+      return
+    }
+    skeletonTimer = window.setTimeout(() => {
+      showSkeleton.value = true
+    }, 280)
+  },
+  { immediate: true },
+)
 
 async function fetchTemplates(): Promise<void> {
   const kw = searchQuery.value.trim()
-  const res = await dashboardStore.loadTemplates({
-    category: kw !== '' ? null : activeCategory.value,
-    q: kw !== '' ? kw : null,
-  })
-  if (res.items.length > 0) {
-    const stillExists = res.items.some((item) => item.key === selectedKey.value)
-    if (!stillExists) {
-      selectedKey.value = res.items[0]?.key ?? null
+  loadError.value = null
+  try {
+    const res = await dashboardStore.loadTemplates({
+      category: kw !== '' ? null : activeCategory.value,
+      q: kw !== '' ? kw : null,
+    })
+    if (res.items.length > 0) {
+      const stillExists = res.items.some((item) => item.key === selectedKey.value)
+      if (!stillExists) {
+        selectedKey.value = res.items[0]?.key ?? null
+      }
+    } else {
+      selectedKey.value = null
     }
-  } else {
-    selectedKey.value = null
+  } catch (err: unknown) {
+    loadError.value = err instanceof Error ? err.message : '加载图表模板失败，请稍后重试'
   }
 }
 
@@ -119,6 +150,7 @@ watch(
 
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
+  window.clearTimeout(skeletonTimer)
   aiAbortController?.abort()
   aiAbortController = null
 })
@@ -274,15 +306,28 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             @keydown.ctrl.enter.prevent="handleAiGenerate()"
           />
           <Button
+            v-if="searchQuery !== ''"
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            class="shrink-0 text-muted-foreground hover:text-foreground"
+            aria-label="清空搜索"
+            data-testid="template-gallery-clear-search-btn"
+            @click="searchQuery = ''; aiFeedback = null"
+          >
+            <X class="size-icon-xs" aria-hidden="true" />
+          </Button>
+          <Button
             type="button"
             variant="ghost"
             size="sm"
-            class="h-control-sm shrink-0 rounded-pill bg-brand/10 px-space-3 text-caption font-medium text-brand transition-colors hover:bg-brand/15 hover:text-brand"
+            data-tone="brand"
+            class="tone-surface h-control-sm shrink-0 px-space-3 text-caption font-medium transition-opacity hover:opacity-90"
             :disabled="aiLoading || searchQuery.trim() === ''"
             data-testid="template-gallery-ai-generate-btn"
             @click="handleAiGenerate()"
           >
-            <Loader2 v-if="aiLoading" class="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <Loader2 v-if="aiLoading" class="size-icon-xs animate-spin motion-reduce:animate-none" aria-hidden="true" />
             <span>{{ aiLoading ? '生成中…' : 'AI 生成' }}</span>
           </Button>
         </div>
@@ -290,7 +335,7 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
         <!-- Inline AI feedback banner (never clears searchQuery, Q5=A) -->
         <div
           v-if="aiFeedback !== null"
-          class="tone-surface mt-space-3 flex flex-col gap-space-2 rounded-lg border px-space-3 py-space-2.5 text-left"
+          class="tone-surface mt-space-3 flex flex-col gap-space-2 rounded-lg border px-space-3 py-space-2 text-left"
           :data-tone="
             aiFeedback.status === 'permission_denied' || aiFeedback.status === 'error'
               ? 'danger'
@@ -325,7 +370,7 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
               v-for="suggestion in aiFeedback.suggestions"
               :key="suggestion"
               type="button"
-              class="inline-flex items-center gap-1 rounded-pill border border-hairline bg-card px-2.5 py-1 text-caption font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand disabled:pointer-events-none disabled:opacity-50"
+              class="inline-flex items-center gap-1 rounded-pill border border-hairline bg-card px-2.5 py-1 text-caption font-medium text-foreground transition-colors hover:border-brand/40 hover:text-brand disabled:pointer-events-none disabled:opacity-disabled"
               :disabled="aiLoading"
               data-testid="template-gallery-ai-suggestion"
               @click="handleAiGenerate(suggestion)"
@@ -338,7 +383,7 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
               type="button"
               variant="outline"
               size="sm"
-              class="h-control-xs rounded-pill bg-card text-caption"
+              class="h-control-xs bg-card text-caption"
               :disabled="aiLoading"
               data-testid="template-gallery-ai-retry-btn"
               @click="handleAiGenerate()"
@@ -363,9 +408,10 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             class="flex shrink-0 items-center justify-between rounded-md px-space-3 py-2 text-left text-body transition-colors"
             :class="
               activeCategory === cat.key && searchQuery.trim() === ''
-                ? 'bg-brand/10 font-medium text-brand'
+                ? 'tone-surface font-medium'
                 : 'text-foreground hover:bg-wash-hover'
             "
+            :data-tone="activeCategory === cat.key && searchQuery.trim() === '' ? 'brand' : undefined"
             @click="handleSelectCategory(cat.key)"
           >
             <span>{{ cat.label }}</span>
@@ -381,9 +427,10 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
             class="flex shrink-0 items-center justify-between rounded-md px-space-3 py-2 text-left text-body transition-colors"
             :class="
               activeCategory === cat.key && searchQuery.trim() === ''
-                ? 'bg-brand/10 font-medium text-brand'
+                ? 'tone-surface font-medium'
                 : 'text-foreground hover:bg-wash-hover'
             "
+            :data-tone="activeCategory === cat.key && searchQuery.trim() === '' ? 'brand' : undefined"
             @click="handleSelectCategory(cat.key)"
           >
             <span>{{ cat.label }}</span>
@@ -405,53 +452,72 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
         <div class="min-h-0 overflow-y-auto p-space-6">
           <div
             v-if="dashboardStore.templatesLoading"
-            class="grid grid-cols-1 gap-space-4 sm:grid-cols-2 lg:grid-cols-3"
+            class="min-h-60"
+            aria-busy="true"
           >
-            <Skeleton v-for="n in 6" :key="n" class="h-44 rounded-lg" />
+            <div
+              v-if="showSkeleton"
+              class="grid grid-cols-1 gap-space-4 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              <Skeleton v-for="n in 6" :key="n" class="h-44 rounded-lg" />
+            </div>
           </div>
 
-          <div
-            v-else-if="items.length === 0"
-            class="flex h-60 flex-col items-center justify-center gap-space-3 text-center"
+          <ErrorState
+            v-else-if="loadError !== null"
+            title="加载图表模板失败"
+            :description="loadError"
           >
-            <p class="m-0 text-body text-muted-foreground">未找到匹配的图表模板</p>
-            <div class="flex flex-wrap items-center justify-center gap-space-2">
+            <template #action>
+              <Button type="button" variant="outline" size="sm" @click="fetchTemplates">
+                重试
+              </Button>
+            </template>
+          </ErrorState>
+
+          <Empty
+            v-else-if="items.length === 0"
+            density="compact"
+            class="h-60"
+          >
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <SearchX v-if="searchQuery.trim() !== ''" aria-hidden="true" />
+                <Inbox v-else aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>未找到匹配的图表模板</EmptyTitle>
+            </EmptyHeader>
+            <EmptyContent class="flex-row flex-wrap items-center justify-center gap-space-2">
               <Button
                 v-if="searchQuery.trim() !== ''"
                 type="button"
                 size="sm"
-                class="rounded-pill"
                 :disabled="aiLoading"
                 data-testid="template-gallery-empty-ai-btn"
                 @click="handleAiGenerate()"
               >
-                <Loader2 v-if="aiLoading" class="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                <Sparkles v-else class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                <Loader2 v-if="aiLoading" class="size-icon-xs animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                <Sparkles v-else class="size-icon-xs" aria-hidden="true" />
                 {{ aiLoading ? '生成中…' : '用 AI 生成这张图' }}
               </Button>
-              <Button type="button" variant="outline" size="sm" class="rounded-pill" @click="emit('create-blank')">
-                <Plus class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              <Button type="button" variant="outline" size="sm" @click="emit('create-blank')">
+                <Plus class="size-icon-xs" aria-hidden="true" />
                 从空白自定义创建
               </Button>
-            </div>
-          </div>
+            </EmptyContent>
+          </Empty>
 
           <div v-else class="grid grid-cols-1 gap-space-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div
+            <article
               v-for="item in items"
               :key="item.key"
-              role="button"
-              tabindex="0"
-              class="group relative flex flex-col gap-space-3 rounded-lg border bg-card p-space-4 text-left transition-all hover:shadow-2"
+              class="group relative flex flex-col gap-space-3 rounded-lg border bg-card p-space-4 text-left transition-[border-color,box-shadow] hover:shadow-2"
               :class="
                 selectedTemplate?.key === item.key
                   ? 'border-brand ring-1 ring-brand shadow-1'
                   : 'border-hairline'
               "
               :data-template-key="item.key"
-              @click="selectedKey = item.key"
-              @dblclick="handleAddSelected"
-              @keydown.enter.prevent="selectedKey = item.key"
             >
               <!-- Visual mini chart thumbnail -->
               <div class="flex h-24 w-full items-center justify-center rounded-md bg-surface-inset px-space-4">
@@ -515,6 +581,7 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
                 <!-- Bar thumbnail -->
                 <svg
                   v-else-if="miniChartKind(item) === 'bar'"
+                  viewBox="0 0 140 64"
                   class="h-16 w-32"
                   aria-hidden="true"
                 >
@@ -634,7 +701,15 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
 
               <div class="flex items-start justify-between gap-space-2">
                 <div class="min-w-0">
-                  <p class="m-0 truncate text-body font-semibold text-foreground">{{ item.name }}</p>
+                  <button
+                    type="button"
+                    class="m-0 block w-full truncate text-left text-body font-semibold text-foreground after:absolute after:inset-0 after:rounded-lg"
+                    :aria-pressed="selectedTemplate?.key === item.key"
+                    @click="selectedKey = item.key"
+                    @dblclick="handleAddSelected"
+                  >
+                    {{ item.name }}
+                  </button>
                   <p class="m-0 mt-0.5 line-clamp-2 text-caption text-muted-foreground">
                     {{ item.description }}
                   </p>
@@ -644,15 +719,15 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
                   v-if="item.can_delete"
                   type="button"
                   variant="ghost"
-                  size="icon"
-                  class="h-control-sm w-7 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                  size="icon-sm"
+                  class="relative z-10 shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-tone-danger group-hover:opacity-100 focus-visible:opacity-100"
                   :aria-label="`删除模板 ${item.name}`"
-                  @click.stop="handleDeleteTemplate(item)"
+                  @click="handleDeleteTemplate(item)"
                 >
-                  <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 class="size-icon-xs" aria-hidden="true" />
                 </Button>
               </div>
-            </div>
+            </article>
           </div>
         </div>
       </div>
@@ -670,7 +745,6 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
           <Button
             type="button"
             variant="outline"
-            class="rounded-pill"
             :disabled="selectedTemplate === null"
             data-testid="template-gallery-customize-btn"
             @click="handleCustomizeSelected"
@@ -679,7 +753,6 @@ function miniChartKind(item: ChartTemplateItemResponse): TemplateThumbKind {
           </Button>
           <Button
             type="button"
-            class="rounded-pill"
             :disabled="selectedTemplate === null"
             data-testid="template-gallery-add-btn"
             @click="handleAddSelected"

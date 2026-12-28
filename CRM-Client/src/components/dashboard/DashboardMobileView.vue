@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, ChevronDown, ChevronLeft, RefreshCw } from 'lucide-vue-next'
+import { Check, ChevronDown, ChevronLeft, Inbox, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -9,6 +9,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import DashboardMobileCard from './DashboardMobileCard.vue'
 import type {
@@ -50,6 +57,43 @@ const QUICK_DATE_PRESETS: { value: string; label: string }[] = [
   { value: 'this_quarter', label: '本季度' },
   { value: 'this_year', label: '今年' },
 ]
+
+// 280ms delayed skeleton to avoid fast-fetch flash
+const SKELETON_DELAY_MS = 280
+const showInitialSkeleton = ref(false)
+let skeletonTimer: ReturnType<typeof setTimeout> | null = null
+
+const isInitialLoading = computed<boolean>(
+  () => props.activeLoading && props.activeDashboard === null,
+)
+
+watch(
+  isInitialLoading,
+  (loading) => {
+    if (skeletonTimer !== null) {
+      clearTimeout(skeletonTimer)
+      skeletonTimer = null
+    }
+    if (!loading) {
+      showInitialSkeleton.value = false
+      return
+    }
+    skeletonTimer = setTimeout(() => {
+      skeletonTimer = null
+      if (isInitialLoading.value) {
+        showInitialSkeleton.value = true
+      }
+    }, SKELETON_DELAY_MS)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (skeletonTimer !== null) {
+    clearTimeout(skeletonTimer)
+    skeletonTimer = null
+  }
+})
 
 const orderedDashboards = computed<DashboardSummaryResponse[]>(() => {
   const pinned = props.allDashboards.filter((b) => b.is_pinned)
@@ -106,17 +150,17 @@ function selectMember(userId: string | null): void {
 
 <template>
   <div class="flex min-h-full flex-col bg-background" data-testid="dashboard-mobile-view">
-    <!-- 移动端专属只读顶栏（无生硬白条底边，自然融入页面底色，对齐图 6） -->
-    <header class="sticky top-0 z-20 flex h-12 items-center justify-between bg-background/95 px-space-2 backdrop-blur-sm">
+    <!-- 移动端专属只读顶栏（56px + safe-top，触控热区 44px） -->
+    <header class="dashboard-mobile-header sticky top-0 z-20 flex items-center justify-between bg-background/95 px-space-2 backdrop-blur-sm">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        class="h-11 min-w-11 rounded-pill px-space-2 text-body font-normal text-muted-foreground"
+        class="h-touch-target min-w-touch-target px-space-2 text-body font-normal text-muted-foreground"
         data-testid="mobile-dashboard-back-btn"
         @click="router.push('/more')"
       >
-        <ChevronLeft class="mr-0.5 h-4 w-4" aria-hidden="true" />
+        <ChevronLeft class="size-icon-sm" aria-hidden="true" />
         更多
       </Button>
 
@@ -124,14 +168,14 @@ function selectMember(userId: string | null): void {
         <DropdownMenuTrigger as-child>
           <button
             type="button"
-            class="inline-flex h-11 max-w-[56vw] items-center gap-1 rounded-pill px-space-2 text-body-strong font-semibold text-foreground"
+            class="dashboard-mobile-switcher inline-flex h-touch-target items-center gap-space-1 rounded-md px-space-2 text-body-strong font-semibold text-foreground"
             data-testid="mobile-board-switcher"
           >
             <span class="truncate">{{ activeDashboard?.name || '数据看板' }}</span>
-            <ChevronDown class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <ChevronDown class="size-icon-xs shrink-0 text-muted-foreground" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" class="w-56">
+        <DropdownMenuContent align="center" class="min-w-menu">
           <DropdownMenuItem
             v-for="board in orderedDashboards"
             :key="board.public_id"
@@ -142,7 +186,7 @@ function selectMember(userId: string | null): void {
             <span class="truncate">{{ board.name }}</span>
             <Check
               v-if="board.public_id === activeDashboard?.public_id"
-              class="h-3.5 w-3.5 shrink-0 text-brand"
+              class="size-icon-sm shrink-0 text-brand"
               aria-hidden="true"
             />
           </DropdownMenuItem>
@@ -153,34 +197,38 @@ function selectMember(userId: string | null): void {
         type="button"
         variant="ghost"
         size="icon"
-        class="h-11 w-11 rounded-pill text-muted-foreground"
+        class="h-touch-target min-w-touch-target text-muted-foreground"
         aria-label="刷新看板数据"
         :disabled="refreshing"
         data-testid="mobile-dashboard-refresh-btn"
         @click="emit('refresh')"
       >
-        <RefreshCw class="h-4 w-4" :class="refreshing ? 'animate-spin' : ''" aria-hidden="true" />
+        <RefreshCw
+          class="size-icon-sm"
+          :class="refreshing ? 'animate-spin motion-reduce:animate-none' : ''"
+          aria-hidden="true"
+        />
       </Button>
     </header>
 
-    <!-- 轻量单行筛选胶囊条（44px 隐形触控热区包裹 28px 纤细视觉胶囊，对齐图 6 手机端） -->
+    <!-- 轻量单行筛选胶囊条（44px 触控热区包裹 28px 视觉胶囊） -->
     <div class="flex items-center justify-between gap-space-2 px-space-4 pb-space-2">
-      <div class="flex items-center gap-space-1.5 overflow-x-auto" role="group" aria-label="快捷时间范围">
+      <div class="flex items-center gap-space-2 overflow-x-auto" role="group" aria-label="快捷时间范围">
         <button
           v-for="opt in QUICK_DATE_PRESETS"
           :key="opt.value"
           type="button"
-          class="inline-flex shrink-0 items-center justify-center bg-transparent p-0 focus-visible:outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring"
+          class="inline-flex h-touch-target shrink-0 items-center justify-center bg-transparent p-0"
           :aria-pressed="globalFilters.date_preset === opt.value"
           :data-testid="`mobile-time-pill-${opt.value}`"
           @click="toggleDatePreset(opt.value)"
         >
           <span
-            class="inline-flex h-7 items-center whitespace-nowrap rounded-pill px-space-3 text-caption font-medium transition-colors"
+            class="inline-flex h-control-sm items-center whitespace-nowrap rounded-pill px-space-3 text-caption transition-colors"
             :class="
               globalFilters.date_preset === opt.value
-                ? 'bg-brand text-brand-foreground shadow-1'
-                : 'border border-hairline bg-card text-muted-foreground'
+                ? 'bg-primary font-semibold text-primary-foreground shadow-1'
+                : 'border border-hairline bg-card font-medium text-muted-foreground'
             "
           >
             {{ opt.label }}
@@ -192,23 +240,24 @@ function selectMember(userId: string | null): void {
         <DropdownMenuTrigger as-child>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center justify-center bg-transparent p-0 focus-visible:outline-none focus-visible:[&>span]:ring-2 focus-visible:[&>span]:ring-ring"
+            class="inline-flex h-touch-target shrink-0 items-center justify-center bg-transparent p-0"
             data-testid="mobile-member-filter"
           >
             <span
-              class="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-pill border px-space-2.5 text-caption font-medium transition-colors"
+              class="inline-flex h-control-sm items-center gap-space-1 whitespace-nowrap rounded-pill border px-space-3 text-caption font-medium transition-colors"
               :class="
                 globalFilters.owner_ids.length > 0
-                  ? 'border-brand/30 bg-brand/10 text-brand'
+                  ? 'tone-surface border-brand/30 text-tone-brand'
                   : 'border-hairline bg-card text-foreground'
               "
+              :data-tone="globalFilters.owner_ids.length > 0 ? 'brand' : undefined"
             >
               <span class="max-w-16 truncate">{{ activeMemberLabel }}</span>
-              <ChevronDown class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+              <ChevronDown class="size-icon-xs text-muted-foreground" aria-hidden="true" />
             </span>
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" class="max-h-64 w-44 overflow-y-auto">
+        <DropdownMenuContent align="end" class="max-h-64 min-w-menu overflow-y-auto">
           <DropdownMenuItem
             :class="globalFilters.owner_ids.length === 0 ? 'font-semibold text-brand' : ''"
             @select="selectMember(null)"
@@ -227,15 +276,15 @@ function selectMember(userId: string | null): void {
       </DropdownMenu>
     </div>
 
-    <!-- 移动端专属画布（使用原生手机卡片 DashboardMobileCard，非桌面端压缩适配） -->
-    <main class="flex flex-1 flex-col gap-space-3 px-space-4 pb-28">
-      <template v-if="activeLoading && activeDashboard === null">
+    <!-- 移动端专属画布（避让 5 槽位底栏，不嵌套 main） -->
+    <section class="dashboard-mobile-body flex flex-1 flex-col gap-space-3 px-space-4" aria-label="数据看板内容">
+      <template v-if="showInitialSkeleton">
         <div class="grid grid-cols-2 gap-space-3">
-          <Skeleton class="h-24 rounded-[var(--mobile-panel-radius)]" />
-          <Skeleton class="h-24 rounded-[var(--mobile-panel-radius)]" />
+          <Skeleton class="dashboard-mobile-surface h-24" />
+          <Skeleton class="dashboard-mobile-surface h-24" />
         </div>
-        <Skeleton class="h-56 rounded-[var(--mobile-panel-radius)]" />
-        <Skeleton class="h-44 rounded-[var(--mobile-panel-radius)]" />
+        <Skeleton class="dashboard-mobile-surface h-56" />
+        <Skeleton class="dashboard-mobile-surface h-44" />
       </template>
 
       <template v-else-if="activeDashboard !== null">
@@ -269,13 +318,40 @@ function selectMember(userId: string | null): void {
           @clear-filters="emit('clear-filters')"
         />
 
-        <div
+        <Empty
           v-if="orderedWidgets.length === 0"
-          class="rounded-[var(--mobile-panel-radius)] border border-dashed border-hairline bg-card px-space-4 py-12 text-center text-caption text-muted-foreground"
+          variant="dashed"
+          class="dashboard-mobile-surface border-hairline bg-card"
         >
-          该看板暂无图表，请在桌面端添加图表
-        </div>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Inbox aria-hidden="true" />
+            </EmptyMedia>
+            <EmptyTitle>该看板暂无图表</EmptyTitle>
+            <EmptyDescription>请在桌面端添加图表后在手机端随时查看。</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
       </template>
-    </main>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.dashboard-mobile-header {
+  padding-top: var(--safe-top);
+  min-height: calc(56px + var(--safe-top));
+}
+
+.dashboard-mobile-switcher {
+  max-width: 56vw;
+}
+
+.dashboard-mobile-body {
+  padding-bottom: var(--mobile-dock-clearance);
+}
+
+.dashboard-mobile-surface {
+  border-radius: var(--mobile-card-radius);
+  box-shadow: var(--mobile-card-shadow);
+}
+</style>

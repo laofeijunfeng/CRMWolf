@@ -20,6 +20,7 @@ from app.models.assistant_uncovered_question import AssistantUncoveredQuestion
 from app.services.assistant import uncovered_questions
 from app.services.assistant.uncovered_questions import (
     UNCOVERED_REASONS,
+    list_uncovered_questions,
     record_uncovered_question,
     weekly_uncovered_questions,
 )
@@ -113,7 +114,19 @@ def _record(
 
 
 def _row(
-    db: Session, entry: str, at: datetime, *, reason: str = NOT_IN_CRM, detail: str = "", team_id: int = TEAM
+    db: Session,
+    entry: str,
+    at: datetime,
+    *,
+    reason: str = NOT_IN_CRM,
+    detail: str = "",
+    team_id: int = TEAM,
+    status: str = "OPEN",
+    tags_json: dict[str, list[str]] | None = None,
+    resolution_kind: str | None = None,
+    resolution_ref: str | None = None,
+    resolution_case: str | None = None,
+    resolution_note: str | None = None,
 ) -> None:
     db.add(
         AssistantUncoveredQuestion(
@@ -123,6 +136,12 @@ def _row(
             entry_public_id=entry,
             reason=reason,
             detail=detail,
+            status=status,
+            tags_json=tags_json,
+            resolution_kind=resolution_kind,
+            resolution_ref=resolution_ref,
+            resolution_case=resolution_case,
+            resolution_note=resolution_note,
             created_time=at,
         )
     )
@@ -459,3 +478,108 @@ def test_examples_are_the_twenty_newest_records_newest_first(db: Session, monkey
         NOT_IN_CRM,
         "2026-12-14T00:24:00",
     )
+
+
+# --- admin backlog list & search (Q1=A) ------------------------------------------------------------
+
+
+def test_list_uncovered_questions_search_matches_fields_tags_resolution_and_reason_labels(db: Session) -> None:
+    base = datetime(2026, 12, 21, 9, 0)  # 2026-W52
+    _row(
+        db,
+        "by_detail",
+        base,
+        reason=NOT_IN_CRM,
+        detail="缺少客户毛利率字段",
+        tags_json={"objects": ["Contract"], "fields": ["contract.actual_margin"], "calibers": ["rule:gross_margin"]},
+    )
+    _row(
+        db,
+        "by_resolution",
+        base + timedelta(minutes=1),
+        reason=UNSUPPORTED,
+        detail="跨对象组合统计",
+        status="RESOLVED",
+        resolution_kind="registry",
+        resolution_ref="Metric.NetRetention",
+        resolution_case="gc_Net_Retention_Parity",
+        resolution_note="已补充留存口径",
+    )
+    _row(
+        db,
+        "by_dismiss_note",
+        base + timedelta(minutes=2),
+        reason="out_of_scope",
+        detail="天气查询",
+        status="DISMISSED",
+        resolution_note="非 CRM 业务范围",
+    )
+
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="毛利率").items] == [
+        "by_detail"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="  CONTRACT ").items] == [
+        "by_detail"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="ACTUAL_MARGIN").items] == [
+        "by_detail"
+    ]
+    assert [
+        item.entry_public_id
+        for item in list_uncovered_questions(db, team_id=TEAM, q="rule:gross_margin").items
+    ] == ["by_detail"]
+    assert [
+        item.entry_public_id
+        for item in list_uncovered_questions(db, team_id=TEAM, q="metric.netretention").items
+    ] == ["by_resolution"]
+    assert [
+        item.entry_public_id
+        for item in list_uncovered_questions(db, team_id=TEAM, q="GC_NET_RETENTION").items
+    ] == ["by_resolution"]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="留存口径").items] == [
+        "by_resolution"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="缺少数据或字段").items] == [
+        "by_detail"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="暂不支持组合").items] == [
+        "by_resolution"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="超出能力范围").items] == [
+        "by_dismiss_note"
+    ]
+    assert [item.entry_public_id for item in list_uncovered_questions(db, team_id=TEAM, q="2026-w52").items] == [
+        "by_dismiss_note",
+        "by_resolution",
+        "by_detail",
+    ]
+
+
+def test_list_uncovered_questions_search_paginates_on_filtered_total(db: Session) -> None:
+    base = datetime(2026, 12, 21, 9, 0)
+    for index in range(5):
+        _row(db, f"match_{index}", base + timedelta(minutes=index), detail=f"毛利率缺口 #{index}")
+    for index in range(3):
+        _row(db, f"other_{index}", base + timedelta(minutes=10 + index), detail=f"无关记录 {index}")
+
+    page1 = list_uncovered_questions(db, team_id=TEAM, q="毛利率", limit=2, offset=0)
+    page2 = list_uncovered_questions(db, team_id=TEAM, q="毛利率", limit=2, offset=2)
+    page3 = list_uncovered_questions(db, team_id=TEAM, q="毛利率", limit=2, offset=4)
+
+    assert page1.total == 5
+    assert [item.entry_public_id for item in page1.items] == ["match_4", "match_3"]
+    assert page2.total == 5
+    assert [item.entry_public_id for item in page2.items] == ["match_2", "match_1"]
+    assert page3.total == 5
+    assert [item.entry_public_id for item in page3.items] == ["match_0"]
+
+
+def test_list_uncovered_questions_search_preserves_team_isolation(db: Session) -> None:
+    base = datetime(2026, 12, 21, 9, 0)
+    _row(db, "mine", base, detail="专属毛利率指标", team_id=TEAM)
+    _row(db, "theirs", base + timedelta(minutes=1), detail="专属毛利率指标", team_id=OTHER_TEAM)
+
+    result = list_uncovered_questions(db, team_id=TEAM, q="专属毛利率")
+
+    assert result.total == 1
+    assert [item.entry_public_id for item in result.items] == ["mine"]

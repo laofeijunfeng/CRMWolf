@@ -30,13 +30,11 @@
           >
             <Search class="size-4 shrink-0" aria-hidden="true" />
             <span class="flex-1 truncate text-left text-control-sm group-data-[collapsible=icon]:hidden">
-              搜索...
+              搜索…
             </span>
-            <kbd
-              class="sidebar-search-kbd shrink-0 rounded-sm border border-border bg-muted/60 px-space-1 font-mono text-caption text-muted-foreground group-data-[collapsible=icon]:hidden"
-            >
+            <Kbd class="sidebar-search-kbd group-data-[collapsible=icon]:hidden">
               {{ searchShortcutLabel }}
-            </kbd>
+            </Kbd>
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
@@ -54,24 +52,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  BarChart3,
-  Building2,
-  ClipboardCheck,
-  FileText,
-  Flag,
-  GitBranch,
-  ListChecks,
-  Receipt,
-  Search,
-  Stamp,
-  TrendingUp,
-  Sparkles,
-  Wallet
-} from 'lucide-vue-next'
+import { Search } from 'lucide-vue-next'
+import { Kbd } from '@/components/ui/kbd'
+import { BUSINESS_NAV_ICONS } from '@/utils/entityIcons'
 import {
   Sidebar,
   SidebarContent,
@@ -88,9 +74,7 @@ import {
   APPROVAL_ENTRY_PERMISSIONS,
   APPROVALS_PATH,
   BUSINESS_JOURNEYS_PATH,
-  DATA_DASHBOARD_PATH,
   visibleBusinessNavGroups,
-  type BusinessNavPath,
 } from '@/businessNavigation'
 import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
@@ -191,20 +175,6 @@ const currentPath = computed(() => {
   return path
 })
 
-const NAV_ICONS: Readonly<Record<BusinessNavPath, Component>> = {
-  '/assistant': Sparkles,
-  '/leads': Flag,
-  '/customers': Building2,
-  '/customer-tracking': ListChecks,
-  [BUSINESS_JOURNEYS_PATH]: GitBranch,
-  [APPROVALS_PATH]: ClipboardCheck,
-  '/opportunities': TrendingUp,
-  '/contracts': FileText,
-  '/payments/plans': Wallet,
-  '/payments/records': Receipt,
-  '/invoices': Stamp,
-  [DATA_DASHBOARD_PATH]: BarChart3,
-}
 
 // 权限加载完成前保留业务旅程入口，避免首屏闪烁；其余入口按已加载权限判定。
 const navGroups = computed<NavMainGroup[]>(() => {
@@ -217,7 +187,7 @@ const navGroups = computed<NavMainGroup[]>(() => {
     items: group.items.map(item => ({
       label: item.label,
       path: item.path,
-      icon: NAV_ICONS[item.path],
+      icon: BUSINESS_NAV_ICONS[item.path],
       active: item.path === '/opportunities'
         ? currentPath.value === item.path
         : currentPath.value.startsWith(item.path),

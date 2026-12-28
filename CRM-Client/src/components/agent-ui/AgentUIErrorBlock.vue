@@ -53,7 +53,7 @@ const externalActions = computed(() => (
           @click="emit('action', action.action_id)"
         >
           {{ action.label }}
-          <ArrowRight class="ml-1 size-icon-xs" aria-hidden="true" />
+          <ArrowRight class="size-icon-xs" aria-hidden="true" />
         </Button>
       </div>
     </AgentUIBanner>

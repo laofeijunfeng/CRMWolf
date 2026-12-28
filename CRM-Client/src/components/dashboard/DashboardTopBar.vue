@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import {
-  CopyPlus,
+  Copy,
   LayoutGrid,
   Maximize2,
   Plus,
@@ -8,7 +9,8 @@ import {
   Share2,
 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import type { TabItem } from '@/stores/header'
 import DashboardGlobalFilterBar from './DashboardGlobalFilterBar.vue'
 import type {
   DashboardDetailResponse,
@@ -30,7 +32,7 @@ interface Props {
   hasStaleUpdates: boolean
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 
 const emit = defineEmits<{
   'select-board': [publicId: string]
@@ -44,75 +46,74 @@ const emit = defineEmits<{
   'add-chart': []
   'copy-preset': []
 }>()
+
+const filterBarRef = ref<{ openPopover: () => void } | null>(null)
+
+const boardTabs = computed<TabItem[]>(() => {
+  const items: TabItem[] = props.pinnedDashboards.map((board) => ({
+    key: board.public_id,
+    label: board.name,
+    viewKind: board.is_system_preset ? 'built-in' : 'custom',
+  }))
+  const active = props.activeDashboard
+  if (active !== null && !props.pinnedDashboards.some((b) => b.public_id === active.public_id)) {
+    items.push({
+      key: active.public_id,
+      label: active.name,
+      viewKind: active.is_system_preset ? 'built-in' : 'custom',
+    })
+  }
+  return items
+})
+
+const showPrimaryCta = computed<boolean>(
+  () => props.canEdit || (props.activeDashboard !== null && props.activeDashboard.is_system_preset),
+)
+
+defineExpose({
+  openFilterPopover: (): void => {
+    filterBarRef.value?.openPopover()
+  },
+})
 </script>
 
 <template>
-  <header class="flex flex-wrap items-center justify-between gap-space-3" aria-label="数据看板工具栏">
-    <!-- Left: Pinned boards pill rail + '+' + 全部看板 -->
-    <div class="flex min-w-0 flex-wrap items-center gap-space-2">
-      <nav
-        class="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-pill bg-[var(--surface-segmented)] p-1"
-        aria-label="置顶数据看板"
+  <header
+    class="flex min-h-control flex-wrap items-center justify-between gap-space-4"
+    aria-label="数据看板工具栏"
+  >
+    <!-- Left: TopBarTabs + 32x32 LayoutGrid directory button immediately adjacent to ListPlus -->
+    <div class="flex min-w-0 flex-1 items-center">
+      <TopBarTabs
+        :tabs="boardTabs"
+        :active-tab="activeDashboard?.public_id ?? ''"
+        :show-tab-popover="false"
+        :can-add-view="true"
+        add-view-label="新建看板"
+        blank-view-title="空白看板"
+        blank-view-description="从空白画布开始创建"
+        class="min-w-0"
+        @change="emit('select-board', $event)"
+        @add-view="emit('quick-create')"
       >
-        <button
-          v-for="board in pinnedDashboards"
-          :key="board.public_id"
-          type="button"
-          class="h-control-sm shrink-0 rounded-pill px-control-lg text-control-sm font-medium transition-all"
-          :class="
-            activeDashboard?.public_id === board.public_id
-              ? 'bg-card text-foreground shadow-1'
-              : 'text-muted-foreground hover:text-foreground'
-          "
-          :aria-current="activeDashboard?.public_id === board.public_id ? 'page' : undefined"
-          @click="emit('select-board', board.public_id)"
-        >
-          {{ board.name }}
-        </button>
-
-        <!-- Show active unpinned board inline as current pill so user always knows where they are -->
-        <span
-          v-if="
-            activeDashboard !== null &&
-            !pinnedDashboards.some((b) => b.public_id === activeDashboard?.public_id)
-          "
-          class="inline-flex h-control-sm shrink-0 items-center rounded-pill bg-card px-control-lg text-control-sm font-medium text-foreground shadow-1"
-        >
-          {{ activeDashboard.name }}
-        </span>
-
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="inline-flex h-control-sm w-7 shrink-0 items-center justify-center rounded-pill text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-              aria-label="快速新建看板"
-              data-testid="dashboard-quick-create-btn"
-              @click="emit('quick-create')"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>快速新建看板</TooltipContent>
-        </Tooltip>
-      </nav>
-
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        class="h-control-lg rounded-pill border-hairline bg-card px-control-lg text-control-sm font-medium shadow-none hover:bg-wash-hover"
-        data-testid="dashboard-directory-btn"
-        @click="emit('open-directory')"
-      >
-        <LayoutGrid class="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-        全部看板
-      </Button>
+        <template #trailing>
+          <TableToolbarButton
+            icon-only
+            tooltip="全部看板"
+            aria-label="全部看板"
+            data-testid="dashboard-directory-btn"
+            @click="emit('open-directory')"
+          >
+            <LayoutGrid class="size-icon-sm" aria-hidden="true" />
+          </TableToolbarButton>
+        </template>
+      </TopBarTabs>
     </div>
 
-    <!-- Right: Global filter pill, Share, Fullscreen, Refresh, + 添加图表 / 复制改造 -->
-    <div class="flex flex-wrap items-center gap-space-2">
+    <!-- Right: 32x32 icon-only tool buttons + 1x18px divider + 28px black CTA -->
+    <div class="flex shrink-0 items-center gap-control">
       <DashboardGlobalFilterBar
+        ref="filterBarRef"
         :model-value="globalFilters"
         :date-presets="datePresets"
         :members="members"
@@ -121,67 +122,54 @@ const emit = defineEmits<{
         @save-as-new="emit('save-as-new')"
       />
 
-      <Button
+      <TableToolbarButton
         v-if="activeDashboard !== null"
-        type="button"
-        variant="outline"
-        size="sm"
-        class="h-control-lg rounded-pill border-hairline bg-card px-control-lg text-control-sm font-medium shadow-none hover:bg-wash-hover"
+        icon-only
+        tooltip="共享设置"
+        aria-label="共享设置"
         data-testid="dashboard-share-btn"
         @click="emit('open-share')"
       >
-        <Share2 class="mr-1.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-        共享
-      </Button>
+        <Share2 class="size-icon-sm" aria-hidden="true" />
+      </TableToolbarButton>
 
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            class="h-control-lg w-9 rounded-pill border-hairline bg-card text-muted-foreground shadow-none hover:bg-wash-hover hover:text-foreground"
-            aria-label="全屏演示"
-            data-testid="dashboard-fullscreen-btn"
-            @click="emit('enter-fullscreen')"
-          >
-            <Maximize2 class="h-4 w-4" aria-hidden="true" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>全屏演示</TooltipContent>
-      </Tooltip>
+      <TableToolbarButton
+        icon-only
+        :disabled="activeDashboard === null || activeDashboard.widgets.length === 0"
+        :tooltip="activeDashboard === null || activeDashboard.widgets.length === 0 ? '暂无可演示图表' : '全屏演示'"
+        aria-label="全屏演示"
+        data-testid="dashboard-fullscreen-btn"
+        @click="emit('enter-fullscreen')"
+      >
+        <Maximize2 class="size-icon-sm" aria-hidden="true" />
+      </TableToolbarButton>
 
-      <Tooltip>
-        <TooltipTrigger as-child>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            class="relative h-control-lg w-9 rounded-pill border-hairline bg-card text-muted-foreground shadow-none hover:bg-wash-hover hover:text-foreground"
-            aria-label="刷新数据"
-            data-testid="dashboard-refresh-btn"
-            @click="emit('refresh')"
-          >
-            <RefreshCw class="h-4 w-4" :class="refreshing ? 'animate-spin' : ''" aria-hidden="true" />
-            <span
-              v-if="hasStaleUpdates"
-              class="absolute right-1.5 top-1.5 h-2 w-2 rounded-pill bg-brand-indicator"
-              aria-hidden="true"
-            />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{{ hasStaleUpdates ? '有最新业务数据，点击刷新' : '刷新数据' }}</TooltipContent>
-      </Tooltip>
+      <TableToolbarButton
+        icon-only
+        :active="hasStaleUpdates"
+        :tooltip="hasStaleUpdates ? '有最新业务数据，点击刷新' : '刷新数据'"
+        aria-label="刷新数据"
+        data-testid="dashboard-refresh-btn"
+        @click="emit('refresh')"
+      >
+        <RefreshCw
+          class="size-icon-sm"
+          :class="refreshing ? 'animate-spin motion-reduce:animate-none' : ''"
+          aria-hidden="true"
+        />
+      </TableToolbarButton>
+
+      <span v-if="showPrimaryCta" class="dashboard-toolbar-divider" aria-hidden="true" />
 
       <Button
         v-if="canEdit"
         type="button"
         size="sm"
-        class="h-control-lg rounded-pill px-control-lg text-control-sm font-medium"
+        class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
         data-testid="dashboard-add-chart-btn"
         @click="emit('add-chart')"
       >
-        <Plus class="mr-1.5 h-4 w-4" aria-hidden="true" />
+        <Plus class="size-icon-sm" aria-hidden="true" />
         添加图表
       </Button>
 
@@ -189,13 +177,23 @@ const emit = defineEmits<{
         v-else-if="activeDashboard !== null && activeDashboard.is_system_preset"
         type="button"
         size="sm"
-        class="h-control-lg rounded-pill px-control-lg text-control-sm font-medium"
+        class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
         data-testid="dashboard-copy-preset-btn"
         @click="emit('copy-preset')"
       >
-        <CopyPlus class="mr-1.5 h-4 w-4" aria-hidden="true" />
+        <Copy class="size-icon-sm" aria-hidden="true" />
         复制改造
       </Button>
     </div>
   </header>
 </template>
+
+<style scoped>
+.dashboard-toolbar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: hsl(var(--border));
+  flex-shrink: 0;
+}
+</style>

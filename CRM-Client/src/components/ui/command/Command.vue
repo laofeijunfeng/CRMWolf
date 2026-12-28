@@ -3,17 +3,21 @@ import type { ListboxRootEmits, ListboxRootProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
 import { reactiveOmit } from "@vueuse/core"
 import { ListboxRoot, useFilter, useForwardPropsEmits } from "reka-ui"
-import { reactive, ref, watch } from "vue"
+import { computed, reactive, ref, watch } from "vue"
 import { cn, omitUndefined } from "@/lib/utils"
 import { provideCommandContext } from "."
 
-const props = withDefaults(defineProps<ListboxRootProps & { class?: HTMLAttributes["class"] }>(), {
+const props = withDefaults(defineProps<ListboxRootProps & {
+  class?: HTMLAttributes["class"]
+  shouldFilter?: boolean
+}>(), {
   modelValue: "",
+  shouldFilter: true,
 })
 
 const emits = defineEmits<ListboxRootEmits>()
 
-const delegatedProps = reactiveOmit(props, "class")
+const delegatedProps = reactiveOmit(props, "class", "shouldFilter")
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
 
@@ -33,10 +37,12 @@ const filterState = reactive({
   },
 })
 
+const shouldFilter = computed(() => props.shouldFilter !== false)
+
 function filterItems(): void {
-  if (!filterState.search) {
+  if (!shouldFilter.value || !filterState.search) {
     filterState.filtered.count = allItems.value.size
-    // Do nothing, each item will know to show itself because search is empty
+    // Do nothing, each item will know to show itself because filtering is disabled or search is empty
     return
   }
 
@@ -66,13 +72,14 @@ function filterItems(): void {
   filterState.filtered.count = itemCount
 }
 
-watch(() => filterState.search, () => {
+watch([() => filterState.search, shouldFilter], () => {
   filterItems()
 })
 
 provideCommandContext({
   allItems,
   allGroups,
+  shouldFilter,
   filterState,
 })
 </script>

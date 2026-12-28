@@ -17,6 +17,7 @@ import { useHeaderStore } from '@/stores/header'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ZodError } from 'zod'
@@ -2144,7 +2145,7 @@ const filteredSlashActions = computed<readonly SlashAction[]>(() => {
 })
 
 const slashEmptyText = computed(() => {
-  if (capabilities.value === null) return capabilitiesLoading.value ? '正在加载快捷操作…' : '快捷操作暂时无法加载，请重新打开菜单重试'
+  if (capabilities.value === null) return '快捷操作暂时无法加载，请重新打开菜单重试'
   return capabilities.value.actions.length === 0 ? '当前角色暂无可用的快捷操作' : '未找到匹配的操作'
 })
 watch(slashOpen, (open) => {
@@ -3827,7 +3828,7 @@ void loadConversation()
     <div v-else class="relative flex min-h-0 flex-1 flex-col">
       <div ref="scrollId" class="relative min-h-0 flex-1 overflow-y-auto pr-space-1" @scroll="onScroll">
       <div class="assistant-message-list flex flex-col py-space-2 sm:min-h-full">
-        <Button v-if="olderCursor !== null" variant="ghost" size="sm" class="self-start" :disabled="submitting" @click="loadOlder">查看更早对话</Button>
+        <Button v-if="olderCursor !== null" variant="ghost" size="sm" class="self-start max-[767px]:min-h-touch-target" :disabled="submitting" @click="loadOlder">查看更早对话</Button>
         <div
           v-if="visibleEntries.length === 0 && !historyError"
           class="flex flex-col items-center gap-space-4 py-space-4 sm:flex-1 sm:justify-center"
@@ -3848,14 +3849,14 @@ void loadConversation()
               :key="suggestion.label"
               type="button"
               variant="outline"
-              class="h-auto flex-col items-start justify-start gap-space-1 whitespace-normal p-space-3 text-left font-normal"
+              class="assistant-empty-suggestion h-auto flex-col items-start justify-start gap-space-1 whitespace-normal p-space-3 text-left font-normal"
               :disabled="inputDisabled"
               @click="applyEmptySuggestion(suggestion.text)"
             >
-              <span class="text-caption text-muted-foreground" data-assistant-empty-suggestion-label>
+              <span class="inline-flex items-center gap-space-1 text-caption text-muted-foreground" data-assistant-empty-suggestion-label>
                 <span
                   v-if="suggestion.write"
-                  class="mr-space-1 inline-block h-space-2 w-space-2 rounded-full bg-brand align-middle"
+                  class="h-space-2 w-space-2 shrink-0 rounded-full bg-brand"
                   aria-hidden="true"
                   data-assistant-suggestion-dot
                 ></span>{{ suggestion.label }}
@@ -3872,10 +3873,10 @@ void loadConversation()
           class="py-space-4"
         >
           <template #error-action>
-            <Button type="button" variant="outline" size="sm" :loading="retryingLoad" @click="runLoadFailureAction">{{ loadFailurePolicy?.actionLabel ?? '重试' }}</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" :loading="retryingLoad" @click="runLoadFailureAction">{{ loadFailurePolicy?.actionLabel ?? '重试' }}</Button>
             <!-- Nothing else on screen leads out of a deleted address: the top bar renders only with a conversation. -->
-            <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="emit('switch-conversation', { kind: 'new' })">新建会话</Button>
-            <Button type="button" variant="outline" size="sm" :disabled="submitting" @click="emit('switch-conversation', { kind: 'latest' })">最近会话</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="emit('switch-conversation', { kind: 'new' })">新建会话</Button>
+            <Button type="button" variant="outline" size="sm" class="max-[767px]:min-h-touch-target" :disabled="submitting" @click="emit('switch-conversation', { kind: 'latest' })">最近会话</Button>
           </template>
         </DataViewStatePanel>
         <template v-for="(entry, index) in visibleEntries" :key="entry.id">
@@ -4397,7 +4398,7 @@ void loadConversation()
       <PopoverAnchor as-child>
         <div
           data-assistant-composer
-          class="assistant-composer relative mt-space-4 shrink-0 rounded-xl border border-hairline bg-[var(--surface-glass)] p-space-3 shadow-1 backdrop-blur-[var(--surface-glass-blur)] transition-colors hover:border-ring-input focus-within:border-ring-input min-[768px]:focus-within:border-brand min-[768px]:focus-within:ring-2 min-[768px]:focus-within:ring-brand/15 min-[768px]:focus-within:ring-offset-0"
+          class="assistant-composer relative mt-space-4 shrink-0 rounded-lg border border-input bg-card p-space-3 transition-colors hover:border-ring-input focus-within:border-ring-input"
           :class="{
             'assistant-composer--mobile-sheet': isMobileComposerExpanded,
             'assistant-composer--keyboard-open': isMobileComposerExpanded && mobileKeyboardInset > 0,
@@ -4494,7 +4495,7 @@ void loadConversation()
           </Tooltip>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
             aria-label="移除操作"
             @click="removeSelectedAction"
           >
@@ -4515,7 +4516,7 @@ void loadConversation()
           </Tooltip>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
             :aria-label="`移除关联${RECORD_KIND_LABELS[record.kind]}`"
             @click="removeMentionedRecord(record.kind)"
           >
@@ -4538,7 +4539,7 @@ void loadConversation()
           <span class="shrink-0 text-muted-foreground">{{ formatFileSize(att.size_bytes) }}</span>
           <button
             type="button"
-            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
+            class="inline-flex shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground max-[767px]:min-h-touch-target max-[767px]:min-w-touch-target"
             :aria-label="`移除附件 ${att.file_name}`"
             @click="removeAttachment(att.id)"
           >
@@ -4553,8 +4554,7 @@ void loadConversation()
         :rows="2"
         :disabled="inputDisabled"
         :placeholder="inputPlaceholder"
-        class="resize-none border-0 p-0 max-[767px]:min-h-18 max-[767px]:p-0 max-[767px]:text-base max-[767px]:leading-6"
-        :class="'shadow-none focus-visible:ring-0'"
+        class="assistant-composer__textarea resize-none border-0 p-0 shadow-none focus-visible:ring-0 max-[767px]:p-0 max-[767px]:text-base max-[767px]:leading-6"
         @keydown="onComposerKeydown"
         @paste="onComposerPaste"
       />
@@ -4666,7 +4666,11 @@ void loadConversation()
           <div class="mb-space-1 px-space-2 text-caption text-muted-foreground">
             选择客户、商机或合同 · 输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
-          <div v-if="mentionLoading && mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">正在搜索…</div>
+          <div v-if="mentionLoading && mentionResults.length === 0" class="grid gap-space-1 px-space-2 py-space-1" role="status" aria-busy="true" aria-label="正在搜索">
+            <span class="sr-only">正在搜索…</span>
+            <Skeleton class="h-control" />
+            <Skeleton class="h-control" />
+          </div>
           <div v-else-if="mentionResults.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground">没有找到匹配的记录</div>
           <div v-else class="m-0 grid max-h-64 gap-space-1 overflow-y-auto p-0">
             <template v-for="group in mentionGroups" :key="group.kind">
@@ -4678,7 +4682,7 @@ void loadConversation()
                     role="option"
                     :aria-selected="mentionResults.indexOf(item) === mentionActiveIndex"
                     class="flex w-full items-center justify-between rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
-                    :class="mentionResults.indexOf(item) === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+                    :class="mentionResults.indexOf(item) === mentionActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-wash-hover'"
                     @mousedown.prevent="selectMentionRecord(item)"
                     @mouseenter="mentionActiveIndex = mentionResults.indexOf(item)"
                   >
@@ -4699,7 +4703,12 @@ void loadConversation()
             输入关键词筛选（↑↓ 选择，Enter 确认）
           </div>
           <div class="px-space-2 pb-space-1 text-caption text-muted-foreground" aria-hidden="true">操作</div>
-          <div v-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground" data-assistant-slash-empty>{{ slashEmptyText }}</div>
+          <div v-if="capabilitiesLoading && capabilities === null" class="grid gap-space-1 px-space-2 py-space-1" role="status" aria-busy="true" aria-label="正在加载快捷操作">
+            <span class="sr-only">正在加载快捷操作…</span>
+            <Skeleton class="h-control" />
+            <Skeleton class="h-control" />
+          </div>
+          <div v-else-if="filteredSlashActions.length === 0" class="px-space-2 py-space-2 text-caption text-muted-foreground" data-assistant-slash-empty>{{ slashEmptyText }}</div>
           <ul v-else class="m-0 grid max-h-56 list-none gap-space-1 overflow-y-auto p-0">
             <li v-for="(action, idx) in filteredSlashActions" :key="action.kind">
               <button
@@ -4708,7 +4717,7 @@ void loadConversation()
                 :aria-selected="idx === slashActiveIndex"
                 :data-assistant-slash-option="action.kind"
                 class="flex w-full items-center justify-between gap-space-2 rounded-md px-space-2 py-space-2 text-left text-body transition-colors max-[767px]:min-h-touch-target"
-                :class="idx === slashActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-muted'"
+                :class="idx === slashActiveIndex ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-wash-hover'"
                 @mousedown.prevent="selectSlashAction(action)"
                 @mouseenter="slashActiveIndex = idx"
               >
@@ -4720,10 +4729,14 @@ void loadConversation()
           </ul>
           <div role="group" aria-label="我的问法">
             <div class="mt-space-2 border-t border-hairline px-space-2 pt-space-2 text-caption text-muted-foreground" aria-hidden="true">我的问法</div>
-            <div v-if="savedQuestionsLoading" class="px-space-2 py-space-1 text-caption text-muted-foreground" role="status">正在加载…</div>
+            <div v-if="savedQuestionsLoading" class="grid gap-space-1 px-space-2 py-space-1" role="status" aria-busy="true" aria-label="正在加载我的问法">
+              <span class="sr-only">正在加载…</span>
+              <Skeleton class="h-control" />
+              <Skeleton class="h-control" />
+            </div>
             <div v-else-if="savedQuestionsFailed" class="flex items-center gap-space-2 px-space-2 py-space-1 text-caption text-tone-danger" role="alert" data-assistant-saved-error>
               <span>问法加载失败</span>
-              <Button type="button" variant="ghost" size="sm" @click="loadSavedQuestions">重试</Button>
+              <Button type="button" variant="ghost" size="sm" class="max-[767px]:min-h-touch-target" @click="loadSavedQuestions">重试</Button>
             </div>
             <div v-else-if="filteredSavedQuestions.length === 0" class="px-space-2 py-space-1 text-caption text-muted-foreground" data-assistant-saved-empty>
               还没有问法
@@ -4733,7 +4746,7 @@ void loadConversation()
                 <!-- 按下时不把焦点从输入框抢走；动作交给 click，键盘 Enter / 空格同样可用。 -->
                 <button
                   type="button"
-                  class="min-w-0 flex-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-muted max-[767px]:min-h-touch-target"
+                  class="min-w-0 flex-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-wash-hover max-[767px]:min-h-touch-target"
                   data-assistant-saved-question
                   @mousedown.prevent
                   @click="useSavedQuestion(question)"
@@ -4754,7 +4767,7 @@ void loadConversation()
             </ul>
             <button
               type="button"
-              class="mt-space-2 flex w-full items-center gap-space-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-muted max-[767px]:min-h-touch-target"
+              class="mt-space-2 flex w-full items-center gap-space-1 rounded-md px-space-2 py-space-2 text-left text-body text-foreground hover:bg-wash-hover max-[767px]:min-h-touch-target"
               data-assistant-save-question
               @mousedown.prevent
               @click="openSaveQuestion"
@@ -4825,7 +4838,7 @@ void loadConversation()
 }
 
 @media (max-width: $bp-sm - 1) {
-  [data-assistant-empty-suggestions] :deep(button) {
+  .assistant-empty-suggestion {
     min-height: var(--touch-target);
     padding: $space-2 $space-3;
     border: none;
@@ -4853,7 +4866,7 @@ void loadConversation()
   .assistant-composer-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 96;
+    z-index: calc(var(--z-sheet) - 1);
     background: var(--scrim-sheet);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
@@ -4864,7 +4877,7 @@ void loadConversation()
     left: $space-3;
     right: $space-3;
     bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + $space-4);
-    z-index: 94;
+    z-index: calc(var(--z-mobile-dock) - 1);
     display: flex;
     align-items: center;
     gap: $space-1;
@@ -4887,7 +4900,7 @@ void loadConversation()
     left: $space-3;
     right: $space-3;
     bottom: calc(var(--mobile-dock-height) + var(--safe-bottom) + $space-4 + var(--touch-target) + 2 * $space-1 + $space-2);
-    z-index: 94;
+    z-index: calc(var(--z-mobile-dock) - 1);
     display: flex;
     justify-content: flex-start;
     pointer-events: none;
@@ -5050,7 +5063,7 @@ void loadConversation()
     right: 0;
     bottom: 0;
     transform: translateY(calc(-1 * var(--mobile-keyboard-inset, 0px)));
-    z-index: 98;
+    z-index: var(--z-sheet);
     margin-top: 0;
     padding: $space-2 $space-3 calc($space-3 + var(--safe-bottom));
     border: none;
@@ -5059,6 +5072,10 @@ void loadConversation()
     background: hsl(var(--card));
     box-shadow: var(--shadow-2);
     transition: transform var(--duration-base) var(--ease-standard);
+  }
+
+  .assistant-composer__textarea {
+    min-height: 72px;
   }
 
   .assistant-composer--mobile-sheet.assistant-composer--keyboard-open {

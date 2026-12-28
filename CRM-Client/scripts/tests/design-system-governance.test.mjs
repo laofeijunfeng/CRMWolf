@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   checkStyleRatchet,
+  findButtonIconMargins,
   findIconOnlyButtons,
   findOrphanComponents,
   inspectContent,
+  measureComponentStyles,
   measureViewStyles,
 } from '../check-design-system-governance.mjs'
-
 test('rejects newly added UI raw colors', () => {
   const violations = inspectContent('CRM-Client/src/components/Example.vue', [
     '.example {',
@@ -352,4 +353,134 @@ test('drawer-legacy-container catches multi-line barrel imports and non-drawer p
   // 不带 ListCard 的多行桶导入、以及非抽屉页面，不报
   assert.equal(categories('CRM-Client/src/components/panels/ContactsPanel.vue', multiLine.filter((line) => !line.includes('ListCard'))).length, 0)
   assert.equal(categories('CRM-Client/src/views/PaymentRecords.vue', multiLine).length, 0)
+})
+
+test('dead-tailwind-class rejects nonexistent spacing/shadow/radius/control utilities', () => {
+  const lines = [
+    '<div class="gap-space-1.5 py-space-2.5 shadow-xs rounded-xs" />',
+    '<button class="sm:w-control-sm h-control-md min-h-18 min-h-control-sm" />',
+    '<div class="gap-space-2 py-space-3 shadow-1 rounded-md h-control size-control-sm" />',
+  ]
+  assert.deepEqual(categories('CRM-Client/src/components/Example.vue', lines), [
+    'dead-tailwind-class',
+    'dead-tailwind-class',
+  ])
+})
+
+test('undefined-css-var rejects variables missing from base.css while allowing local and runtime vars', () => {
+  const lines = [
+    '.bad { background: var(--surface-subtle); }',
+    '.bad2 { background: var(--surface-tint-brand); }',
+    '.ok-local { --local-gap: 8px; gap: var(--local-gap); }',
+    '.ok-base { color: hsl(var(--foreground)); border-color: var(--hairline); }',
+    '.ok-runtime { width: var(--reka-popover-trigger-width); }',
+  ]
+  assert.deepEqual(categories('CRM-Client/src/components/Example.vue', lines), [
+    'undefined-css-var',
+    'undefined-css-var',
+  ])
+})
+
+test('native-date-input rejects single-line and multi-line type="date" inputs', () => {
+  assert.deepEqual(categories('CRM-Client/src/components/Example.vue', [
+    '<Input type="date" v-model="start" />',
+    '<input',
+    '  class="h-control"',
+    '  type="date"',
+    '/>',
+    '<DateField v-model="start" />',
+  ]), ['native-date-input', 'native-date-input'])
+})
+
+test('GATE-09 extended checks lowercase <button> icon-only elements too', () => {
+  const found = (template) => findIconOnlyButtons('CRM-Client/src/views/A.vue', template).length
+  assert.equal(found('<button type="button"><Trash2 /></button>'), 1)
+  assert.equal(found('<button type="button" aria-label="删除"><Trash2 /></button>'), 0)
+  assert.equal(found('<button type="button"><Trash2 /><span>删除</span></button>'), 0)
+  assert.equal(found('<button type="button"><slot /></button>'), 0)
+})
+
+test('touch-target-trap rejects !min-h-0 and interactive rem height traps while allowing Skeleton/svg', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/Example.vue', [
+    '<Switch class="!min-h-0 !min-w-0" />',
+    '<Button size="icon" class="h-7 w-7" aria-label="删除"><Trash2 /></Button>',
+    '<button class="h-11 rounded-pill">筛选</button>',
+    '<Skeleton class="h-7 w-full" />',
+    '<svg class="h-7 w-16" />',
+  ]), ['touch-target-trap', 'touch-target-trap', 'touch-target-trap'])
+})
+
+test('button-icon-margin rejects mr-*/ml-* on icons inside Button and DropdownMenuItem but allows ml-auto', () => {
+  const template = [
+    '<Button><Plus class="mr-2 size-4" />新建</Button>',
+    '<DropdownMenuItem><Trash2 class="mr-space-2 size-4" />删除</DropdownMenuItem>',
+    '<Button>更多<ChevronRight class="ml-auto size-4" /></Button>',
+    '<div><Plus class="mr-2 size-4" />普通文本</div>',
+  ]
+  assert.deepEqual(findButtonIconMargins('CRM-Client/src/views/A.vue', template.join('\n')).map((v) => v.line), [1, 2])
+  assert.deepEqual(categories('CRM-Client/src/views/A.vue', template), ['button-icon-margin', 'button-icon-margin'])
+})
+
+test('narrow-overlay-width rejects w-40/w-44/w-64 on *Content overlays', () => {
+  assert.deepEqual(categories('CRM-Client/src/components/Example.vue', [
+    '<DropdownMenuContent align="end" class="w-40">',
+    '<PopoverContent',
+    '  align="start"',
+    '  class="w-64"',
+    '>',
+    '<DropdownMenuContent class="min-w-menu">',
+  ]), ['narrow-overlay-width', 'narrow-overlay-width'])
+})
+
+test('settings-table-contract requires :get-row-actions on Settings*Page DataTable', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/settings/SettingsDemoPage.vue', [
+    '<DataTable :columns="cols" :data="rows" />',
+  ]), ['settings-table-contract'])
+  assert.deepEqual(categories('CRM-Client/src/views/settings/SettingsDemoPage.vue', [
+    '<DataTable :columns="cols" :data="rows" :get-row-actions="getRowActions" />',
+  ]), [])
+})
+
+test('settings-desktop-h1 rejects <h1> inside views/settings/**', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/settings/automation/SettingsAutomationListPage.vue', [
+    '<h1 class="text-xl font-semibold">自动化</h1>',
+  ]), ['settings-desktop-h1'])
+  assert.deepEqual(categories('CRM-Client/src/views/Login.vue', [
+    '<h1 class="text-display">登录</h1>',
+  ]), [])
+})
+
+test('semantic-color-drift rejects bare text-destructive/text-warning, text-primary links, and bg-brand Buttons', () => {
+  assert.deepEqual(categories('CRM-Client/src/components/Example.vue', [
+    '<p class="text-destructive">错误</p>',
+    '<span class="text-warning">提示</span>',
+    '<RouterLink to="/a" class="text-primary hover:underline">查看</RouterLink>',
+    '<Button class="bg-brand text-brand-foreground">提交</Button>',
+    '<p class="text-tone-danger">错误</p>',
+    '<RouterLink to="/a" class="text-brand hover:underline">查看</RouterLink>',
+    '<Button class="bg-brand/10">浅底</Button>',
+  ]), ['semantic-color-drift', 'semantic-color-drift', 'semantic-color-drift', 'semantic-color-drift'])
+})
+
+test('transition-all and error-state-retry-prop reject drift patterns', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/Example.vue', [
+    '<div class="rounded-md transition-all" />',
+    '<ErrorState title="失败" @retry="reload" />',
+    '<ErrorState',
+    '  title="失败"',
+    '  @retry="reload"',
+    '/>',
+    '<div class="rounded-md transition-colors" />',
+  ]), ['transition-all', 'error-state-retry-prop', 'error-state-retry-prop'])
+})
+
+test('measureComponentStyles tracks non-ui component styles and enforces component ratchet', () => {
+  const measured = measureComponentStyles(new Map([
+    ['CRM-Client/src/components/Foo.vue', '<template />\n<style scoped>\n.a {}\n:deep(.b) {}\n</style>'],
+    ['CRM-Client/src/components/ui/button/Button.vue', '<style>\n.ignored {}\n</style>'],
+    ['CRM-Client/src/views/Page.vue', '<style>\n.ignored {}\n</style>'],
+  ]))
+  assert.deepEqual(measured, { componentStyleLines: 2, componentDeepSelectors: 1 })
+  assert.deepEqual(checkStyleRatchet(measured, { componentStyleLines: 2, componentDeepSelectors: 1 }), [])
+  assert.deepEqual(checkStyleRatchet(measured, { componentStyleLines: 1, componentDeepSelectors: 1 }).map((v) => v.category), ['style-ratchet'])
 })

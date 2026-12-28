@@ -29,7 +29,7 @@ const {
 <template>
   <section
     ref="interactionRef"
-    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground shadow-1"
+    class="agent-ui-interaction grid min-w-0 overflow-hidden rounded-lg border border-hairline bg-card text-foreground"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >

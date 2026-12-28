@@ -113,10 +113,13 @@ const headFacts = computed<string[]>(() => (stepSummary.value === '' ? [] : [ste
       </DetailSheetHead>
       <div class="min-h-0 flex-1 overflow-y-auto" data-assistant-trace-body>
         <div class="flex flex-col gap-space-6 p-space-6">
-          <template v-if="loading">
-            <p class="m-0 text-caption text-muted-foreground" role="status" aria-live="polite" data-assistant-trace-state="loading">加载中…</p>
-            <DataViewStatePanel state="loading" loading-type="list" :loading-rows="4" />
-          </template>
+          <DataViewStatePanel
+            v-if="loading"
+            state="loading"
+            loading-type="list"
+            :loading-rows="4"
+            data-assistant-trace-state="loading"
+          />
           <FeedbackAlert
             v-else-if="loadFailed"
             :error="failure"
@@ -150,7 +153,7 @@ const headFacts = computed<string[]>(() => (stepSummary.value === '' ? [] : [ste
               data-assistant-trace-previous
             >
               <CollapsibleTrigger as-child>
-                <Button type="button" variant="ghost" size="sm">{{ attemptLabel(index, trace.previous.length) }}</Button>
+                <Button type="button" variant="ghost" size="sm" class="max-[767px]:min-h-touch-target">{{ attemptLabel(index, trace.previous.length) }}</Button>
               </CollapsibleTrigger>
               <CollapsibleContent :unmount-on-hide="false" class="pt-space-4">
                 <AssistantTraceStepList :steps="attempt.steps" />

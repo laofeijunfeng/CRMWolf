@@ -1319,13 +1319,14 @@ def list_uncovered_questions(
     reason: UncoveredReason | None = Query(default=None),
     object_tag: str | None = Query(default=None, alias="object", max_length=96),
     field_tag: str | None = Query(default=None, alias="field", max_length=96),
+    q: str | None = Query(default=None, max_length=128),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     team_id: int = Depends(get_current_user_team),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ) -> UncoveredListResponse:
-    """Admin list of uncovered questions in this team, filterable by status, reason, object and field."""
+    """Admin list of uncovered questions in this team, filterable by status, reason, object, field and search q."""
 
     _require_metric_admin(db, team_id=team_id, user_id=int(current_user.id))
     from app.services.assistant.uncovered_questions import (
@@ -1343,6 +1344,7 @@ def list_uncovered_questions(
             reason=reason,
             object_tag=object_tag,
             field_tag=field_tag,
+            q=q,
             limit=limit,
             offset=offset,
         )

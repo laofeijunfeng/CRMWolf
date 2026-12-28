@@ -165,7 +165,7 @@ const evidenceParts = computed(() => {
             {{ fact.label }}
             <StatusBadge status="已改" type="agentFact" size="small" />
           </dt>
-          <dd class="m-0 grid min-w-0 gap-space-0.5 text-body [overflow-wrap:anywhere]">
+          <dd class="m-0 grid min-w-0 gap-space-1 text-body [overflow-wrap:anywhere]">
             <span class="text-muted-foreground line-through" :data-activity-previous-value="fact.key">{{ fact.previous_value }}</span>
             <span class="font-medium text-foreground">{{ fact.value }}</span>
           </dd>
@@ -259,7 +259,7 @@ const evidenceParts = computed(() => {
       <dl v-if="activityComparisonChange" class="m-0">
         <div class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]">
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">变化</dt>
-          <dd class="m-0 grid min-w-0 gap-space-0.5">
+          <dd class="m-0 grid min-w-0 gap-space-1">
             <span class="text-body text-foreground">{{ activityComparisonChange.value }}</span>
             <p v-if="activityComparisonChange.source" class="m-0 text-caption text-muted-foreground">{{ activityComparisonChange.source }}</p>
           </dd>

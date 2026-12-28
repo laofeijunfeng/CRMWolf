@@ -26,9 +26,40 @@ export const formatCurrency = (value: number | string | null | undefined): strin
 }
 
 const WAN = 10000
+const YI = 100_000_000
 
 /**
- * 紧凑金额：|值| ≥ 1万 用「万」，最多 1 位小数并去尾零（¥48万、¥12.5万）；
+ * 紧凑数值：|值| ≥ 1亿 用「亿」、≥ 1万 用「万」，最多 1 位小数并去尾零；
+ * 不足 1万 取整并带千分位。非有限数值回退 '0'。
+ */
+export const formatCompactNumber = (value: number | string | null | undefined): string => {
+  const num = typeof value === 'string' ? parseFloat(value) : value
+  if (num == null || !Number.isFinite(num)) {
+    return '0'
+  }
+  const abs = Math.abs(num)
+  const roundedInt = Math.round(abs)
+  if (roundedInt === 0) {
+    return '0'
+  }
+  const sign = num < 0 ? '-' : ''
+  if (roundedInt >= YI) {
+    const yi = Math.round((abs / YI) * 10) / 10
+    return `${sign}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(yi)}亿`
+  }
+  if (roundedInt >= WAN) {
+    const wan = Math.round((abs / WAN) * 10) / 10
+    if (wan >= WAN) {
+      const yi = Math.round((abs / YI) * 10) / 10
+      return `${sign}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(yi)}亿`
+    }
+    return `${sign}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(wan)}万`
+  }
+  return `${sign}${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(roundedInt)}`
+}
+
+/**
+ * 紧凑金额：|值| ≥ 1亿 用「亿」、≥ 1万 用「万」，最多 1 位小数并去尾零（¥48万、¥12.5万、¥1.2亿）；
  * 不足 1万 取整元并带千分位（¥8,600）。非有限数值回退 '¥0'。
  */
 export const formatCompactCurrency = (value: number | string | null | undefined): string => {
@@ -36,13 +67,11 @@ export const formatCompactCurrency = (value: number | string | null | undefined)
   if (num == null || !Number.isFinite(num)) {
     return '¥0'
   }
-  const sign = num < 0 ? '-' : ''
-  const abs = Math.abs(num)
-  if (abs >= WAN) {
-    const wan = Math.round(abs / WAN * 10) / 10
-    return `${sign}¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(wan)}万`
+  const formatted = formatCompactNumber(num)
+  if (formatted.startsWith('-')) {
+    return `-¥${formatted.slice(1)}`
   }
-  return `${sign}¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 }).format(Math.round(abs))}`
+  return `¥${formatted}`
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')

@@ -23,14 +23,14 @@ const {
   <section
     ref="interactionRef"
     class="agent-ui-interaction flex min-h-[var(--control-h-lg)] max-[767px]:min-h-touch-target items-center gap-space-2 px-space-3 text-foreground"
-    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card shadow-1'"
+    :class="grouped ? '' : 'rounded-lg border border-hairline bg-card'"
     :aria-labelledby="`${block.id}-prompt`"
     :aria-busy="submitting"
   >
     <button
       v-if="isActive"
       type="button"
-      class="-ml-space-2 grid size-control shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-wash-hover hover:text-brand disabled:cursor-default"
+      class="-ml-space-2 grid size-control shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-wash-hover hover:text-brand disabled:cursor-default max-[767px]:h-touch-target max-[767px]:min-w-touch-target"
       aria-label="标记完成"
       :disabled="controlsDisabled"
       @click="completeCompactTask"
