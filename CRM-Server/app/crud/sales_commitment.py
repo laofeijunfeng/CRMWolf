@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from sqlalchemy import and_, exists, false, or_
+from sqlalchemy import and_, case, exists, false, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
@@ -25,6 +25,8 @@ from app.models.sales_commitment import (
     FollowUpTaskConfirmationPromptStatus,
     FollowUpTaskConfirmationStatus,
     FollowUpTaskEvent,
+    FollowUpTaskKind,
+    FollowUpTaskLinkedEntityType,
     FollowUpTaskLLMMatcherRun,
     FollowUpTaskLLMMatcherRunStatus,
     FollowUpTaskProjectionRun,
@@ -415,6 +417,55 @@ class FollowUpTaskCRUD:
         )
         return query.order_by(FollowUpTask.due_at.asc(), FollowUpTask.id.asc()).all()
 
+    @staticmethod
+    def _pending_confirmation_exists_expr(team_id: int, owner_id: str):
+        return exists().where(
+            and_(
+                FollowUpTaskConfirmationCase.task_id == FollowUpTask.id,
+                FollowUpTaskConfirmationCase.team_id == team_id,
+                FollowUpTaskConfirmationCase.owner_id == owner_id,
+                FollowUpTaskConfirmationCase.status == FollowUpTaskConfirmationStatus.PENDING,
+            )
+        )
+
+    @staticmethod
+    def _journey_chain_predicate(journey_chain_ids: Any):
+        clauses = [
+            and_(
+                FollowUpTask.linked_entity_type == FollowUpTaskLinkedEntityType.DEAL_JOURNEY,
+                FollowUpTask.linked_entity_id == journey_chain_ids.journey_id,
+            )
+        ]
+        if journey_chain_ids.opportunity_ids:
+            clauses.append(
+                and_(
+                    FollowUpTask.linked_entity_type == FollowUpTaskLinkedEntityType.OPPORTUNITY,
+                    FollowUpTask.linked_entity_id.in_(journey_chain_ids.opportunity_ids),
+                )
+            )
+        if journey_chain_ids.contract_ids:
+            clauses.append(
+                and_(
+                    FollowUpTask.linked_entity_type == FollowUpTaskLinkedEntityType.CONTRACT,
+                    FollowUpTask.linked_entity_id.in_(journey_chain_ids.contract_ids),
+                )
+            )
+        if journey_chain_ids.payment_plan_ids:
+            clauses.append(
+                and_(
+                    FollowUpTask.linked_entity_type == FollowUpTaskLinkedEntityType.PAYMENT_PLAN,
+                    FollowUpTask.linked_entity_id.in_(journey_chain_ids.payment_plan_ids),
+                )
+            )
+        if journey_chain_ids.invoice_ids:
+            clauses.append(
+                and_(
+                    FollowUpTask.linked_entity_type == FollowUpTaskLinkedEntityType.INVOICE,
+                    FollowUpTask.linked_entity_id.in_(journey_chain_ids.invoice_ids),
+                )
+            )
+        return or_(*clauses)
+
     def build_for_owner_query(
         self,
         db: Session,
@@ -428,14 +479,38 @@ class FollowUpTaskCRUD:
         due_window_now: datetime | None = None,
         due_window_timezone: str | None = None,
         customer_id: int | None = None,
+        task_kind: str | None = None,
+        needs_confirm: bool = False,
+        assigned_by_me: bool = False,
+        include_assigned_by_me_in_terminal: bool = False,
         filters: list[FilterCondition] | None = None,
         sorts: list[SortCondition] | None = None,
         search: str | None = None,
     ) -> Query[Any]:
-        query = db.query(FollowUpTask).filter(
-            FollowUpTask.team_id == team_id,
-            FollowUpTask.owner_id == owner_id,
-        )
+        query = db.query(FollowUpTask).filter(FollowUpTask.team_id == team_id)
+        if assigned_by_me:
+            query = query.filter(
+                FollowUpTask.creator_id == owner_id,
+                FollowUpTask.owner_id != owner_id,
+                FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION,
+            )
+        elif include_assigned_by_me_in_terminal:
+            query = query.filter(
+                or_(
+                    FollowUpTask.owner_id == owner_id,
+                    and_(
+                        FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION,
+                        FollowUpTask.creator_id == owner_id,
+                    ),
+                )
+            )
+        else:
+            query = query.filter(FollowUpTask.owner_id == owner_id)
+        if needs_confirm:
+            query = query.filter(
+                FollowUpTask.status == FollowUpTaskStatus.OPEN,
+                self._pending_confirmation_exists_expr(team_id, owner_id),
+            )
         query = self._apply_task_filters(
             query,
             statuses=statuses,
@@ -445,6 +520,7 @@ class FollowUpTaskCRUD:
             due_window_now=due_window_now,
             due_window_timezone=due_window_timezone,
             customer_id=customer_id,
+            task_kind=task_kind,
         )
         return self._order_task_query(
             query,
@@ -469,6 +545,7 @@ class FollowUpTaskCRUD:
         due_window: str | None = None,
         due_window_now: datetime | None = None,
         due_window_timezone: str | None = None,
+        task_kind: str | None = None,
         filters: list[FilterCondition] | None = None,
         sorts: list[SortCondition] | None = None,
         search: str | None = None,
@@ -487,6 +564,7 @@ class FollowUpTaskCRUD:
             due_window=due_window,
             due_window_now=due_window_now,
             due_window_timezone=due_window_timezone,
+            task_kind=task_kind,
         )
         return self._order_task_query(
             query,
@@ -497,6 +575,74 @@ class FollowUpTaskCRUD:
             sorts=sorts,
             search=search,
         )
+
+    def build_for_entity_query(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        linked_entity_type: str,
+        linked_entity_id: int,
+        statuses: Iterable[str] | None = None,
+        current_user_id: str | None = None,
+        filters: list[FilterCondition] | None = None,
+        sorts: list[SortCondition] | None = None,
+        search: str | None = None,
+    ) -> Query[Any]:
+        query = db.query(FollowUpTask).filter(
+            FollowUpTask.team_id == team_id,
+            FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION,
+            FollowUpTask.linked_entity_type == linked_entity_type,
+            FollowUpTask.linked_entity_id == linked_entity_id,
+        )
+        query = self._apply_task_filters(query, statuses=statuses)
+        if uses_unified_list_query(filters=filters, sorts=sorts):
+            return self._order_task_query(
+                query,
+                team_id=team_id,
+                current_user_id=current_user_id,
+                statuses=statuses,
+                filters=filters,
+                sorts=sorts,
+                search=search,
+            )
+        context = ListQueryContext(db=db, team_id=team_id, current_user_id=current_user_id)
+        query = apply_search(query, FOLLOW_UP_TASKS_LIST_QUERY_CATALOG, search, context=context)
+        open_first = case((FollowUpTask.status == FollowUpTaskStatus.OPEN, 0), else_=1)
+        return query.order_by(open_first.asc(), FollowUpTask.due_at.asc(), FollowUpTask.id.asc())
+
+    def build_for_journey_chain_query(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        journey_chain_ids: Any,
+        statuses: Iterable[str] | None = None,
+        current_user_id: str | None = None,
+        filters: list[FilterCondition] | None = None,
+        sorts: list[SortCondition] | None = None,
+        search: str | None = None,
+    ) -> Query[Any]:
+        query = db.query(FollowUpTask).filter(
+            FollowUpTask.team_id == team_id,
+            FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION,
+            self._journey_chain_predicate(journey_chain_ids),
+        )
+        query = self._apply_task_filters(query, statuses=statuses)
+        if uses_unified_list_query(filters=filters, sorts=sorts):
+            return self._order_task_query(
+                query,
+                team_id=team_id,
+                current_user_id=current_user_id,
+                statuses=statuses,
+                filters=filters,
+                sorts=sorts,
+                search=search,
+            )
+        context = ListQueryContext(db=db, team_id=team_id, current_user_id=current_user_id)
+        query = apply_search(query, FOLLOW_UP_TASKS_LIST_QUERY_CATALOG, search, context=context)
+        open_first = case((FollowUpTask.status == FollowUpTaskStatus.OPEN, 0), else_=1)
+        return query.order_by(open_first.asc(), FollowUpTask.due_at.asc(), FollowUpTask.id.asc())
 
     def _order_task_query(
         self,
@@ -542,6 +688,10 @@ class FollowUpTaskCRUD:
         due_window_now: datetime | None = None,
         due_window_timezone: str | None = None,
         customer_id: int | None = None,
+        task_kind: str | None = None,
+        needs_confirm: bool = False,
+        assigned_by_me: bool = False,
+        include_assigned_by_me_in_terminal: bool = False,
         skip: int = 0,
         limit: int = 100,
         filters: list[FilterCondition] | None = None,
@@ -559,6 +709,10 @@ class FollowUpTaskCRUD:
             due_window_now=due_window_now,
             due_window_timezone=due_window_timezone,
             customer_id=customer_id,
+            task_kind=task_kind,
+            needs_confirm=needs_confirm,
+            assigned_by_me=assigned_by_me,
+            include_assigned_by_me_in_terminal=include_assigned_by_me_in_terminal,
             filters=filters,
             sorts=sorts,
             search=search,
@@ -579,6 +733,7 @@ class FollowUpTaskCRUD:
         due_window: str | None = None,
         due_window_now: datetime | None = None,
         due_window_timezone: str | None = None,
+        task_kind: str | None = None,
         skip: int = 0,
         limit: int = 100,
         filters: list[FilterCondition] | None = None,
@@ -596,6 +751,7 @@ class FollowUpTaskCRUD:
             due_window=due_window,
             due_window_now=due_window_now,
             due_window_timezone=due_window_timezone,
+            task_kind=task_kind,
             filters=filters,
             sorts=sorts,
             search=search,
@@ -603,6 +759,132 @@ class FollowUpTaskCRUD:
         total = query.order_by(None).count()
         return query.offset(skip).limit(limit).all(), total
 
+    def list_for_entity(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        linked_entity_type: str,
+        linked_entity_id: int,
+        statuses: Iterable[str] | None = None,
+        current_user_id: str | None = None,
+        skip: int = 0,
+        limit: int = 100,
+        filters: list[FilterCondition] | None = None,
+        sorts: list[SortCondition] | None = None,
+        search: str | None = None,
+    ) -> tuple[list[FollowUpTask], int]:
+        query = self.build_for_entity_query(
+            db,
+            team_id=team_id,
+            linked_entity_type=linked_entity_type,
+            linked_entity_id=linked_entity_id,
+            statuses=statuses,
+            current_user_id=current_user_id,
+            filters=filters,
+            sorts=sorts,
+            search=search,
+        )
+        total = query.order_by(None).count()
+        return query.offset(skip).limit(limit).all(), total
+
+    def list_for_journey_chain(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        journey_chain_ids: Any,
+        statuses: Iterable[str] | None = None,
+        current_user_id: str | None = None,
+        skip: int = 0,
+        limit: int = 100,
+        filters: list[FilterCondition] | None = None,
+        sorts: list[SortCondition] | None = None,
+        search: str | None = None,
+    ) -> tuple[list[FollowUpTask], int]:
+        query = self.build_for_journey_chain_query(
+            db,
+            team_id=team_id,
+            journey_chain_ids=journey_chain_ids,
+            statuses=statuses,
+            current_user_id=current_user_id,
+            filters=filters,
+            sorts=sorts,
+            search=search,
+        )
+        total = query.order_by(None).count()
+        return query.offset(skip).limit(limit).all(), total
+
+    def get_urgent_summary(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        owner_id: str,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        anchor_now = now or business_now()
+        today_window = calculate_follow_up_task_due_window("today", now=anchor_now)
+        today_start = today_window.starts_at
+        tomorrow_start = today_window.ends_at
+
+        pending_confirm_expr = self._pending_confirmation_exists_expr(team_id, owner_id)
+        overdue_expr = and_(
+            FollowUpTask.due_at.isnot(None),
+            or_(
+                FollowUpTask.due_at < today_start,
+                and_(
+                    FollowUpTask.due_at_granularity == DUE_AT_GRANULARITY_DATETIME,
+                    FollowUpTask.due_at < anchor_now,
+                ),
+            ),
+        )
+        due_today_expr = and_(
+            FollowUpTask.due_at.isnot(None),
+            FollowUpTask.due_at >= today_start,
+            FollowUpTask.due_at < tomorrow_start,
+            ~overdue_expr,
+        )
+        urgent_expr = or_(pending_confirm_expr, overdue_expr, due_today_expr)
+
+        row = (
+            db.query(
+                func.count(FollowUpTask.id),
+                func.sum(case((FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP, 1), else_=0)),
+                func.sum(case((FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION, 1), else_=0)),
+                func.sum(case((pending_confirm_expr, 1), else_=0)),
+                func.sum(case((overdue_expr, 1), else_=0)),
+                func.sum(case((due_today_expr, 1), else_=0)),
+                func.sum(case((urgent_expr, 1), else_=0)),
+            )
+            .filter(
+                FollowUpTask.team_id == team_id,
+                FollowUpTask.owner_id == owner_id,
+                FollowUpTask.status == FollowUpTaskStatus.OPEN,
+            )
+            .one()
+        )
+        assigned_by_me_open_count = (
+            db.query(func.count(FollowUpTask.id))
+            .filter(
+                FollowUpTask.team_id == team_id,
+                FollowUpTask.creator_id == owner_id,
+                FollowUpTask.owner_id != owner_id,
+                FollowUpTask.task_kind == FollowUpTaskKind.COLLABORATION,
+                FollowUpTask.status == FollowUpTaskStatus.OPEN,
+            )
+            .scalar()
+        )
+        return {
+            "open_total": int(row[0] or 0),
+            "open_follow_up_count": int(row[1] or 0),
+            "open_collaboration_count": int(row[2] or 0),
+            "pending_confirmation_count": int(row[3] or 0),
+            "overdue_count": int(row[4] or 0),
+            "due_today_count": int(row[5] or 0),
+            "urgent_count": int(row[6] or 0),
+            "assigned_by_me_open_count": int(assigned_by_me_open_count or 0),
+        }
     def create(
         self,
         db: Session,
@@ -683,11 +965,14 @@ class FollowUpTaskCRUD:
         due_window_now: datetime | None = None,
         due_window_timezone: str | None = None,
         customer_id: int | None = None,
+        task_kind: str | None = None,
     ) -> Query[Any]:
         if due_window and (due_at_start is not None or due_at_end is not None):
             raise ValueError("due_window 不能和 due_at_start/due_at_end 同时使用")
 
         query = _apply_status_filter(query, FollowUpTask.status, statuses)
+        if task_kind in {FollowUpTaskKind.FOLLOW_UP, FollowUpTaskKind.COLLABORATION}:
+            query = query.filter(FollowUpTask.task_kind == task_kind)
         if due_window is not None:
             due_query_window = calculate_follow_up_task_due_window(
                 due_window,
@@ -716,7 +1001,6 @@ class FollowUpTaskCRUD:
         if customer_id is not None:
             query = query.filter(FollowUpTask.customer_id == customer_id)
         return query
-
 
 class FollowUpTaskEventCRUD:
     def get_by_public_id(self, db: Session, public_id: str, team_id: int | None = None) -> FollowUpTaskEvent | None:

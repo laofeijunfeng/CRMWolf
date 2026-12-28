@@ -209,9 +209,13 @@ FOLLOW_UP_TASKS_SUMMARY_SPECS: tuple[SummaryColumnSpec, ...] = specs_from_catalo
     FOLLOW_UP_TASKS_LIST_QUERY_CATALOG,
     kind_map={
         "tracking_time": "date",
+        "task_kind": "enum",
+        "linked_entity_type": "enum",
         "customer_name": "text",
         "product_name": "text",
         "tracking_content": "text",
+        "owner_id": "enum",
+        "creator_id": "enum",
         "status_label": "enum",
     },
 )

@@ -22,7 +22,7 @@ from app.models.contract import Contract
 from app.models.customer import Customer
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentPlanStatus
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
 from app.services.agent.bi.rule_registry import STALLED_OPPORTUNITY_DAYS, rule_clause
 from app.services.agent.query.schemas import EntityRef
 from app.services.agent.ui.schemas import (
@@ -201,6 +201,7 @@ class TodayFocusService:
             .join(Customer, FollowUpTask.customer_id == Customer.id)
             .filter(
                 FollowUpTask.team_id == team_id,
+                FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
                 FollowUpTask.status == FollowUpTaskStatus.OPEN,
                 FollowUpTask.due_at <= now + timedelta(days=7),
                 *([] if follow_up_owner is None else [FollowUpTask.owner_id == follow_up_owner]),

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from app.crud.sales_commitment import follow_up_task_crud, follow_up_task_event_crud
-from app.models.sales_commitment import FollowUpTaskEventType, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTaskEventType, FollowUpTaskKind, FollowUpTaskStatus
 from app.schemas.sales_commitment import FollowUpTaskInternalUpdate
 from app.services.customer_vector_document_service import customer_vector_document_service
 from app.services.follow_up_task_confirmation_cleanup_service import (
@@ -20,6 +20,7 @@ from app.services.follow_up_task_transition_plan_service import (
     FollowUpTaskTransitionActionType,
     FollowUpTaskTransitionPlan,
 )
+from app.utils.time import business_now
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +153,7 @@ class FollowUpTaskTransitionExecutionService:
         plan: FollowUpTaskTransitionPlan,
         actor_id: str | None,
         expected_owner_id: str | None = None,
+        skip_owner_check: bool = False,
         commit: bool = True,
     ) -> list[FollowUpTaskTransitionExecutionResult]:
         results = [
@@ -162,6 +164,7 @@ class FollowUpTaskTransitionExecutionService:
                 plan=plan,
                 actor_id=actor_id,
                 expected_owner_id=expected_owner_id,
+                skip_owner_check=skip_owner_check,
                 commit=False,
             )
             for action in plan.actions
@@ -180,6 +183,7 @@ class FollowUpTaskTransitionExecutionService:
         plan: FollowUpTaskTransitionPlan,
         actor_id: str | None,
         expected_owner_id: str | None = None,
+        skip_owner_check: bool = False,
         commit: bool = True,
     ) -> FollowUpTaskTransitionExecutionResult:
         if plan.state_mutation_requested:
@@ -203,7 +207,7 @@ class FollowUpTaskTransitionExecutionService:
         if task is None:
             return self._skipped(action, reason="TASK_NOT_FOUND")
         expected_owner = expected_owner_id or actor_id
-        if expected_owner and task.owner_id != expected_owner:
+        if not skip_owner_check and expected_owner and task.owner_id != expected_owner:
             return self._skipped(action, reason="TASK_OWNER_MISMATCH")
         if task.status != FollowUpTaskStatus.OPEN:
             return self._skipped(action, reason="TASK_NOT_OPEN", previous_status=task.status)
@@ -220,22 +224,25 @@ class FollowUpTaskTransitionExecutionService:
             due_at = self._parse_due_at(action.proposed_due_at)
             if due_at is None:
                 return self._skipped(action, reason="POSTPONE_DUE_AT_INVALID", previous_status=previous_status)
+            update_kwargs: dict[str, Any] = {
+                "due_at": due_at,
+                "due_at_text": action.proposed_due_at,
+                "evidence_json": {
+                    **(task.evidence_json or {}),
+                    "transition_plan": payload,
+                },
+            }
+            if due_at > business_now():
+                update_kwargs["overdue_reminded_at"] = None
             self.task_crud.update(
                 db,
                 task,
-                FollowUpTaskInternalUpdate(
-                    due_at=due_at,
-                    due_at_text=action.proposed_due_at,
-                    evidence_json={
-                        **(task.evidence_json or {}),
-                        "transition_plan": payload,
-                    },
-                ),
+                FollowUpTaskInternalUpdate(**update_kwargs),
                 commit=False,
             )
             event_type = FollowUpTaskEventType.POSTPONED
 
-        task_event = self.event_crud.record_status_change(
+        self.event_crud.record_status_change(
             db,
             task=task,
             event_type=event_type,
@@ -260,7 +267,8 @@ class FollowUpTaskTransitionExecutionService:
                 ),
                 commit=False,
             )
-        self.vector_document_service.upsert_follow_up_task(db, task, commit=False)
+        if task.task_kind != FollowUpTaskKind.COLLABORATION:
+            self.vector_document_service.upsert_follow_up_task(db, task, commit=False)
         if commit:
             db.commit()
             db.refresh(task)
@@ -274,7 +282,6 @@ class FollowUpTaskTransitionExecutionService:
             event_type=event_type,
             payload_json=payload,
         )
-
     def rollback_event(
         self,
         db: Session,

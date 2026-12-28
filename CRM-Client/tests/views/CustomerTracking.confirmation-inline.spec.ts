@@ -10,6 +10,16 @@ const followUpTaskApi = vi.hoisted(() => ({
   list: vi.fn(),
   getDetail: vi.fn(),
   transition: vi.fn(),
+  getUrgentSummary: vi.fn().mockResolvedValue({
+    urgent_count: 1,
+    pending_confirmation_count: 1,
+    overdue_count: 0,
+    due_today_count: 0,
+    open_total: 2,
+    open_follow_up_count: 2,
+    open_collaboration_count: 0,
+    assigned_by_me_open_count: 0,
+  }),
 }))
 const followUpConfirmationApi = vi.hoisted(() => ({
   list: vi.fn(),
@@ -17,7 +27,7 @@ const followUpConfirmationApi = vi.hoisted(() => ({
   resolve: vi.fn(),
 }))
 const headerStore = vi.hoisted(() => ({ activeTab: '' }))
-const topBarState = vi.hoisted(() => ({ tabs: [] as TabItem[], actions: [] as Array<{ handler: () => void }> }))
+const topBarState = vi.hoisted(() => ({ tabs: [] as TabItem[], actions: [] as Array<{ id?: string; handler: () => void }> }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 
 vi.mock('vue-router', () => ({
@@ -38,7 +48,7 @@ vi.mock('@/composables/usePageTitle', () => ({ usePageTitle: vi.fn() }))
 vi.mock('@/composables/useTopBarRegistration', () => ({
   useTopBarRegistration: (options: { tabs?: unknown; actions?: unknown }): void => {
     topBarState.tabs = options.tabs === undefined ? [] : toValue(options.tabs as never)
-    topBarState.actions = typeof options.actions === 'function' ? options.actions() as Array<{ handler: () => void }> : []
+    topBarState.actions = typeof options.actions === 'function' ? options.actions() as Array<{ id?: string; handler: () => void }> : []
   },
 }))
 vi.mock('@/composables/useCustomFilterViews', () => ({
@@ -143,7 +153,13 @@ vi.mock('@/components/crmwolf', () => ({
     }, action.label))),
   }),
   DateField: defineComponent({ name: 'DateField', setup: () => () => null }),
+  InputField: defineComponent({ name: 'InputField', setup: () => () => null }),
+  SelectField: defineComponent({ name: 'SelectField', setup: () => () => null }),
   TextareaField: defineComponent({ name: 'TextareaField', setup: () => () => null }),
+  SegmentedChoiceControl: defineComponent({ name: 'SegmentedChoiceControl', setup: () => () => null }),
+  TableToolbarButton: defineComponent({ name: 'TableToolbarButton', setup: (_, { slots }) => () => h('button', { type: 'button' }, slots.default?.()) }),
+  TopBarTabs: defineComponent({ name: 'TopBarTabs', setup: () => () => null }),
+  MobileStatusDot: defineComponent({ name: 'MobileStatusDot', setup: () => () => null }),
   StatusBadge: defineComponent({
     name: 'StatusBadge',
     props: { type: String, status: [String, Number], label: String, size: String },
@@ -322,19 +338,19 @@ describe('CustomerTracking inline follow-up confirmations', () => {
     const task = wrapper.get('[data-testid="task-fut_10"]')
     expect(task.text()).toContain('需确认')
     expect(task.text()).toContain('8 月 13 号待办的「本周四反馈新的数据分级分类收集表给张雷雨」现在完成了吗?')
-    expect(task.get('[data-action="确认完成"]').exists()).toBe(true)
+    expect(task.get('[data-action="确认"]').exists()).toBe(true)
 
     const unrelatedTask = wrapper.get('[data-testid="task-fut_11"]')
     expect(unrelatedTask.text()).not.toContain('需确认')
     expect(unrelatedTask.text()).not.toContain('上次安排的')
-    expect(unrelatedTask.find('[data-action="确认完成"]').exists()).toBe(false)
+    expect(unrelatedTask.find('[data-action="确认"]').exists()).toBe(false)
   })
 
   it('resolves the task-owned case through the confirmation API and refreshes tasks', async () => {
     const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
     await flushPromises()
 
-    await wrapper.get('[data-action="确认完成"]').trigger('click')
+    await wrapper.get('[data-action="确认"]').trigger('click')
     await flushPromises()
 
     expect(followUpConfirmationApi.resolve).toHaveBeenCalledWith('fuc_case_13', { reply_text: '已完成' })
@@ -420,9 +436,9 @@ describe('CustomerTracking inline follow-up confirmations', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="task-fut_12"]').exists()).toBe(true)
 
-    topBarState.actions[0]?.handler()
+    topBarState.actions.find(action => action.id === 'refresh-tracking')?.handler()
     await Promise.resolve()
-    await wrapper.get('[data-action="完成"]').trigger('click')
+    await wrapper.get('[data-action="标记完成"]').trigger('click')
     await flushPromises()
 
     expect(followUpTaskApi.list).toHaveBeenCalledTimes(3)

@@ -16,6 +16,7 @@
  * - ✅ Flexbox 高度管理
  */
 import { ref, reactive, computed, unref, onMounted, watch, watchEffect } from 'vue'
+import { useRoute } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
 import { toast } from 'vue-sonner'
@@ -733,6 +734,18 @@ const getContractLicenseSecondary = (row: ContractListResponse): string => {
 }
 
 // ==================== Lifecycle ====================
+const route = useRoute()
+watch(
+  () => route.query['contractId'],
+  (raw) => {
+    const text = Array.isArray(raw) ? raw[0] : raw
+    const id = typeof text === 'string' ? Number.parseInt(text, 10) : Number.NaN
+    if (Number.isFinite(id) && id > 0) {
+      viewingContractId.value = id
+    }
+  },
+  { immediate: true },
+)
 onMounted(() => {
   void fetchOwnerFilterOptions()
   void customFilterViews.loadCustomViews()

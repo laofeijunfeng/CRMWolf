@@ -13,6 +13,18 @@ const confirmationApiMocks = vi.hoisted(() => ({
   getPendingCount: vi.fn().mockResolvedValue(0),
   resolve: vi.fn(),
 }))
+const followUpTaskApiMocks = vi.hoisted(() => ({
+  getUrgentSummary: vi.fn().mockResolvedValue({
+    urgent_count: 0,
+    pending_confirmation_count: 0,
+    overdue_count: 0,
+    due_today_count: 0,
+    open_total: 0,
+    open_follow_up_count: 0,
+    open_collaboration_count: 0,
+    assigned_by_me_open_count: 0,
+  }),
+}))
 const approvalApiMocks = vi.hoisted(() => ({
   listApprovals: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 1 }),
 }))
@@ -21,7 +33,10 @@ vi.mock('vue-router', (): { useRoute: () => typeof route; useRouter: () => typeo
   useRoute: (): typeof route => route,
   useRouter: (): typeof router => router,
 }))
-vi.mock('@/api/followUpTask', () => ({ followUpConfirmationApi: confirmationApiMocks }))
+vi.mock('@/api/followUpTask', () => ({
+  followUpConfirmationApi: confirmationApiMocks,
+  followUpTaskApi: followUpTaskApiMocks,
+}))
 vi.mock('@/api/approvalGeneric', () => ({ approvalGenericApi: approvalApiMocks }))
 vi.mock('@/utils/logger', () => ({ logger: { warn: vi.fn() } }))
 
@@ -141,7 +156,7 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '交易管理', '财务管理', '数据看板'])
-    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '客户追踪', '业务旅程', '审批中心'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '待办中心', '业务旅程', '审批中心'])
     expect(items(wrapper, '交易管理')).toEqual(['商机管理', '合同管理', '回款计划'])
     expect(items(wrapper, '财务管理')).toEqual(['回款管理', '发票管理'])
     expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
@@ -157,7 +172,7 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '数据看板'])
-    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '客户追踪', '业务旅程'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '待办中心', '业务旅程'])
     expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
   })
 

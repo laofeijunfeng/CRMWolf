@@ -39,6 +39,7 @@ from app.models.sales_commitment import (
     FollowUpTask,
     FollowUpTaskConfirmationCase,
     FollowUpTaskConfirmationStatus,
+    FollowUpTaskLinkedEntityType,
     FollowUpTaskStatus,
 )
 from app.models.user import User
@@ -375,6 +376,13 @@ def follow_up_customer_name_expression():
         .limit(1)
         .correlate_except(Customer)
         .scalar_subquery()
+    )
+
+
+def follow_up_linked_entity_type_expression():
+    return func.coalesce(
+        FollowUpTask.linked_entity_type,
+        literal(FollowUpTaskLinkedEntityType.CUSTOMER),
     )
 
 def follow_up_product_name_expression():

@@ -10,6 +10,8 @@ from app.models.sales_commitment import (
     FollowUpTaskConfirmationResolutionAction,
     FollowUpTaskConfirmationStatus,
     FollowUpTaskEventType,
+    FollowUpTaskKind,
+    FollowUpTaskLinkedEntityType,
     FollowUpTaskLLMMatcherRunStatus,
     FollowUpTaskProjectionStatus,
     FollowUpTaskProjectionTrigger,
@@ -31,10 +33,16 @@ FOLLOW_UP_TASK_STATUSES = {
     FollowUpTaskStatus.COMPLETED,
     FollowUpTaskStatus.CANCELLED,
 }
+FOLLOW_UP_TASK_KINDS = {
+    FollowUpTaskKind.FOLLOW_UP,
+    FollowUpTaskKind.COLLABORATION,
+}
+FOLLOW_UP_TASK_LINKED_ENTITY_TYPES = set(FollowUpTaskLinkedEntityType.ALL)
 FOLLOW_UP_TASK_SOURCE_TYPES = {
     FollowUpTaskSourceType.CUSTOMER_ACTIVITY,
     FollowUpTaskSourceType.HISTORICAL_BACKFILL,
     FollowUpTaskSourceType.AUTOMATION,
+    FollowUpTaskSourceType.MANUAL,
 }
 FOLLOW_UP_TASK_EVENT_TYPES = {
     FollowUpTaskEventType.CREATED,
@@ -220,6 +228,15 @@ class FollowUpTaskInternalCreate(BaseModel):
     customer_id: int = Field(..., description="客户内部ID")
     commitment_id: int | None = Field(None, description="关联承诺内部ID")
     deal_journey_id: int | None = Field(None, description="业务旅程内部ID")
+    task_kind: str = Field(FollowUpTaskKind.FOLLOW_UP, description="任务双轨类型")
+    linked_entity_type: str | None = Field(None, description="关联单据类型")
+    linked_entity_id: int | None = Field(None, description="关联单据内部ID")
+    linked_entity_public_id: str | None = Field(None, max_length=64, description="关联单据对外ID")
+    linked_entity_number: str | None = Field(None, max_length=64, description="关联单据编号快照")
+    linked_entity_title: str | None = Field(None, max_length=255, description="关联单据名称快照")
+    assigned_notified_at: datetime | None = Field(None, description="新派发飞书通知已入队时间")
+    overdue_reminded_at: datetime | None = Field(None, description="本轮截止时间逾期飞书提醒时间")
+    reminder_suppressed_reason: str | None = Field(None, max_length=40, description="自动停催原因")
     owner_id: str = Field(..., description="任务归属人系统用户ID")
     creator_id: str = Field(..., description="任务创建人系统用户ID")
     title: str = Field(..., min_length=1, max_length=255, description="任务标题")
@@ -262,6 +279,12 @@ class FollowUpTaskInternalCreate(BaseModel):
 class FollowUpTaskInternalUpdate(BaseModel):
     commitment_id: int | None = Field(None, description="关联承诺内部ID")
     deal_journey_id: int | None = Field(None, description="业务旅程内部ID")
+    owner_id: str | None = Field(None, description="任务归属人系统用户ID")
+    linked_entity_number: str | None = Field(None, max_length=64, description="关联单据编号快照")
+    linked_entity_title: str | None = Field(None, max_length=255, description="关联单据名称快照")
+    assigned_notified_at: datetime | None = Field(None, description="新派发飞书通知已入队时间")
+    overdue_reminded_at: datetime | None = Field(None, description="本轮截止时间逾期飞书提醒时间")
+    reminder_suppressed_reason: str | None = Field(None, max_length=40, description="自动停催原因")
     title: str | None = Field(None, min_length=1, max_length=255, description="任务标题")
     description: str | None = Field(None, description="任务描述")
     status: str | None = Field(None, description="任务状态")
@@ -765,6 +788,93 @@ class FollowUpTaskPendingConfirmationResponse(BaseModel):
     created_time: datetime | None = None
 
 
+class FollowUpTaskLinkedEntityResponse(BaseModel):
+    entity_type: str
+    entity_type_label: str
+    entity_id: str | None = None
+    public_id: str | None = None
+    customer_public_id: str | None = None
+    customer_name: str | None = None
+    number: str | None = None
+    title: str | None = None
+    display_label: str
+    can_view: bool = False
+    link_mode: str = "masked_todo"
+    entity_deleted: bool = False
+    entity_status_warning: str | None = None
+
+
+class CollaborationTodoCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255, description="待办内容")
+    description: str | None = Field(None, max_length=2000, description="补充说明")
+    due_at: datetime = Field(..., description="截止时间(必填)")
+    assignee_id: str = Field(..., min_length=1, max_length=100, description="执行人用户ID")
+    linked_entity_type: str = Field(..., description="关联单据类型")
+    linked_entity_id: str | int = Field(..., description="关联单据ID(对外ID或数字ID)")
+
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("待办内容不能为空")
+        return cleaned
+
+    @field_validator("linked_entity_type")
+    @classmethod
+    def linked_entity_type_must_be_known(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in FOLLOW_UP_TASK_LINKED_ENTITY_TYPES:
+            raise ValueError("不支持的关联单据类型")
+        return normalized
+
+
+class CollaborationTodoUpdateRequest(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=255, description="待办内容")
+    description: str | None = Field(None, max_length=2000, description="补充说明")
+    due_at: datetime | None = Field(None, description="截止时间")
+    assignee_id: str | None = Field(None, min_length=1, max_length=100, description="执行人用户ID")
+
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("待办内容不能为空")
+        return cleaned
+
+
+class TodoUrgentSummaryResponse(BaseModel):
+    urgent_count: int = 0
+    pending_confirmation_count: int = 0
+    overdue_count: int = 0
+    due_today_count: int = 0
+    open_total: int = 0
+    open_follow_up_count: int = 0
+    open_collaboration_count: int = 0
+    assigned_by_me_open_count: int = 0
+
+
+class TodoAssigneeCandidateItem(BaseModel):
+    id: str
+    name: str
+    avatar_url: str | None = None
+    role_names: list[str] = Field(default_factory=list)
+    primary_role_name: str | None = None
+    can_view_entity: bool
+    is_owner: bool = False
+    access_tag: str | None = None
+
+
+class TodoAssigneeCandidatesResponse(BaseModel):
+    entity_type: str
+    entity_type_label: str
+    entity_label: str
+    authorized: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
+    masked: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
+
 class FollowUpTaskQueryItemResponse(BaseModel):
     id: str
     public_id: str
@@ -789,6 +899,12 @@ class FollowUpTaskQueryItemResponse(BaseModel):
     created_time: datetime | None = None
     updated_time: datetime | None = None
     semantic_evidence: list[dict[str, Any]] = Field(default_factory=list)
+    task_kind: str = FollowUpTaskKind.FOLLOW_UP
+    source_label: str | None = None
+    linked_entity: FollowUpTaskLinkedEntityResponse | None = None
+    can_operate: bool = False
+    reminder_suppressed_reason: str | None = None
+    overdue_reminded_at: datetime | None = None
     pending_confirmations: list[FollowUpTaskPendingConfirmationResponse] = Field(default_factory=list)
 
 
@@ -816,6 +932,10 @@ class FollowUpTaskQueryFiltersResponse(BaseModel):
     retrieval_mode: str
     query_text: str | None = None
     query_text_ignored_reason: str | None = None
+    task_kind: str = "all"
+    linked_entity_type: str | None = None
+    linked_entity_id: str | None = None
+    journey_chain_id: str | None = None
 
 
 class FollowUpTaskCustomerSummaryResponse(BaseModel):

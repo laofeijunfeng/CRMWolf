@@ -168,16 +168,16 @@ describe('buildPermissionPreview', () => {
 
   it('空白角色只剩无权限要求的入口，全部范围为无', () => {
     const preview = buildPermissionPreview(modules, new Set())
-    expect(menuLabels(new Set())).toEqual(['销售助手', '数据看板'])
+    expect(menuLabels(new Set())).toEqual(['销售助手', '待办中心', '数据看板'])
     expect(preview.settingsMenus.map(entry => entry.id)).toEqual(['account'])
     expect(preview.scopes.every(scope => scope.value === '无')).toBe(true)
     expect(preview.modules.every(module => module.can.length === 0)).toBe(true)
   })
 
-  it('菜单与侧栏同源：单独的查看所有客户追踪也能看到客户追踪，且数据看板对全员可见', () => {
-    expect(menuLabels(new Set(['follow_up_task:view:all']))).toEqual(['销售助手', '客户追踪', '数据看板'])
+  it('菜单与侧栏同源：待办中心与数据看板对全员可见，客户权限同时解锁业务旅程', () => {
+    expect(menuLabels(new Set(['follow_up_task:view:all']))).toEqual(['销售助手', '待办中心', '数据看板'])
     expect(menuLabels(new Set(['customer:view:own'])))
-      .toEqual(['销售助手', '客户管理', '客户追踪', '业务旅程', '数据看板'])
+      .toEqual(['销售助手', '客户管理', '待办中心', '业务旅程', '数据看板'])
   })
 
   it('设置菜单按非所有者计算', () => {

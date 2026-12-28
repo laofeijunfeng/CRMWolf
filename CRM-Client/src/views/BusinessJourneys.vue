@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { useRoute } from 'vue-router'
 import { RefreshCw } from 'lucide-vue-next'
 import type { SummaryMetric, ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
@@ -512,6 +513,22 @@ watchEffect(() => {
   void refreshActiveProjection()
 })
 
+const route = useRoute()
+watch(
+  () => [route.query['journeyId'], route.query['customerId']] as const,
+  ([rawJourney, rawCustomer]) => {
+    const journeyRaw = Array.isArray(rawJourney) ? rawJourney[0] : rawJourney
+    const customerRaw = Array.isArray(rawCustomer) ? rawCustomer[0] : rawCustomer
+    const journeyId = typeof journeyRaw === 'string' ? journeyRaw.trim() : ''
+    const customerId = typeof customerRaw === 'string' ? customerRaw.trim() : ''
+    if (journeyId !== '' && customerId !== '') {
+      selectedJourneyCustomerId.value = customerId
+      selectedJourneyId.value = journeyId
+      journeyDetailVisible.value = true
+    }
+  },
+  { immediate: true },
+)
 onMounted(() => {
   void fetchOwnerOptions()
   void customFilterViews.loadCustomViews()

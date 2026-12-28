@@ -32,11 +32,44 @@ class FollowUpTaskStatus:
     CANCELLED = "CANCELLED"
 
 
+class FollowUpTaskKind:
+    FOLLOW_UP = "FOLLOW_UP"
+    COLLABORATION = "COLLABORATION"
+
+
+class FollowUpTaskLinkedEntityType:
+    CUSTOMER = "CUSTOMER"
+    OPPORTUNITY = "OPPORTUNITY"
+    CONTRACT = "CONTRACT"
+    PAYMENT_PLAN = "PAYMENT_PLAN"
+    INVOICE = "INVOICE"
+    DEAL_JOURNEY = "DEAL_JOURNEY"
+
+    ALL = frozenset(
+        {
+            CUSTOMER,
+            OPPORTUNITY,
+            CONTRACT,
+            PAYMENT_PLAN,
+            INVOICE,
+            DEAL_JOURNEY,
+        }
+    )
+
+
+class FollowUpTaskReminderSuppressedReason:
+    ENTITY_REJECTED = "ENTITY_REJECTED"
+    ENTITY_REVOKED = "ENTITY_REVOKED"
+    ENTITY_INVALIDATED = "ENTITY_INVALIDATED"
+    ENTITY_LOST = "ENTITY_LOST"
+    ENTITY_DELETED = "ENTITY_DELETED"
+
+
 class FollowUpTaskSourceType:
     CUSTOMER_ACTIVITY = "CUSTOMER_ACTIVITY"
     HISTORICAL_BACKFILL = "HISTORICAL_BACKFILL"
     AUTOMATION = "AUTOMATION"
-
+    MANUAL = "MANUAL"
 
 class FollowUpTaskEventType:
     CREATED = "CREATED"
@@ -239,6 +272,19 @@ class FollowUpTask(Base):
         index=True,
         comment="业务旅程ID",
     )
+    task_kind = Column(
+        String(20),
+        nullable=False,
+        default=FollowUpTaskKind.FOLLOW_UP,
+        server_default=text("'FOLLOW_UP'"),
+        index=True,
+        comment="任务双轨类型: FOLLOW_UP/COLLABORATION",
+    )
+    linked_entity_type = Column(String(30), nullable=True, index=True, comment="关联单据类型")
+    linked_entity_id = Column(BigInteger, nullable=True, index=True, comment="关联单据内部ID")
+    linked_entity_public_id = Column(String(64), nullable=True, comment="关联单据对外ID")
+    linked_entity_number = Column(String(64), nullable=True, comment="关联单据编号快照")
+    linked_entity_title = Column(String(255), nullable=True, comment="关联单据名称快照")
     owner_id = Column(String(100), nullable=False, index=True, comment="任务归属人")
     creator_id = Column(String(100), nullable=False, index=True, comment="任务创建人")
     title = Column(String(255), nullable=False, comment="任务标题")
@@ -263,6 +309,9 @@ class FollowUpTask(Base):
     task_hash = Column(String(64), nullable=False, index=True, comment="任务幂等哈希")
     completed_at = Column(DateTime, nullable=True, comment="完成时间")
     cancelled_at = Column(DateTime, nullable=True, comment="取消时间")
+    assigned_notified_at = Column(DateTime, nullable=True, comment="新派发飞书通知已入队时间")
+    overdue_reminded_at = Column(DateTime, nullable=True, comment="本轮截止时间逾期飞书提醒时间")
+    reminder_suppressed_reason = Column(String(40), nullable=True, comment="自动停催原因")
     created_time = Column(DateTime, nullable=False, default=business_now, comment="创建时间")
     updated_time = Column(DateTime, nullable=False, default=business_now, onupdate=business_now, comment="更新时间")
 
@@ -278,6 +327,10 @@ class FollowUpTask(Base):
         Index("idx_follow_up_task_customer_status_due", "team_id", "customer_id", "status", "due_at"),
         Index("idx_follow_up_task_customer_journey", "team_id", "customer_id", "deal_journey_id", "status"),
         Index("idx_follow_up_task_source", "team_id", "source_type", "source_key"),
+        Index("idx_follow_up_task_creator_status_due", "team_id", "creator_id", "status", "due_at"),
+        Index("idx_follow_up_task_entity", "team_id", "linked_entity_type", "linked_entity_id", "status"),
+        Index("idx_follow_up_task_kind_status_due", "team_id", "task_kind", "status", "due_at"),
+        Index("idx_follow_up_task_journey_kind_status", "team_id", "deal_journey_id", "task_kind", "status"),
         {"comment": "客户跟进任务表"},
     )
 

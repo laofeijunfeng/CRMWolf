@@ -270,8 +270,20 @@
       "label": "业务 ID",
       "type": "text"
     },
+    "task_kind_label": {
+      "label": "任务类型",
+      "type": "text"
+    },
+    "source_label": {
+      "label": "来源",
+      "type": "text"
+    },
     "customer_name": {
       "label": "客户",
+      "type": "text"
+    },
+    "linked_entity_label": {
+      "label": "关联单据",
       "type": "text"
     },
     "product_name": {
@@ -280,6 +292,14 @@
     },
     "tracking_content": {
       "label": "追踪内容",
+      "type": "text"
+    },
+    "owner_name": {
+      "label": "执行人",
+      "type": "text"
+    },
+    "creator_name": {
+      "label": "派发人",
       "type": "text"
     },
     "status_label": {

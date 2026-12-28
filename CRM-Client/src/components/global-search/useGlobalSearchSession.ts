@@ -180,7 +180,7 @@ export function useGlobalSearchSession(): GlobalSearchSession {
 
   const { modalOpen, activeSheet, recentViews, recentLoading, recentError } = storeToRefs(globalSearchStore)
   const { pendingCount: pendingApprovalCount } = storeToRefs(approvalStore)
-  const { pendingCount: pendingConfirmationCount } = storeToRefs(confirmationStore)
+  const { urgentCount: urgentTodoCount } = storeToRefs(confirmationStore)
   const { pendingTotal: pendingAssistantTotal } = storeToRefs(assistantPendingStore)
 
   const query = ref('')
@@ -245,10 +245,10 @@ export function useGlobalSearchSession(): GlobalSearchSession {
     if (canShow('/customer-tracking')) {
       list.push({
         path: '/customer-tracking',
-        label: '客户追踪',
+        label: '待办中心',
         icon: ENTITY_TYPE_ICONS.tracking,
-        badge: formatBadgeWithUnit(pendingConfirmationCount.value, '条待确认'),
-        badgeTone: 'neutral',
+        badge: formatBadgeWithUnit(urgentTodoCount.value, '条急项'),
+        badgeTone: 'danger',
       })
     }
     if (canShow('/assistant')) {

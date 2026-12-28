@@ -101,15 +101,15 @@ const isSettingsContext = computed(() => route.meta['settingsContext'] !== false
 const approvalStore = useApprovalStore()
 const { pendingCount: pendingApprovalCount } = storeToRefs(approvalStore)
 const confirmationStore = useFollowUpConfirmationStore()
-const { pendingCount: pendingConfirmationCount } = storeToRefs(confirmationStore)
-const { fetchPendingCount } = confirmationStore
+const { urgentCount: urgentTodoCount } = storeToRefs(confirmationStore)
+const { fetchUrgentSummary } = confirmationStore
 const assistantPendingStore = useAssistantPendingStore()
 const { pendingTotal: pendingAssistantTotal } = storeToRefs(assistantPendingStore)
 const { fetchSummary: fetchAssistantPendingSummary } = assistantPendingStore
 
-const pendingConfirmationBadge = computed<number | string | undefined>(() => {
-  if (pendingConfirmationCount.value <= 0) return undefined
-  return pendingConfirmationCount.value > 99 ? '99+' : pendingConfirmationCount.value
+const urgentTodoBadge = computed<number | string | undefined>(() => {
+  if (urgentTodoCount.value <= 0) return undefined
+  return urgentTodoCount.value > 99 ? '99+' : urgentTodoCount.value
 })
 
 const pendingAssistantBadge = computed<number | string | undefined>(() => {
@@ -136,8 +136,8 @@ async function refreshPendingConfirmationCount(): Promise<void> {
   confirmationRefreshInFlight = true
   try {
     const tasks: Promise<unknown>[] = [
-      fetchPendingCount().catch((error: unknown) => {
-        logger.warn('[AppSidebar]', '待确认追踪数量加载失败', { error })
+      fetchUrgentSummary().catch((error: unknown) => {
+        logger.warn('[AppSidebar]', '待办急项数量加载失败', { error })
       }),
       // 助手待处理汇总自己吞错，角标三处（侧栏、底栏、助手页）同源。
       fetchAssistantPendingSummary(),
@@ -191,10 +191,11 @@ const navGroups = computed<NavMainGroup[]>(() => {
       active: item.path === '/opportunities'
         ? currentPath.value === item.path
         : currentPath.value.startsWith(item.path),
-      ...(item.path === '/customer-tracking' && pendingConfirmationBadge.value !== undefined
+      ...(item.path === '/customer-tracking' && urgentTodoBadge.value !== undefined
         ? {
-            badge: pendingConfirmationBadge.value,
-            badgeDescription: `待确认 ${pendingConfirmationBadge.value} 条`,
+            badge: urgentTodoBadge.value,
+            badgeDescription: `急项 ${urgentTodoBadge.value} 条`,
+            badgeTone: 'danger' as const,
           }
         : {}),
       ...(item.path === '/assistant' && pendingAssistantBadge.value !== undefined

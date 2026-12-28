@@ -21,6 +21,7 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailRecordMeta,
+  DetailSheetAddMenu,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -28,8 +29,10 @@ import {
   MobileDetailBar,
   ProgressDots,
   type DetailInfoItem,
+  type DetailSheetAddMenuItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import {
   Card,
   CardContent,
@@ -730,6 +733,13 @@ watch(
   },
   { immediate: true }
 )
+const paymentPlanTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const paymentPlanMobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
+  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: Boolean(paymentPlan.value) },
+])
+function handlePaymentPlanMobileAddSelect(id: string): void {
+  if (id === 'collaboration-todo') paymentPlanTodosGroupRef.value?.openMobileCreate()
+}
 </script>
 
 <template>
@@ -739,7 +749,14 @@ watch(
         v-if="!embedded"
         title="回款计划详情"
         @back="emit('close')"
-      />
+      >
+        <template v-if="paymentPlan" #right>
+          <DetailSheetAddMenu
+            :items="paymentPlanMobileAddItems"
+            @select="handlePaymentPlanMobileAddSelect"
+          />
+        </template>
+      </MobileDetailBar>
 
       <!-- 桌面顶栏：抽屉本体即唯一白卡（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>
@@ -883,6 +900,14 @@ watch(
                       </DetailFieldTable>
                     </DetailGroup>
 
+                    <EntityCollaborationTodosGroup
+                      ref="paymentPlanTodosGroupRef"
+                      entity-type="PAYMENT_PLAN"
+                      :entity-id="paymentPlan.id"
+                      :entity-label="paymentPlan.plan_number || paymentPlan.stage_name"
+                      @changed="emit('refresh')"
+                    />
+
                     <DetailGroup title="审批进度" :icon="ListChecks" tone="info">
                       <div
                         v-if="latestApproval === null"
@@ -952,6 +977,14 @@ watch(
                       </button>
                     </template>
                   </MobileAttributeCard>
+
+                  <EntityCollaborationTodosGroup
+                    ref="paymentPlanTodosGroupRef"
+                    entity-type="PAYMENT_PLAN"
+                    :entity-id="paymentPlan.id"
+                    :entity-label="paymentPlan.plan_number || paymentPlan.stage_name"
+                    @changed="emit('refresh')"
+                  />
 
                   <PaymentRecordList
                     :records="paymentPlan.payment_records"

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 from app.crud.sales_commitment import follow_up_task_reconciliation_run_crud
 from app.models.customer_activity import CustomerActivity
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskSourceType, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskSourceType, FollowUpTaskStatus
 from app.utils.time import business_now
 
 DEFAULT_RECONCILIATION_LOOKBACK_DAYS = 90
@@ -148,6 +148,7 @@ class TaskReconciliationService:
         query = db.query(FollowUpTask).filter(
             FollowUpTask.team_id == team_id,
             FollowUpTask.customer_id == customer_id,
+            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == FollowUpTaskStatus.OPEN,
         )
         if not include_cross_owner:

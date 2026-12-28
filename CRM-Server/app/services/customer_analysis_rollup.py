@@ -19,7 +19,7 @@ from app.models.customer_activity import CustomerActivity
 from app.models.deployment import DeploymentInfo
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentPlanStatus, PaymentRecord
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
 from app.services.customer_analysis_rules import (
     APPROVED_PHASE,
     LOST_OPPORTUNITY,
@@ -206,6 +206,7 @@ def _load_batch(
         .where(
             FollowUpTask.team_id == team_id,
             FollowUpTask.customer_id.in_(batch),
+            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == FollowUpTaskStatus.OPEN,
         )
         .group_by(FollowUpTask.customer_id)

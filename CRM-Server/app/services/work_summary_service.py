@@ -18,7 +18,7 @@ from app.models.license_application import LicenseApplication
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.procurement import OpportunityStageSnapshot
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
 from app.services.work_summary_models import WorkSummaryFactPage, WorkSummaryQuery
 from app.utils import time as business_time
 from app.utils.time import calculate_follow_up_task_due_window
@@ -289,6 +289,7 @@ class WorkSummaryService:
         query = db.query(FollowUpTask).filter(
             FollowUpTask.team_id == team_id,
             FollowUpTask.owner_id == str(user_id),
+            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == FollowUpTaskStatus.COMPLETED,
             FollowUpTask.completed_at.isnot(None),
             FollowUpTask.completed_at >= window.starts_at,
@@ -435,6 +436,7 @@ class WorkSummaryService:
         query = db.query(FollowUpTask).filter(
             FollowUpTask.team_id == team_id,
             FollowUpTask.owner_id == str(user_id),
+            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == FollowUpTaskStatus.COMPLETED,
             FollowUpTask.completed_at.isnot(None),
             FollowUpTask.completed_at >= window.starts_at,

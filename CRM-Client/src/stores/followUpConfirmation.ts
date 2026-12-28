@@ -1,19 +1,45 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { logger } from '@/utils/logger'
 import {
   followUpConfirmationApi,
-  type FollowUpConfirmationResolveResponse
+  followUpTaskApi,
+  type FollowUpConfirmationResolveResponse,
+  type TodoUrgentSummary,
 } from '@/api/followUpTask'
+
+const EMPTY_URGENT_SUMMARY: TodoUrgentSummary = {
+  urgent_count: 0,
+  pending_confirmation_count: 0,
+  overdue_count: 0,
+  due_today_count: 0,
+  open_total: 0,
+  open_follow_up_count: 0,
+  open_collaboration_count: 0,
+  assigned_by_me_open_count: 0,
+}
 
 export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', () => {
   const pendingCount = ref(0)
+  const urgentSummary = ref<TodoUrgentSummary>({ ...EMPTY_URGENT_SUMMARY })
+  const urgentSummaryLoaded = ref(false)
   const resolvingCaseId = ref<string | null>(null)
   const postResolveRefreshError = ref<string | null>(null)
 
+  const urgentCount = computed<number>(() =>
+    urgentSummaryLoaded.value ? urgentSummary.value.urgent_count : pendingCount.value,
+  )
 
   const fetchPendingCount = async (): Promise<void> => {
     pendingCount.value = await followUpConfirmationApi.getPendingCount()
+  }
+
+  const fetchUrgentSummary = async (): Promise<TodoUrgentSummary> => {
+    const summary = await followUpTaskApi.getUrgentSummary()
+    urgentSummary.value = summary
+    urgentSummaryLoaded.value = true
+    pendingCount.value = summary.pending_confirmation_count
+    return summary
   }
 
   const refreshPendingCountAfterResolve = (): void => {
@@ -23,6 +49,13 @@ export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', 
         errorMessage: error instanceof Error ? error.message : String(error),
       })
     })
+    if (urgentSummaryLoaded.value) {
+      void fetchUrgentSummary().catch((error: unknown) => {
+        logger.warn('[FollowUpConfirmationStore]', 'urgentSummaryRefresh:failedAfterResolve', {
+          errorMessage: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
   }
 
   const resolveCase = async (caseId: string, replyText: string): Promise<FollowUpConfirmationResolveResponse> => {
@@ -42,9 +75,13 @@ export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', 
 
   return {
     pendingCount,
+    urgentSummary,
+    urgentSummaryLoaded,
+    urgentCount,
     resolvingCaseId,
     postResolveRefreshError,
     fetchPendingCount,
+    fetchUrgentSummary,
     resolveCase,
   }
 })

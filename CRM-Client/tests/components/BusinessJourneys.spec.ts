@@ -41,6 +41,7 @@ vi.mock('@/api/viewPreference', async (importOriginal) => {
   }
 })
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} }),
   useRouter: () => ({ push: routerMocks.push }),
 }))
 vi.mock('@/composables/usePageTitle', () => ({ usePageTitle: vi.fn() }))

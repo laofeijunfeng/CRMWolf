@@ -61,7 +61,7 @@ const assistantPendingStore = useAssistantPendingStore()
 const permissionStore = usePermissionStore()
 
 const { pendingCount: approvalPendingCount } = storeToRefs(approvalStore)
-const { pendingCount: followUpPendingCount } = storeToRefs(followUpStore)
+const { urgentCount: urgentTodoCount } = storeToRefs(followUpStore)
 const { pendingTotal: assistantPendingTotal } = storeToRefs(assistantPendingStore)
 
 const isPrimaryRoute = (path: string, prefix: string): boolean => {
@@ -88,10 +88,10 @@ const allNavItems = computed<MobileNavItem[]>(() => [
   },
   {
     key: 'tracking',
-    label: '跟进',
+    label: '待办',
     to: '/customer-tracking',
     icon: BUSINESS_NAV_ICONS['/customer-tracking'],
-    badge: followUpPendingCount.value,
+    badge: urgentTodoCount.value,
     active: isPrimaryRoute(route.path, '/customer-tracking'),
   },
   {
@@ -134,7 +134,8 @@ const handleNavigate = (to: string): void => {
   void router.push(to)
 }
 
-const refreshApprovalBadge = (): void => {
+const refreshNavBadges = (): void => {
+  void followUpStore.fetchUrgentSummary().catch(() => undefined)
   if (permissionStore.loadState === 'ready' || permissionStore.loadState === 'idle') {
     void approvalStore.fetchPendingCount()
   }
@@ -142,12 +143,12 @@ const refreshApprovalBadge = (): void => {
 
 const handleVisibilityChange = (): void => {
   if (document.visibilityState === 'visible') {
-    refreshApprovalBadge()
+    refreshNavBadges()
   }
 }
 
 onMounted(() => {
-  refreshApprovalBadge()
+  refreshNavBadges()
   document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 

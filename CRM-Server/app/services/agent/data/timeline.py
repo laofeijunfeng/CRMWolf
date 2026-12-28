@@ -23,7 +23,7 @@ from app.models.invoice import InvoiceApplication
 from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.procurement import OpportunityStageSnapshot
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
 from app.services.agent.bi.scope_guard import (
     can_view_contract_row,
     can_view_customer_row,
@@ -197,6 +197,7 @@ class TimelineEngine:
                 .filter(
                     FollowUpTask.team_id == team_id,
                     FollowUpTask.customer_id.in_(customer_ids),
+                    FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
                     or_(
                         *window_clauses(FollowUpTask.due_at),
                         *window_clauses(FollowUpTask.completed_at),

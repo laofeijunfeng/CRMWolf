@@ -40,14 +40,17 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailRecordMeta,
+  DetailSheetAddMenu,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
   MobileDetailBar,
   type DetailInfoItem,
+  type DetailSheetAddMenuItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -626,6 +629,13 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       : []),
   ]
 })
+const opportunityTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const opportunityMobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
+  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !props.readonly },
+])
+function handleOpportunityMobileAddSelect(id: string): void {
+  if (id === 'collaboration-todo') opportunityTodosGroupRef.value?.openMobileCreate()
+}
 </script>
 
 <template>
@@ -640,12 +650,17 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       title="商机详情"
       @back="embedded ? emit('back') : emit('close')"
     >
-      <template v-if="opportunity && askAssistantTarget !== null" #right>
-        <Button as-child variant="ghost" class="mobile-detail-bar-action" aria-label="问助手" data-ask-assistant>
+      <template v-if="opportunity" #right>
+        <Button v-if="askAssistantTarget !== null" as-child variant="ghost" class="mobile-detail-bar-action" aria-label="问助手" data-ask-assistant>
           <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
             <Sparkles aria-hidden="true" />
           </RouterLink>
         </Button>
+        <DetailSheetAddMenu
+          v-if="!readonly"
+          :items="opportunityMobileAddItems"
+          @select="handleOpportunityMobileAddSelect"
+        />
       </template>
     </MobileDetailBar>
 
@@ -845,6 +860,15 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
               <template v-else>未填写</template>
             </template>
           </MobileAttributeCard>
+          <EntityCollaborationTodosGroup
+            v-if="isMobile && opportunity"
+            ref="opportunityTodosGroupRef"
+            entity-type="OPPORTUNITY"
+            :entity-id="opportunity.public_id || opportunity.id"
+            :entity-label="opportunity.opportunity_name || opportunity.opportunity_number"
+            :readonly="readonly"
+            @changed="emit('refresh')"
+          />
           <!-- 桌面纸面骨架：信息条 + 单栏分组（基本信息 → 阶段进度 → 审批进度 → 档案），分组直接相邻靠发丝线分隔 -->
           <template v-if="!isMobile">
             <DetailInfoStrip :items="opportunityInfoItems" />
@@ -887,6 +911,15 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
                   </template>
                 </DetailFieldTable>
               </DetailGroup>
+
+              <EntityCollaborationTodosGroup
+                ref="opportunityTodosGroupRef"
+                entity-type="OPPORTUNITY"
+                :entity-id="opportunity.public_id || opportunity.id"
+                :entity-label="opportunity.opportunity_name || opportunity.opportunity_number"
+                :readonly="readonly"
+                @changed="emit('refresh')"
+              />
 
               <DetailGroup v-if="isApprovalApproved" title="阶段进度" :icon="Route" tone="neutral">
                 <template #headerExtra>

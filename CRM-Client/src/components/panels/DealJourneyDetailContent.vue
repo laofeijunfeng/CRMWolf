@@ -65,6 +65,8 @@ import ContractsPanel from '@/components/panels/ContractsPanel.vue'
 import PaymentsPanel from '@/components/panels/PaymentsPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
+import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -209,6 +211,59 @@ const downloadingInvoiceApplicationId = ref<number | null>(null)
 const isStageComplete = ref(false)
 const stageWinProbability = ref(0)
 const approvedContractStatuses: readonly ContractStatus[] = ['SIGNED']
+const journeyTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const journeyTodoCounts = ref<{ openCount: number; overdueCount: number }>({ openCount: 0, overdueCount: 0 })
+
+// Edge case 2: 挂靠单据下拉只包含当前用户有权查看的链上单据，防止探测无权单据
+const journeyChainTodoEntities = computed<TodoEntityOption[]>(() => {
+  const list: TodoEntityOption[] = [
+    {
+      entityType: 'DEAL_JOURNEY',
+      entityId: props.journeyId,
+      label: (journeyDetail.value?.name ?? props.journey?.name) ?? '当前业务旅程',
+      typeLabel: '旅程',
+    },
+  ]
+  if (opportunity.value) {
+    list.push({
+      entityType: 'OPPORTUNITY',
+      entityId: opportunity.value.public_id ?? opportunity.value.id,
+      label: opportunity.value.opportunity_name || opportunity.value.opportunity_number || '主商机',
+      typeLabel: '商机',
+    })
+  }
+  if (canViewContracts.value && relatedContract.value) {
+    list.push({
+      entityType: 'CONTRACT',
+      entityId: relatedContract.value.id,
+      label: relatedContract.value.contract_number || relatedContract.value.contract_name || '关联合同',
+      typeLabel: '合同',
+    })
+  }
+  if (canViewPayments.value) {
+    for (const plan of paymentPlans.value) {
+      const planName = plan.stage_name?.trim() ?? ''
+      const planNum = plan.plan_number?.trim() ?? ''
+      list.push({
+        entityType: 'PAYMENT_PLAN',
+        entityId: plan.id,
+        label: planName !== '' ? planName : (planNum !== '' ? planNum : `回款计划 #${plan.id}`),
+        typeLabel: '回款',
+      })
+    }
+  }
+  if (canViewInvoices.value) {
+    for (const inv of invoiceApplications.value) {
+      list.push({
+        entityType: 'INVOICE',
+        entityId: inv.id,
+        label: inv.application_number || inv.invoice_title_text || `发票 #${inv.id}`,
+        typeLabel: '发票',
+      })
+    }
+  }
+  return list
+})
 
 const winDialogOpen = ref(false)
 const loseDialogOpen = ref(false)
@@ -513,6 +568,15 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
     progress: paymentProgress === null ? undefined : paymentProgress,
     sub: paymentSub === '' ? undefined : paymentSub,
   })
+  const todoOpen = journeyTodoCounts.value.openCount
+  const todoOverdue = journeyTodoCounts.value.overdueCount
+  items.push({
+    key: 'collaboration_todos',
+    label: '交易链协作待办',
+    value: `${todoOpen} 条未完成`,
+    tone: todoOverdue > 0 ? 'danger' : todoOpen > 0 ? 'brand' : undefined,
+    sub: todoOverdue > 0 ? `${todoOverdue} 条逾期` : undefined,
+  })
   return items
 })
 
@@ -716,6 +780,7 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
   const stageReady = isStageComplete.value
   const contractApproved = stageReady && isRelatedContractApproved.value
   return [
+    { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: true },
     { id: 'contract', label: '合同', icon: FileText, featured: true, tone: 'info', visible: stageReady && canViewContracts.value && canCreateRelatedContract.value },
     { id: 'payment-plan', label: '回款计划', icon: Wallet, featured: true, tone: 'success', visible: contractApproved && canViewPayments.value && canCreatePaymentPlan.value },
     { id: 'invoice', label: '发票申请', icon: ReceiptText, tone: 'warning', visible: contractApproved && canViewInvoices.value && canCreateInvoice.value },
@@ -724,7 +789,8 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
 })
 
 function handleMobileAddSelect(id: string): void {
-  if (id === 'contract') handleCreateContract()
+  if (id === 'collaboration-todo') journeyTodosGroupRef.value?.openMobileCreate()
+  else if (id === 'contract') handleCreateContract()
   else if (id === 'payment-plan') handleCreatePaymentPlan()
   else if (id === 'invoice') handleCreateInvoiceApplication()
   else if (id === 'license') handleApplyLicense()
@@ -1563,7 +1629,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       title="业务旅程"
       @back="emit('close')"
     >
-      <template v-if="opportunity" #right>
+      <template v-if="journeyDetail || opportunity" #right>
         <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
       </template>
     </MobileDetailBar>
@@ -2015,6 +2081,18 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </EntryRow>
             </section>
 
+            <!-- 交易链协作待办（CRM-319：实时聚合旅程及链上商机/合同/回款/发票待办，支持原地建单与跨角色权限防死链） -->
+            <EntityCollaborationTodosGroup
+              ref="journeyTodosGroupRef"
+              entity-type="DEAL_JOURNEY"
+              :entity-id="props.journeyId"
+              :entity-label="journeyDetail?.name || props.journey?.name || '业务旅程'"
+              :journey-chain-id="props.journeyId"
+              :chain-entities="journeyChainTodoEntities"
+              show-guardrail-note
+              @count-change="journeyTodoCounts = $event"
+            />
+
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
             <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
               <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
@@ -2038,6 +2116,15 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
           <!-- 手机（< 768px）：沿用原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板），皮肤不变 -->
           <div v-else class="deal-journey-mobile-groups">
+            <EntityCollaborationTodosGroup
+              ref="journeyTodosGroupRef"
+              entity-type="DEAL_JOURNEY"
+              :entity-id="props.journeyId"
+              :entity-label="journeyDetail?.name || props.journey?.name || '业务旅程'"
+              :journey-chain-id="props.journeyId"
+              :chain-entities="journeyChainTodoEntities"
+              @count-change="journeyTodoCounts = $event"
+            />
             <!-- 基本信息：有主商机时由上方 MobileAttributeCard 承担 -->
             <DetailGroup v-if="!hasPrimaryOpportunity || opportunity === null" title="基本信息" mobile-card>
               <p v-if="!hasPrimaryOpportunity" class="deal-journey-note m-0 text-body text-muted-foreground">

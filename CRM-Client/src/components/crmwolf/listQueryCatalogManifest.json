@@ -1297,6 +1297,21 @@
     }
   },
   "follow_up_tasks": {
+    "creator_id": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
     "customer_name": {
       "type": "text",
       "filterable": true,
@@ -1308,6 +1323,36 @@
         "is_not_empty",
         "neq",
         "not_contains"
+      ]
+    },
+    "linked_entity_type": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
+    "owner_id": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
       ]
     },
     "product_name": {
@@ -1324,6 +1369,21 @@
       ]
     },
     "status_label": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
+    "task_kind": {
       "type": "enum",
       "filterable": true,
       "sortable": true,

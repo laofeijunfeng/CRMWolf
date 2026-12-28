@@ -56,7 +56,8 @@ class InvoiceListExportRequest(BaseListExportRequest):
 
 
 class FollowUpTaskListExportRequest(BaseListExportRequest):
-    tab: Literal["all", "open", "completed", "cancelled"] = "open"
+    tab: Literal["all", "open", "needs_confirm", "assigned_by_me", "completed", "cancelled"] = "open"
+    task_kind: Literal["all", "follow_up", "collaboration"] = "all"
 
 
 class ApprovalListExportRequest(BaseListExportRequest):

@@ -736,6 +736,12 @@ class OutboundNotificationJobService:
             return self._skipped_result(job_data, "NO_RECIPIENTS")
 
         event_type = str(job_data["event_type"])
+        if event_type in {
+            OutboundNotificationEventType.TODO_ASSIGNED,
+            OutboundNotificationEventType.TODO_OVERDUE,
+        }:
+            return await self._deliver_todo_event(db, job_data, recipients)
+
         payload = _payload_dict(job_data.get("payload_json"))
         notification_result = await self._send_business_notification(
             db,
@@ -757,6 +763,115 @@ class OutboundNotificationJobService:
             "notification_result": dict(notification_result),
         }
 
+    async def _deliver_todo_event(
+        self,
+        db: Session,
+        job_data: dict[str, Any],
+        recipients: list[int],
+    ) -> dict[str, object]:
+        from app.crud.sales_commitment import follow_up_task_crud
+        from app.models.customer import Customer
+        from app.models.sales_commitment import FollowUpTaskLinkedEntityType, FollowUpTaskStatus
+        from app.services.entity_access_service import entity_access_service
+
+        team_id = int(job_data["team_id"])
+        event_type = str(job_data["event_type"])
+        task_id = int(job_data["business_id"])
+        payload = _payload_dict(job_data.get("payload_json"))
+
+        task = follow_up_task_crud.get_by_id(db, task_id, team_id=team_id)
+        if task is None:
+            return self._skipped_result(job_data, "TODO_NOT_FOUND")
+        if task.status != FollowUpTaskStatus.OPEN:
+            return self._skipped_result(job_data, "TODO_NOT_OPEN")
+
+        if event_type == OutboundNotificationEventType.TODO_OVERDUE:
+            if task.due_at is None or task.due_at >= business_now():
+                return self._skipped_result(job_data, "TODO_NO_LONGER_OVERDUE")
+            invalidation_reason = entity_access_service.detect_entity_invalidation_reason(
+                db,
+                team_id=team_id,
+                entity_type=task.linked_entity_type,
+                entity_id=task.linked_entity_id,
+            )
+            if invalidation_reason is not None:
+                if task.reminder_suppressed_reason is None:
+                    task.reminder_suppressed_reason = invalidation_reason
+                    db.commit()
+                return self._skipped_result(job_data, f"TODO_SUPPRESSED_{invalidation_reason}")
+
+        customer = (
+            db.query(Customer).filter(Customer.team_id == team_id, Customer.id == task.customer_id).first()
+            if task.customer_id is not None
+            else None
+        )
+        customers_by_id = {int(customer.id): customer} if customer is not None else {}
+        due_at_text = task.due_at.strftime("%Y-%m-%d %H:%M") if task.due_at else (task.due_at_text or "-")
+        actor_name = _optional_str(payload.get("actor_name")) or "同事"
+
+        combined = {"success": 0, "failed": 0, "skipped": 0}
+        for recipient_id in recipients:
+            if event_type == OutboundNotificationEventType.TODO_OVERDUE and str(task.owner_id) != str(recipient_id):
+                combined["skipped"] += 1
+                continue
+            projected = entity_access_service.project_linked_entities_for_tasks(
+                db,
+                team_id=team_id,
+                user_id=recipient_id,
+                tasks=[task],
+                customers_by_id=customers_by_id,
+            ).get(int(task.id))
+            entity_type_label = str(projected.get("entity_type_label") or "业务") if projected else "业务"
+            can_view = bool(projected.get("can_view")) if projected else False
+            if projected is None:
+                linked_label = customer.account_name if customer else "-"
+            elif can_view:
+                if projected.get("entity_type") == FollowUpTaskLinkedEntityType.CUSTOMER:
+                    linked_label = str(projected.get("display_label") or "-")
+                else:
+                    linked_label = f"{entity_type_label} {projected.get('display_label') or ''}".strip()
+            else:
+                cust_name = str(projected.get("customer_name") or "")
+                linked_label = f"{entity_type_label} · {cust_name}" if cust_name else entity_type_label
+
+            if event_type == OutboundNotificationEventType.TODO_ASSIGNED:
+                res = await feishu_notification_service.notify_todo_assigned(
+                    db,
+                    team_id,
+                    recipient_id,
+                    actor_name=actor_name,
+                    entity_type_label=entity_type_label,
+                    task_title=str(task.title or ""),
+                    linked_entity_label=linked_label,
+                    due_at_text=due_at_text,
+                    task_public_id=str(task.public_id),
+                    can_view_entity=can_view,
+                )
+            else:
+                res = await feishu_notification_service.notify_todo_overdue(
+                    db,
+                    team_id,
+                    recipient_id,
+                    entity_type_label=entity_type_label,
+                    task_title=str(task.title or ""),
+                    linked_entity_label=linked_label,
+                    due_at_text=due_at_text,
+                    task_public_id=str(task.public_id),
+                    can_view_entity=can_view,
+                )
+            for key in ("success", "failed", "skipped"):
+                combined[key] += int(res.get(key, 0))
+
+        return {
+            "success": True,
+            "busy": False,
+            "retryable": False,
+            "execution_status": "COMPLETED",
+            "event_type": event_type,
+            "skip_reason": None,
+            "error": None,
+            "notification_result": combined,
+        }
     async def _send_business_notification(
         self,
         db: Session,

@@ -24,7 +24,7 @@ from app.models.opportunity import Opportunity
 from app.models.payment import PaymentPlan, PaymentPlanStatus, PaymentRecord
 from app.models.procurement import ProcurementMethod
 from app.models.product import Product
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
 from app.services.customer_analysis_rules import (
     APPROVED_PHASE,
     LOST_OPPORTUNITY,
@@ -147,6 +147,7 @@ def _has_overdue_followup_expression(context: ListQueryContext) -> ColumnElement
     overdue_task = exists().where(
         FollowUpTask.team_id == Customer.team_id,
         FollowUpTask.customer_id == Customer.id,
+        FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
         FollowUpTask.status == FollowUpTaskStatus.OPEN,
         FollowUpTask.due_at < now,
     )

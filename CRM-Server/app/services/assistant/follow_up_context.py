@@ -471,7 +471,7 @@ def read_follow_up_evidence(
 
     from app.models.customer_activity import CustomerActivity
     from app.models.opportunity import Opportunity
-    from app.models.sales_commitment import FollowUpTask, SalesCommitment
+    from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, SalesCommitment
     from app.services.customer_activity_kinds import get_activity_kind_meta
     from app.utils.time import business_now
 
@@ -551,6 +551,7 @@ def read_follow_up_evidence(
         query = db.query(FollowUpTask).filter(
             FollowUpTask.team_id == team_id,
             FollowUpTask.customer_id == customer.id,
+            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == "OPEN",
         )
         if not view_all_tasks:

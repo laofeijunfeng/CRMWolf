@@ -9,8 +9,16 @@ from app.crud.product_intent import product_intent_payloads_by_owner
 from app.crud.sales_commitment import follow_up_task_confirmation_case_crud, follow_up_task_crud
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
+from app.models.sales_commitment import (
+    FollowUpTask,
+    FollowUpTaskKind,
+    FollowUpTaskLinkedEntityType,
+    FollowUpTaskSourceType,
+    FollowUpTaskStatus,
+)
 from app.models.user import User
+from app.services.collaboration_todo_service import can_user_operate_task
+from app.services.entity_access_service import entity_access_service
 from app.services.follow_up_task_query_intent import (
     extract_follow_up_task_semantic_query_text,
     normalize_follow_up_task_retrieval_mode,
@@ -35,12 +43,26 @@ from app.utils.time import (
 
 FOLLOW_UP_TASK_QUERY_STATUSES = {
     "open": [FollowUpTaskStatus.OPEN],
+    "needs_confirm": [FollowUpTaskStatus.OPEN],
+    "assigned_by_me": [FollowUpTaskStatus.OPEN],
     "completed": [FollowUpTaskStatus.COMPLETED],
     "cancelled": [FollowUpTaskStatus.CANCELLED],
     "all": None,
 }
+FOLLOW_UP_TASK_QUERY_KINDS = {
+    "all": None,
+    "follow_up": FollowUpTaskKind.FOLLOW_UP,
+    "collaboration": FollowUpTaskKind.COLLABORATION,
+}
 FOLLOW_UP_TASK_OWNER_SCOPES = {"mine", "customer"}
-
+_COLLAB_SOURCE_PREFIX = {
+    FollowUpTaskLinkedEntityType.CUSTOMER: "客户抽屉",
+    FollowUpTaskLinkedEntityType.OPPORTUNITY: "商机抽屉",
+    FollowUpTaskLinkedEntityType.CONTRACT: "合同抽屉",
+    FollowUpTaskLinkedEntityType.PAYMENT_PLAN: "回款计划",
+    FollowUpTaskLinkedEntityType.INVOICE: "发票抽屉",
+    FollowUpTaskLinkedEntityType.DEAL_JOURNEY: "业务旅程",
+}
 
 class FollowUpTaskConfirmationReadRepository(Protocol):
     def list_pending_for_tasks(
@@ -75,6 +97,10 @@ class FollowUpTaskQueryService:
         due_window: str | None = None,
         customer_public_id: str | None = None,
         owner_scope: str = "mine",
+        task_kind: str = "all",
+        linked_entity_type: str | None = None,
+        linked_entity_id: str | None = None,
+        journey_chain_id: str | None = None,
         query_text: str | None = None,
         retrieval_mode: str | None = None,
         search: str | None = None,
@@ -84,10 +110,62 @@ class FollowUpTaskQueryService:
         sorts: list[SortCondition] | None = None,
     ) -> dict[str, Any]:
         statuses = self._normalize_status(status)
+        normalized_task_kind = self._normalize_task_kind(task_kind)
+        normalized_entity_type: str | None = None
+        resolved_entity_id: int | None = None
+        resolved_journey_chain = None
+
+        if journey_chain_id is not None and str(journey_chain_id).strip():
+            journey_context = entity_access_service.resolve_entity(
+                db,
+                team_id=team_id,
+                entity_type=FollowUpTaskLinkedEntityType.DEAL_JOURNEY,
+                entity_identifier=journey_chain_id,
+            )
+            if journey_context is None:
+                raise ValueError("业务旅程不存在")
+            if not entity_access_service.user_can_view_context(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                context=journey_context,
+            ):
+                raise PermissionError("无权查看该业务旅程")
+            resolved_journey_chain = entity_access_service.resolve_journey_chain_entity_ids(
+                db,
+                team_id=team_id,
+                journey_identifier=journey_context.entity_id,
+            )
+        elif linked_entity_type is not None or linked_entity_id is not None:
+            if not linked_entity_type or not linked_entity_id:
+                raise ValueError("linked_entity_type 和 linked_entity_id 必须同时提供")
+            entity_context = entity_access_service.resolve_entity(
+                db,
+                team_id=team_id,
+                entity_type=linked_entity_type,
+                entity_identifier=linked_entity_id,
+            )
+            if entity_context is None:
+                raise ValueError("关联单据不存在")
+            if not entity_access_service.user_can_view_context(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                context=entity_context,
+            ):
+                raise PermissionError("无权查看该关联单据")
+            normalized_entity_type = entity_context.entity_type
+            resolved_entity_id = entity_context.entity_id
+
         customer = self._resolve_visible_customer(db, team_id=team_id, user_id=user_id, public_id=customer_public_id)
         if owner_scope not in FOLLOW_UP_TASK_OWNER_SCOPES:
             raise ValueError("未知任务归属范围")
-        if owner_scope == "customer" and customer is None:
+        if (
+            owner_scope == "customer"
+            and customer is None
+            and resolved_entity_id is None
+            and resolved_journey_chain is None
+        ):
             raise ValueError("customer 范围查询必须提供 customer_id")
 
         semantic_evidence_by_task_id: dict[str, list[dict[str, Any]]] = {}
@@ -99,7 +177,12 @@ class FollowUpTaskQueryService:
         query_text_ignored_reason = None
         if normalized_retrieval_mode == "structured" and clean_query_text:
             query_text_ignored_reason = "structured_retrieval_mode"
-        if normalized_retrieval_mode == "semantic_filter" and semantic_query_text:
+        if (
+            resolved_entity_id is None
+            and resolved_journey_chain is None
+            and normalized_retrieval_mode == "semantic_filter"
+            and semantic_query_text
+        ):
             semantic_result = self.semantic_evidence_service.recall(
                 db,
                 team_id=team_id,
@@ -110,21 +193,51 @@ class FollowUpTaskQueryService:
             semantic_evidence_by_task_id = semantic_result.evidence_by_task_public_id
             semantic_task_public_ids = semantic_result.task_public_ids
 
-        rows, total = self._list_filtered_tasks(
-            db,
-            team_id=team_id,
-            user_id=user_id,
-            statuses=statuses,
-            due_window=due_window,
-            customer_id=customer.id if customer is not None else None,
-            owner_scope=owner_scope,
-            skip=skip,
-            limit=limit,
-            filters=filters,
-            sorts=sorts,
-            search=search,
-            semantic_task_public_ids=semantic_task_public_ids,
-        )
+        if resolved_journey_chain is not None:
+            rows, total = follow_up_task_crud.list_for_journey_chain(
+                db,
+                team_id=team_id,
+                journey_chain_ids=resolved_journey_chain,
+                statuses=statuses,
+                current_user_id=str(user_id),
+                skip=skip,
+                limit=limit,
+                filters=filters,
+                sorts=sorts,
+                search=search,
+            )
+        elif normalized_entity_type is not None and resolved_entity_id is not None:
+            rows, total = follow_up_task_crud.list_for_entity(
+                db,
+                team_id=team_id,
+                linked_entity_type=normalized_entity_type,
+                linked_entity_id=resolved_entity_id,
+                statuses=statuses,
+                current_user_id=str(user_id),
+                skip=skip,
+                limit=limit,
+                filters=filters,
+                sorts=sorts,
+                search=search,
+            )
+        else:
+            rows, total = self._list_filtered_tasks(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                status_tab=status,
+                statuses=statuses,
+                due_window=due_window,
+                customer_id=customer.id if customer is not None else None,
+                owner_scope=owner_scope,
+                task_kind=normalized_task_kind,
+                skip=skip,
+                limit=limit,
+                filters=filters,
+                sorts=sorts,
+                search=search,
+                semantic_task_public_ids=semantic_task_public_ids,
+            )
 
         items = self.build_task_payloads(
             db,
@@ -144,15 +257,32 @@ class FollowUpTaskQueryService:
                 "retrieval_mode": normalized_retrieval_mode,
                 "query_text": semantic_query_text if normalized_retrieval_mode == "semantic_filter" else None,
                 "query_text_ignored_reason": query_text_ignored_reason,
+                "task_kind": task_kind,
+                "linked_entity_type": normalized_entity_type,
+                "linked_entity_id": str(linked_entity_id) if linked_entity_id is not None else None,
+                "journey_chain_id": str(journey_chain_id) if journey_chain_id is not None else None,
             },
             "customer_summary": self._customer_summary(items),
             "semantic_retrieval": semantic_retrieval,
             "usage_policy": {
                 "task_state_source": "mysql",
                 "semantic_evidence_source": "qdrant",
-                "rule": "任务状态、归属和权限以结构化任务表为准\uff1b向量库只提供语义候选和解释证据。",
+                "rule": "任务状态、归属和权限以结构化任务表为准；向量库只提供语义候选和解释证据。",
             },
         }
+
+    def get_urgent_summary(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+    ) -> dict[str, int]:
+        return follow_up_task_crud.get_urgent_summary(
+            db,
+            team_id=team_id,
+            owner_id=str(user_id),
+        )
 
     def get_task_detail(
         self,
@@ -166,8 +296,23 @@ class FollowUpTaskQueryService:
         if task is None:
             raise ValueError("任务不存在")
         customer = db.query(Customer).filter(Customer.team_id == team_id, Customer.id == task.customer_id).first()
-        if task.owner_id != str(user_id) and not self._can_view_customer(db, team_id=team_id,
-            user_id=user_id, customer=customer):
+        permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+        uid = str(user_id)
+        can_view_task = (
+            task.owner_id == uid
+            or task.creator_id == uid
+            or "follow_up_task:view:all" in permission_codes
+            or self._can_view_customer(db, team_id=team_id, user_id=user_id, customer=customer)
+        )
+        if not can_view_task and task.linked_entity_type and task.linked_entity_id is not None:
+            can_view_task = entity_access_service.user_can_view_entity(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                entity_type=task.linked_entity_type,
+                entity_identifier=task.linked_entity_id,
+            )
+        if not can_view_task:
             raise PermissionError("无权查看该任务")
         activity = None
         if task.source_activity_id is not None:
@@ -190,6 +335,21 @@ class FollowUpTaskQueryService:
             user_id=user_id,
             tasks=[task],
         )
+        customers_by_id = {customer.id: customer} if customer is not None else {}
+        linked_entities = entity_access_service.project_linked_entities_for_tasks(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            tasks=[task],
+            customers_by_id=customers_by_id,
+        )
+        can_operate = can_user_operate_task(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            task=task,
+            permission_codes=permission_codes,
+        )
         payload = self._task_payload(
             task,
             customer,
@@ -201,10 +361,11 @@ class FollowUpTaskQueryService:
             ).get(task.customer_id, {}).get("product_name"),
             users_by_id=users_by_id,
             pending_confirmations=pending_confirmations_by_task_id.get(task.id, []),
+            linked_entity=linked_entities.get(int(task.id)),
+            can_operate=can_operate,
         )
         payload["source_activity"] = self._activity_payload(activity, users_by_id=users_by_id)
         return payload
-
     def list_completed_work(
         self,
         db: Session,
@@ -238,6 +399,25 @@ class FollowUpTaskQueryService:
             raise ValueError("未知任务状态过滤")
         return FOLLOW_UP_TASK_QUERY_STATUSES[status]
 
+    @staticmethod
+    def _normalize_task_kind(task_kind: str | None) -> str | None:
+        key = (task_kind or "all").strip().lower()
+        if key not in FOLLOW_UP_TASK_QUERY_KINDS:
+            raise ValueError("未知任务类型过滤")
+        return FOLLOW_UP_TASK_QUERY_KINDS[key]
+
+    @staticmethod
+    def _source_label(task: FollowUpTask) -> str:
+        if task.task_kind == FollowUpTaskKind.COLLABORATION:
+            prefix = _COLLAB_SOURCE_PREFIX.get(task.linked_entity_type or "", "待办中心")
+            suffix = "自建" if task.owner_id == task.creator_id else "派发"
+            return f"{prefix}{suffix}"
+        if task.source_type == FollowUpTaskSourceType.AUTOMATION:
+            return "自动化提醒"
+        if task.source_type == FollowUpTaskSourceType.HISTORICAL_BACKFILL:
+            return "历史跟进同步"
+        return "跟进记录提炼"
+
     def build_task_payloads(
         self,
         projection_db: Session,
@@ -269,6 +449,14 @@ class FollowUpTaskQueryService:
             user_id=user_id,
             tasks=tasks,
         )
+        linked_entities_by_task_id = entity_access_service.project_linked_entities_for_tasks(
+            projection_db,
+            team_id=team_id,
+            user_id=user_id,
+            tasks=tasks,
+            customers_by_id=customers_by_id,
+        )
+        permission_codes = {p.code for p in permission_crud.get_user_permissions(projection_db, user_id, team_id)}
         no_product: dict[str, Any] = {}
         return [
             self._task_payload(
@@ -278,6 +466,14 @@ class FollowUpTaskQueryService:
                 users_by_id=users_by_id,
                 semantic_evidence=evidence.get(str(task.public_id)),
                 pending_confirmations=pending_confirmations_by_task_id.get(task.id, []),
+                linked_entity=linked_entities_by_task_id.get(int(task.id)),
+                can_operate=can_user_operate_task(
+                    projection_db,
+                    team_id=team_id,
+                    user_id=user_id,
+                    task=task,
+                    permission_codes=permission_codes,
+                ),
             )
             for task in tasks
         ]
@@ -288,10 +484,12 @@ class FollowUpTaskQueryService:
         *,
         team_id: int,
         user_id: int,
+        status_tab: str,
         statuses: list[str] | None,
         due_window: str | None,
         customer_id: int | None,
         owner_scope: str,
+        task_kind: str | None,
         skip: int,
         limit: int,
         filters: list[FilterCondition] | None,
@@ -310,6 +508,7 @@ class FollowUpTaskQueryService:
                     customer_id=customer_id,
                     statuses=statuses,
                     due_window=due_window,
+                    task_kind=task_kind,
                     skip=skip,
                     limit=limit,
                     filters=filters,
@@ -323,6 +522,10 @@ class FollowUpTaskQueryService:
                 statuses=statuses,
                 due_window=due_window,
                 customer_id=customer_id,
+                task_kind=task_kind,
+                needs_confirm=(status_tab == "needs_confirm"),
+                assigned_by_me=(status_tab == "assigned_by_me"),
+                include_assigned_by_me_in_terminal=(status_tab in {"completed", "cancelled"}),
                 skip=skip,
                 limit=limit,
                 filters=filters,
@@ -352,6 +555,7 @@ class FollowUpTaskQueryService:
             query,
             statuses=None,
             due_window=due_window,
+            task_kind=task_kind,
         )
         rows = query.all()
         rank_by_public_id = {task_public_id: index for index, task_public_id in enumerate(semantic_task_public_ids)}
@@ -360,7 +564,6 @@ class FollowUpTaskQueryService:
             key=lambda task: (rank_by_public_id.get(str(task.public_id), len(rank_by_public_id)), task.due_at, task.id),
         )
         return sorted_rows[:limit], len(sorted_rows)
-
     @staticmethod
     def _semantic_retrieval_not_attempted() -> dict[str, Any]:
         return {
@@ -445,12 +648,16 @@ class FollowUpTaskQueryService:
         users_by_id: dict[str, dict[str, Any]] | None = None,
         semantic_evidence: list[dict[str, Any]] | None = None,
         pending_confirmations: list[FollowUpTaskConfirmationCase] | None = None,
+        linked_entity: dict[str, Any] | None = None,
+        can_operate: bool = False,
     ) -> dict[str, Any]:
         users = users_by_id or {}
+        is_masked = isinstance(linked_entity, dict) and not linked_entity.get("can_view", True)
+        visible_product_name = None if is_masked else product_name
         return {
             "id": task.public_id,
             "public_id": task.public_id,
-            "customer": self._customer_payload(customer, product_name),
+            "customer": self._customer_payload(customer, visible_product_name),
             "owner_id": task.owner_id,
             "owner_info": users.get(task.owner_id),
             "creator_id": task.creator_id,
@@ -471,12 +678,17 @@ class FollowUpTaskQueryService:
             "created_time": task.created_time.isoformat() if task.created_time else None,
             "updated_time": task.updated_time.isoformat() if task.updated_time else None,
             "semantic_evidence": semantic_evidence or [],
+            "task_kind": task.task_kind or FollowUpTaskKind.FOLLOW_UP,
+            "source_label": self._source_label(task),
+            "linked_entity": linked_entity,
+            "can_operate": can_operate,
+            "reminder_suppressed_reason": task.reminder_suppressed_reason,
+            "overdue_reminded_at": task.overdue_reminded_at.isoformat() if task.overdue_reminded_at else None,
             "pending_confirmations": [
                 self._pending_confirmation_payload(case)
                 for case in pending_confirmations or []
             ],
         }
-
     def _pending_confirmations_by_task_id(
         self,
         db: Session,

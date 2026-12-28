@@ -10,10 +10,6 @@ export interface BusinessRouteAccess {
 export const BUSINESS_ROUTE_ACCESS: readonly BusinessRouteAccess[] = [
   { path: '/leads', requiredAnyPermissions: ['lead:view:all', 'lead:view:own'] },
   { path: '/customers', requiredAnyPermissions: ['customer:view:all', 'customer:view:own'] },
-  {
-    path: '/customer-tracking',
-    requiredAnyPermissions: ['customer:view:all', 'customer:view:own', 'follow_up_task:view:all'],
-  },
   { path: '/opportunities', requiredAnyPermissions: ['opportunity:view:all', 'opportunity:view:own'] },
   { path: '/contracts', requiredAnyPermissions: ['contract:view:all', 'contract:view:own'] },
   { path: '/payments/plans', requiredAnyPermissions: ['payment:view:all', 'payment:view:own'] },
@@ -99,7 +95,7 @@ export const BUSINESS_NAV_GROUPS: readonly BusinessNavGroup[] = [
       { label: '销售助手', path: '/assistant' },
       { label: '线索管理', path: '/leads' },
       { label: '客户管理', path: '/customers' },
-      { label: '客户追踪', path: '/customer-tracking' },
+      { label: '待办中心', path: '/customer-tracking' },
       { label: '业务旅程', path: BUSINESS_JOURNEYS_PATH },
       { label: '审批中心', path: APPROVALS_PATH },
     ],

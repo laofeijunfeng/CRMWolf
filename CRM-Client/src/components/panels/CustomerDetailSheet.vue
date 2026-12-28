@@ -55,6 +55,7 @@ import CustomerDeploymentsPane from '@/components/panels/CustomerDeploymentsPane
 import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue'
 import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 
 // Dialogs
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
@@ -78,6 +79,7 @@ import {
   Compass,
   Contact,
   Link2,
+  ListChecks,
   MapPin,
   MessageSquare,
   Plus,
@@ -566,8 +568,10 @@ const customerMembersPanelRef = ref<{
   openEdit: (member: CustomerMemberResponse) => Promise<void>
   removeMember: (member: CustomerMemberResponse) => Promise<void>
 } | null>(null)
+const customerTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
 const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
   { id: 'follow-up', label: '跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
+  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !isSourceMode.value && Boolean(customer.value) },
   { id: 'opportunity', label: '商机', icon: Briefcase, featured: true, tone: 'success', visible: canCreateOpportunityForCustomer.value },
   { id: 'contact', label: '联系人', icon: Contact, tone: 'info', visible: canCreateContact.value },
   { id: 'relation', label: '关联客户', icon: Link2, tone: 'neutral', visible: canEditCurrentCustomer.value },
@@ -580,6 +584,11 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
 const handleMobileAddSelect = async (id: string): Promise<void> => {
   switch (id) {
     case 'follow-up': handleCreateFollowUp(); break
+    case 'collaboration-todo':
+      activePanel.value = 'customer-info'
+      await nextTick()
+      customerTodosGroupRef.value?.openMobileCreate()
+      break
     case 'opportunity': handleCreateOpportunity(); break
     case 'contact': handleCreateContact(); break
     case 'relation': handleCreateRelation(); break
@@ -2337,6 +2346,14 @@ const focusAddLabel = computed<string>(() => {
                   />
                 </template>
               </MobileAttributeCard>
+              <EntityCollaborationTodosGroup
+                v-if="isMobile && customer"
+                ref="customerTodosGroupRef"
+                entity-type="CUSTOMER"
+                :entity-id="customer.public_id"
+                :entity-label="customer.account_name"
+                :readonly="isSourceMode"
+              />
 
 
 
@@ -2396,6 +2413,14 @@ const focusAddLabel = computed<string>(() => {
                   </Tooltip>
                 </template>
               </CustomerInfoEntryList>
+              <EntityCollaborationTodosGroup
+                v-if="!isMobile && customer"
+                ref="customerTodosGroupRef"
+                entity-type="CUSTOMER"
+                :entity-id="customer.public_id"
+                :entity-label="customer.account_name"
+                :readonly="isSourceMode"
+              />
 
               <!-- 手机：单列卡片，顺序与空面板收口保持不变 -->
               <template v-else>

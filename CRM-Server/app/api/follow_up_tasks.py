@@ -29,6 +29,8 @@ from app.crud.sales_commitment import (
 from app.models.command_execution import CommandExecutionStatus
 from app.models.sales_commitment import (
     FollowUpTaskConfirmationStatus,
+    FollowUpTaskKind,
+    FollowUpTaskLinkedEntityType,
     FollowUpTaskProjectionStatus,
     FollowUpTaskSourceType,
 )
@@ -36,6 +38,8 @@ from app.schemas.command import CommandEffect, CommandNextAction, CommandResourc
 from app.schemas.list_export import FollowUpTaskListExportRequest
 from app.schemas.list_summary import FollowUpTaskListSummaryRequest, ListSummaryResponse
 from app.schemas.sales_commitment import (
+    CollaborationTodoCreateRequest,
+    CollaborationTodoUpdateRequest,
     FollowUpTaskConfirmationCaseItemResponse,
     FollowUpTaskConfirmationCaseListResponse,
     FollowUpTaskConfirmationPendingCountResponse,
@@ -45,7 +49,10 @@ from app.schemas.sales_commitment import (
     FollowUpTaskDetailResponse,
     FollowUpTaskListResponse,
     FollowUpTaskProjectionRunResponse,
+    TodoAssigneeCandidatesResponse,
+    TodoUrgentSummaryResponse,
 )
+from app.services.collaboration_todo_service import can_user_operate_task, collaboration_todo_service
 from app.services.command_execution_service import (
     CommandAlreadyInProgress,
     CommandIdempotencyConflict,
@@ -53,6 +60,7 @@ from app.services.command_execution_service import (
     command_execution_service,
     request_fingerprint,
 )
+from app.services.entity_access_service import entity_access_service
 from app.services.follow_up_task_confirmation_channel_service import (
     follow_up_task_confirmation_channel_service,
 )
@@ -91,8 +99,10 @@ projection_router = APIRouter(prefix="/v1/follow-up-task-projection-runs", tags=
 observability_router = APIRouter(prefix="/v1/follow-up-task-transition-observability", tags=["客户跟进任务观测"])
 
 FOLLOW_UP_TASK_EXPORT_TAB_STEMS = {
-    "all": "所有追踪",
+    "all": "全部待办",
     "open": "待处理",
+    "needs_confirm": "需确认",
+    "assigned_by_me": "我派出的",
     "completed": "已完成",
     "cancelled": "已关闭",
 }
@@ -119,20 +129,44 @@ def _follow_up_status_label(item: dict[str, Any]) -> str:
     return "待处理"
 
 
+def _follow_up_linked_entity_export_label(item: dict[str, Any]) -> str:
+    linked = item.get("linked_entity")
+    if not isinstance(linked, dict):
+        customer = item.get("customer") if isinstance(item.get("customer"), dict) else None
+        return str(customer.get("name") or "-") if customer else "-"
+    entity_type = linked.get("entity_type")
+    type_label = str(linked.get("entity_type_label") or "")
+    display_label = str(linked.get("display_label") or "")
+    customer_name = str(linked.get("customer_name") or "")
+    if linked.get("can_view"):
+        if entity_type == FollowUpTaskLinkedEntityType.CUSTOMER:
+            return display_label or customer_name or "-"
+        return f"{type_label} {display_label}".strip() or "-"
+    if customer_name:
+        return f"{type_label} · {customer_name}".strip(" ·")
+    return type_label or "-"
+
+
 def _follow_up_export_row(item: dict[str, Any]) -> dict[str, object]:
     customer = item.get("customer") if isinstance(item.get("customer"), dict) else None
+    owner_info = item.get("owner_info") if isinstance(item.get("owner_info"), dict) else None
+    creator_info = item.get("creator_info") if isinstance(item.get("creator_info"), dict) else None
     due_at = item.get("due_at")
     tracking_time = datetime.fromisoformat(due_at) if isinstance(due_at, str) and due_at else None
+    task_kind_label = "协作待办" if item.get("task_kind") == FollowUpTaskKind.COLLABORATION else "客户跟进"
     return {
         "public_id": item.get("public_id"),
+        "task_kind_label": task_kind_label,
+        "source_label": item.get("source_label"),
         "customer_name": customer.get("name") if customer else None,
         "product_name": customer.get("product_name") if customer else None,
+        "linked_entity_label": _follow_up_linked_entity_export_label(item),
         "tracking_content": _follow_up_tracking_content(item),
+        "owner_name": owner_info.get("name") if owner_info else None,
+        "creator_name": creator_info.get("name") if creator_info else None,
         "status_label": _follow_up_status_label(item),
         "tracking_time": tracking_time,
     }
-
-
 def _iter_follow_up_export_rows(
     stream: Iterable[FollowUpTask],
     team_id: int,
@@ -160,17 +194,22 @@ class FollowUpTaskTransitionRequest(BaseModel):
     reason: str | None = Field(None, max_length=500, description="操作原因")
 
 
-@router.get("", response_model=FollowUpTaskListResponse, summary="查询我的客户跟进任务")
+@router.get("", response_model=FollowUpTaskListResponse, summary="查询待办中心任务列表")
 def list_follow_up_tasks(
     status_filter: str = Query("open", alias="status"),
+    tab: str | None = Query(None, description="待办中心页签(优先于 status)"),
     due_window: str | None = Query(None),
     customer_id: str | None = Query(None, description="客户 public_id"),
-    owner_scope: str = Query("mine", description="mine 只查当前 owner\uff0ccustomer 查客户范围"),
+    owner_scope: str = Query("mine", description="mine 只查当前 owner, customer 查客户范围"),
+    task_kind: str = Query("all", description="双轨类型: all / follow_up / collaboration"),
+    linked_entity_type: str | None = Query(None, description="关联单据类型"),
+    linked_entity_id: str | None = Query(None, description="关联单据 ID"),
+    journey_chain_id: str | None = Query(None, description="业务旅程交易链聚合 ID"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     filters: str | None = Query(None, description="通用筛选条件 JSON"),
     sorts: str | None = Query(None, description="通用排序条件 JSON"),
-    search: str | None = Query(None, description="统一搜索\uff0c可搜索客户或跟进内容"),
+    search: str | None = Query(None, description="统一搜索, 可搜索客户或待办内容"),
     query_text: str | None = Query(None, description="按待办语义检索的自然语言描述"),
     retrieval_mode: str | None = Query(None, description="structured 或 semantic_filter"),
     team_id: int = Depends(get_current_user_team),
@@ -181,15 +220,20 @@ def list_follow_up_tasks(
         filters_raw=filters,
         sorts_raw=sorts,
     )
+    effective_status = tab or status_filter
     try:
         payload = run_or_400(lambda: follow_up_task_query_service.list_tasks(
             db,
             team_id=team_id,
             user_id=current_user.id,
-            status=status_filter,
+            status=effective_status,
             due_window=due_window,
             customer_public_id=customer_id,
             owner_scope=owner_scope,
+            task_kind=task_kind,
+            linked_entity_type=linked_entity_type,
+            linked_entity_id=linked_entity_id,
+            journey_chain_id=journey_chain_id,
             skip=skip,
             limit=limit,
             filters=parsed_filters,
@@ -205,11 +249,88 @@ def list_follow_up_tasks(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.get(
+    "/urgent-summary",
+    response_model=TodoUrgentSummaryResponse,
+    summary="查询当前用户待办急项去重统计",
+)
+def get_todo_urgent_summary(
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> TodoUrgentSummaryResponse:
+    payload = follow_up_task_query_service.get_urgent_summary(
+        db,
+        team_id=team_id,
+        user_id=current_user.id,
+    )
+    return TodoUrgentSummaryResponse.model_validate(payload)
+
+
+@router.get(
+    "/assignee-candidates",
+    response_model=TodoAssigneeCandidatesResponse,
+    summary="查询关联单据协作待办可执行人候选分组",
+)
+def list_todo_assignee_candidates(
+    entity_type: str = Query(..., description="关联单据类型"),
+    entity_id: str = Query(..., description="关联单据 ID"),
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> TodoAssigneeCandidatesResponse:
+    try:
+        payload = entity_access_service.list_assignee_candidates(
+            db,
+            team_id=team_id,
+            entity_type=entity_type,
+            entity_identifier=entity_id,
+            current_user_id=current_user.id,
+        )
+        return TodoAssigneeCandidatesResponse.model_validate(payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post(
+    "",
+    response_model=FollowUpTaskDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="创建跨单据协作待办",
+)
+def create_collaboration_todo(
+    payload: CollaborationTodoCreateRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> FollowUpTaskDetailResponse:
+    try:
+        task = collaboration_todo_service.create(
+            db,
+            team_id=team_id,
+            creator_user_id=current_user.id,
+            payload=payload,
+        )
+        detail = follow_up_task_query_service.get_task_detail(
+            db,
+            team_id=team_id,
+            user_id=current_user.id,
+            task_public_id=task.public_id,
+        )
+        return FollowUpTaskDetailResponse.model_validate(detail)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.post(
     "/export",
     dependencies=[Depends(require_permission("follow_up_task:export"))],
-    summary="导出客户追踪列表",
-    description="按当前筛选条件导出全部匹配客户跟进任务为 Excel\uff0c始终限定当前 owner",
+    summary="导出待办中心列表",
+    description="按当前筛选条件导出全部匹配待办任务为 Excel\uff0c严格按实时权限脱敏",
 )
 def export_follow_up_tasks(
     request: FollowUpTaskListExportRequest,
@@ -219,6 +340,7 @@ def export_follow_up_tasks(
 ) -> FileResponse:
     try:
         statuses = follow_up_task_query_service._normalize_status(request.tab)
+        normalized_task_kind = follow_up_task_query_service._normalize_task_kind(request.task_kind)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     query = run_or_400(lambda: follow_up_task_crud.build_for_owner_query(
@@ -226,6 +348,10 @@ def export_follow_up_tasks(
         team_id=team_id,
         owner_id=str(current_user.id),
         statuses=statuses,
+        task_kind=normalized_task_kind,
+        needs_confirm=(request.tab == "needs_confirm"),
+        assigned_by_me=(request.tab == "assigned_by_me"),
+        include_assigned_by_me_in_terminal=(request.tab in {"completed", "cancelled"}),
         filters=request.filters,
         sorts=request.sorts,
         search=request.search,
@@ -241,7 +367,7 @@ def export_follow_up_tasks(
         catalog=FOLLOW_UP_TASKS_LIST_EXPORT_CATALOG,
         selected_keys=request.fields,
         rows=rows,
-        file_stem=f"客户追踪列表-{FOLLOW_UP_TASK_EXPORT_TAB_STEMS.get(request.tab, '待处理')}",
+        file_stem=f"待办中心列表-{FOLLOW_UP_TASK_EXPORT_TAB_STEMS.get(request.tab, '待处理')}",
     ))
     return list_export_file_response(generated)
 
@@ -249,8 +375,8 @@ def export_follow_up_tasks(
 @router.post(
     "/summary",
     response_model=ListSummaryResponse,
-    summary="汇总客户追踪列表统计指标",
-    description="按当前筛选条件统计全部匹配客户跟进任务的列汇总指标，始终限定当前 owner",
+    summary="汇总待办中心列表统计指标",
+    description="按当前筛选条件统计全部匹配待办任务的列汇总指标",
 )
 def summarize_follow_up_tasks(
     payload: FollowUpTaskListSummaryRequest,
@@ -261,6 +387,7 @@ def summarize_follow_up_tasks(
     statuses = FOLLOW_UP_TASK_QUERY_STATUSES.get(payload.tab)
     owner_id = str(current_user.id)
     try:
+        normalized_task_kind = follow_up_task_query_service._normalize_task_kind(payload.task_kind)
         customer = follow_up_task_query_service._resolve_visible_customer(
             db,
             team_id=team_id,
@@ -277,6 +404,10 @@ def summarize_follow_up_tasks(
         owner_id=owner_id,
         statuses=statuses,
         customer_id=customer.id if customer is not None else None,
+        task_kind=normalized_task_kind,
+        needs_confirm=(payload.tab == "needs_confirm"),
+        assigned_by_me=(payload.tab == "assigned_by_me"),
+        include_assigned_by_me_in_terminal=(payload.tab in {"completed", "cancelled"}),
         filters=payload.filters,
         sorts=[],
         search=payload.search,
@@ -287,8 +418,6 @@ def summarize_follow_up_tasks(
         context=ListQueryContext(db=db, team_id=team_id, current_user_id=owner_id),
         specs=FOLLOW_UP_TASKS_SUMMARY_SPECS,
     )
-
-
 @router.get(
     "/confirmation-cases",
     response_model=FollowUpTaskConfirmationCaseListResponse,
@@ -401,10 +530,9 @@ def get_customer_follow_up_arrangement(
             status="open",
             customer_public_id=customer_id,
             owner_scope="customer",
+            task_kind="follow_up",
             limit=limit,
         )
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     payload["display_policy"] = {
@@ -440,6 +568,35 @@ def get_follow_up_task_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
+@router.patch("/{task_id}", response_model=FollowUpTaskDetailResponse, summary="编辑或改派协作待办")
+def update_collaboration_todo(
+    task_id: str,
+    payload: CollaborationTodoUpdateRequest,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> FollowUpTaskDetailResponse:
+    try:
+        collaboration_todo_service.update(
+            db,
+            team_id=team_id,
+            actor_user_id=current_user.id,
+            task_public_id=task_id,
+            payload=payload,
+        )
+        detail = follow_up_task_query_service.get_task_detail(
+            db,
+            team_id=team_id,
+            user_id=current_user.id,
+            task_public_id=task_id,
+        )
+        return FollowUpTaskDetailResponse.model_validate(detail)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 @router.post("/{task_id}/transition", summary="手动更新客户跟进任务状态")
 def transition_follow_up_task(
     task_id: str,
@@ -480,6 +637,14 @@ def transition_follow_up_task(
     task = follow_up_task_crud.get_by_public_id(db, task_id, team_id=team_id)
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="任务不存在")
+    is_collaboration = task.task_kind == FollowUpTaskKind.COLLABORATION
+    if is_collaboration and not can_user_operate_task(
+        db,
+        team_id=team_id,
+        user_id=current_user.id,
+        task=task,
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权操作该协作待办")
 
     fingerprint = request_fingerprint({
         "task_public_id": task_id,
@@ -554,6 +719,7 @@ def transition_follow_up_task(
             plan=plan,
             actor_id=str(current_user.id),
             expected_owner_id=str(current_user.id),
+            skip_owner_check=is_collaboration,
             commit=False,
         )
         if result.status != FollowUpTaskTransitionExecutionStatus.EXECUTED:

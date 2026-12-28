@@ -249,6 +249,8 @@ async def startup_event():
 
     from app.tasks.dashboard_snapshot_scheduler import start_dashboard_snapshot_scheduler
     start_dashboard_snapshot_scheduler()
+    from app.tasks.todo_overdue_reminder import start_todo_overdue_reminder_scheduler
+    start_todo_overdue_reminder_scheduler()
 
     logger.info("审批超时自动催办任务已停用，催办改为审批中心手动触发")
 
@@ -300,6 +302,8 @@ async def shutdown_event():
     stop_assistant_attachment_cleanup_scheduler()
     from app.tasks.dashboard_snapshot_scheduler import stop_dashboard_snapshot_scheduler
     stop_dashboard_snapshot_scheduler()
+    from app.tasks.todo_overdue_reminder import stop_todo_overdue_reminder_scheduler
+    stop_todo_overdue_reminder_scheduler()
     from app.services.assistant.turns import stop_turn_runner
     stop_turn_runner()
     stop_customer_evidence_sync_scheduler()

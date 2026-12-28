@@ -1,0 +1,143 @@
+import type {
+  FollowUpTaskItem,
+  FollowUpTaskLinkedEntityType,
+  TodoAssigneeCandidatesResponse,
+} from '@/api/followUpTask'
+
+export type TodoDueTone = 'overdue' | 'today' | 'soon' | 'future' | 'closed' | 'empty'
+
+export interface TodoEntityOption {
+  entityType: FollowUpTaskLinkedEntityType
+  entityId: string | number
+  label: string
+  typeLabel: string
+  sublabel?: string
+}
+
+export const TODO_ENTITY_SHORT_LABELS: Record<FollowUpTaskLinkedEntityType, string> = {
+  CUSTOMER: '客户',
+  OPPORTUNITY: '商机',
+  CONTRACT: '合同',
+  PAYMENT_PLAN: '回款',
+  INVOICE: '发票',
+  DEAL_JOURNEY: '旅程',
+}
+
+export const TODO_ENTITY_FULL_LABELS: Record<FollowUpTaskLinkedEntityType, string> = {
+  CUSTOMER: '客户',
+  OPPORTUNITY: '商机',
+  CONTRACT: '合同',
+  PAYMENT_PLAN: '回款计划',
+  INVOICE: '发票',
+  DEAL_JOURNEY: '业务旅程',
+}
+
+export const TODO_TIME_SLOT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: '09:00', label: '09:00' },
+  { value: '10:00', label: '10:00' },
+  { value: '11:00', label: '11:00' },
+  { value: '12:00', label: '12:00' },
+  { value: '14:00', label: '14:00' },
+  { value: '15:00', label: '15:00' },
+  { value: '16:00', label: '16:00' },
+  { value: '17:00', label: '17:00' },
+  { value: '18:00', label: '18:00' },
+  { value: '19:00', label: '19:00' },
+  { value: '20:00', label: '20:00' },
+  { value: '21:00', label: '21:00' },
+]
+
+function padTwo(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * Q3=A: 默认截止时间为今天 18:00；若当前已过 18:00，则默认明天 18:00。
+ */
+export function defaultCollaborationDueParts(now: Date = new Date()): { date: Date; timeSlot: string } {
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0, 0)
+  if (now.getHours() >= 18) {
+    target.setDate(target.getDate() + 1)
+  }
+  return {
+    date: new Date(target.getFullYear(), target.getMonth(), target.getDate()),
+    timeSlot: '18:00',
+  }
+}
+
+export function combineDueDateAndTime(date: Date, timeSlot: string): string {
+  const [hourRaw = '18', minuteRaw = '00'] = timeSlot.split(':')
+  const hour = Math.min(23, Math.max(0, Number.parseInt(hourRaw, 10) || 18))
+  const minute = Math.min(59, Math.max(0, Number.parseInt(minuteRaw, 10) || 0))
+  return `${date.getFullYear()}-${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())}T${padTwo(hour)}:${padTwo(minute)}:00`
+}
+
+export function splitIsoDueDateAndTime(iso: string | null | undefined): { date: Date; timeSlot: string } {
+  if (iso === null || iso === undefined || iso === '') return defaultCollaborationDueParts()
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return defaultCollaborationDueParts()
+  const timeSlot = `${padTwo(parsed.getHours())}:${padTwo(parsed.getMinutes())}`
+  return {
+    date: new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()),
+    timeSlot,
+  }
+}
+
+export function formatShortDueDateLabel(date: Date | null, timeSlot: string): string {
+  if (!date) return '选择截止时间'
+  const now = new Date()
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const diffDays = Math.round((targetStart - todayStart) / 86_400_000)
+  if (diffDays === 0) return `今天 ${timeSlot}`
+  if (diffDays === 1) return `明天 ${timeSlot}`
+  return `${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())} ${timeSlot}`
+}
+
+export function formatRelativeTodoDue(
+  dueAt: string | null | undefined,
+  status: string | undefined,
+  now: Date = new Date(),
+): { label: string; tone: TodoDueTone } {
+  if (dueAt === null || dueAt === undefined || dueAt === '') return { label: '未设置', tone: 'empty' }
+  const due = new Date(dueAt)
+  if (Number.isNaN(due.getTime())) return { label: dueAt, tone: 'empty' }
+
+  const hhmm = `${padTwo(due.getHours())}:${padTwo(due.getMinutes())}`
+  const md = `${padTwo(due.getMonth() + 1)}-${padTwo(due.getDate())}`
+  const isClosed = status === 'COMPLETED' || status === 'CANCELLED'
+  if (isClosed) {
+    return { label: `${md} ${hhmm}`, tone: 'closed' }
+  }
+
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const dueDayStart = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime()
+  const diffDays = Math.round((dueDayStart - todayStart) / 86_400_000)
+
+  if (due.getTime() < now.getTime()) {
+    const overdueDays = Math.max(1, Math.ceil((now.getTime() - due.getTime()) / 86_400_000))
+    return { label: `逾期 ${overdueDays} 天`, tone: 'overdue' }
+  }
+  if (diffDays === 0) {
+    return { label: `今日 ${hhmm}`, tone: 'today' }
+  }
+  if (diffDays === 1) {
+    return { label: `明天 ${hhmm}`, tone: 'soon' }
+  }
+  return { label: `${md} ${hhmm}`, tone: 'future' }
+}
+
+export function isCollaborationTodo(task: Pick<FollowUpTaskItem, 'task_kind'> | null | undefined): boolean {
+  return task?.task_kind === 'COLLABORATION'
+}
+
+export function buildAuthorizedCandidatesTitle(candidates: TodoAssigneeCandidatesResponse): string {
+  const shortLabel = candidates.entity_type === 'CUSTOMER'
+    ? candidates.entity_label
+    : `${candidates.entity_type_label} ${candidates.entity_label}`.trim()
+  return `有权查看「${shortLabel}」（可直达原单据）`
+}
+
+export function buildMaskedCandidatesTitle(candidates: TodoAssigneeCandidatesResponse): string {
+  return `无权查看此${candidates.entity_type_label}（指派后仅看任务与客户摘要）`
+}

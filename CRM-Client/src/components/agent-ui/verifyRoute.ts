@@ -9,7 +9,7 @@ export const VERIFY_ROUTE_LABELS: Readonly<Record<string, string>> = {
   PaymentRecords: '去回款记录核对',
   Invoices: '去发票列表核对',
   ApprovalCenter: '去审批中心核对',
-  CustomerTracking: '去客户追踪核对',
+  CustomerTracking: '去待办中心核对',
   SettingsProducts: '去产品管理核对',
 }
 

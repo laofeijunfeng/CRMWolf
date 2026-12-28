@@ -40,6 +40,7 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailRowList,
+  DetailSheetAddMenu,
   DetailSheetField,
   DetailSheetFieldGrid,
   DetailRecordMeta,
@@ -51,8 +52,10 @@ import {
   FileRow,
   MobileDetailBar,
   type DetailInfoItem,
+  type DetailSheetAddMenuItem,
   type SpecTableItem
 } from '@/components/ui/detail-sheet'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import {
   Dialog,
   DialogContent,
@@ -898,6 +901,13 @@ onBeforeUnmount((): void => {
   revokeRequestId.value += 1
   revokeContractFilePreviewUrl()
 })
+const contractTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const contractMobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
+  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !props.readonly },
+])
+function handleContractMobileAddSelect(id: string): void {
+  if (id === 'collaboration-todo') contractTodosGroupRef.value?.openMobileCreate()
+}
 </script>
 
 <template>
@@ -920,6 +930,11 @@ onBeforeUnmount((): void => {
         >
           <Sparkles aria-hidden="true" />
         </Button>
+        <DetailSheetAddMenu
+          v-if="!readonly"
+          :items="contractMobileAddItems"
+          @select="handleContractMobileAddSelect"
+        />
         <DropdownMenu v-if="showContractRevokeEntry">
           <DropdownMenuTrigger as-child>
             <Button type="button" variant="ghost" size="icon" class="mobile-detail-bar-action" aria-label="更多操作">
@@ -1108,6 +1123,15 @@ onBeforeUnmount((): void => {
             该合同已审批撤销，当前为只读归档记录，不计入有效合同统计，原未回款计划已失效。关联商机已解锁，可标记输单或重签新合同。
           </div>
 
+          <EntityCollaborationTodosGroup
+            v-if="isMobile && contractInfo"
+            ref="contractTodosGroupRef"
+            entity-type="CONTRACT"
+            :entity-id="contractInfo.id"
+            :entity-label="contractInfo.contract_number || contractInfo.contract_name"
+            :readonly="readonly"
+            @changed="emit('refresh')"
+          />
           <!-- 移动端属性卡（桌面由顶栏、信息条与档案分组承担） -->
           <MobileAttributeCard
             v-if="isMobile"
@@ -1134,6 +1158,16 @@ onBeforeUnmount((): void => {
                   </template>
                 </DetailFieldTable>
               </DetailGroup>
+
+              <!-- 协作待办（CRM-319：原地新建/勾选，跨角色防死链，不绕过审批改合同状态） -->
+              <EntityCollaborationTodosGroup
+                ref="contractTodosGroupRef"
+                entity-type="CONTRACT"
+                :entity-id="contractInfo.id"
+                :entity-label="contractInfo.contract_number || contractInfo.contract_name"
+                :readonly="readonly"
+                @changed="emit('refresh')"
+              />
 
               <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
               <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">

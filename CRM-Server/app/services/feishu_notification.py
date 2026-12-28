@@ -569,6 +569,111 @@ class FeishuNotificationService:
             template="red",
         )
 
+    async def notify_todo_assigned(
+        self,
+        db: Session,
+        team_id: int,
+        user_id: int,
+        *,
+        actor_name: str,
+        entity_type_label: str,
+        task_title: str,
+        linked_entity_label: str,
+        due_at_text: str,
+        task_public_id: str,
+        can_view_entity: bool,
+    ) -> dict[str, int]:
+        content = self._todo_card(
+            db,
+            team_id=team_id,
+            header_title="CRMWolf · 协作待办提醒\uff08新派发\uff09",
+            template="blue",
+            lead_line=f"**{actor_name} 指派给你一条{entity_type_label}待办**",
+            task_title=task_title,
+            linked_entity_label=linked_entity_label,
+            due_at_text=due_at_text,
+            task_public_id=task_public_id,
+            can_view_entity=can_view_entity,
+        )
+        return await self.send_to_users(db, team_id, [user_id], "interactive", content)
+
+    async def notify_todo_overdue(
+        self,
+        db: Session,
+        team_id: int,
+        user_id: int,
+        *,
+        entity_type_label: str,
+        task_title: str,
+        linked_entity_label: str,
+        due_at_text: str,
+        task_public_id: str,
+        can_view_entity: bool,
+    ) -> dict[str, int]:
+        content = self._todo_card(
+            db,
+            team_id=team_id,
+            header_title="CRMWolf · 协作待办提醒\uff08逾期提醒\uff09",
+            template="orange",
+            lead_line=f"**你有一条{entity_type_label}待办已逾期\uff0c请及时处理**",
+            task_title=task_title,
+            linked_entity_label=linked_entity_label,
+            due_at_text=due_at_text,
+            task_public_id=task_public_id,
+            can_view_entity=can_view_entity,
+        )
+        return await self.send_to_users(db, team_id, [user_id], "interactive", content)
+
+    def _todo_card(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        header_title: str,
+        template: str,
+        lead_line: str,
+        task_title: str,
+        linked_entity_label: str,
+        due_at_text: str,
+        task_public_id: str,
+        can_view_entity: bool,
+    ) -> dict[str, Any]:
+        hint = "点开直接进入单据详情与待办" if can_view_entity else "点开直达该条待办详情完成勾选"
+        elements: list[dict[str, Any]] = [
+            {"tag": "div", "text": {"tag": "lark_md", "content": lead_line}},
+            {"tag": "div", "text": {"tag": "lark_md", "content": f"**任务内容**\uff1a{task_title}"}},
+            {"tag": "div", "text": {"tag": "lark_md", "content": f"**关联单据**\uff1a{linked_entity_label}"}},
+            {"tag": "div", "text": {"tag": "lark_md", "content": f"**截止时间**\uff1a{due_at_text}"}},
+            {"tag": "note", "elements": [{"tag": "plain_text", "content": hint}]},
+        ]
+        button_url = self._absolute_frontend_url(
+            db,
+            team_id,
+            f"/customer-tracking?taskId={task_public_id}&openTarget=1",
+        )
+        if button_url:
+            elements.append(
+                {
+                    "tag": "action",
+                    "actions": [
+                        {
+                            "tag": "button",
+                            "text": {"tag": "plain_text", "content": "前往 CRMWolf 处理"},
+                            "type": "primary",
+                            "url": button_url,
+                        }
+                    ],
+                }
+            )
+        return {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "template": template,
+                "title": {"tag": "plain_text", "content": header_title},
+            },
+            "elements": elements,
+        }
+
     @staticmethod
     def _title_separator(entity_type: str) -> str:
         # License 卡片标题按产品要求在中英文之间加空格,其他单据保持原写法

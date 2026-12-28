@@ -5,11 +5,41 @@ import type { CommandRequestOptions, CommandStatus } from '@/api/command'
 import { postListExport, type ListExportPayload } from '@/api/listExport'
 
 export type FollowUpTaskStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED' | string
-export type FollowUpTaskStatusFilter = 'all' | 'open' | 'completed' | 'cancelled'
+export type FollowUpTaskKind = 'FOLLOW_UP' | 'COLLABORATION'
+export type FollowUpTaskKindFilter = 'all' | 'follow_up' | 'collaboration'
+export type FollowUpTaskLinkedEntityType =
+  | 'CUSTOMER'
+  | 'OPPORTUNITY'
+  | 'CONTRACT'
+  | 'PAYMENT_PLAN'
+  | 'INVOICE'
+  | 'DEAL_JOURNEY'
+export type FollowUpTaskStatusFilter =
+  | 'open'
+  | 'needs_confirm'
+  | 'assigned_by_me'
+  | 'completed'
+  | 'cancelled'
+  | 'all'
 export type FollowUpTaskExportTab = FollowUpTaskStatusFilter
 export type FollowUpTaskTransitionAction = 'complete' | 'cancel' | 'postpone'
 export type FollowUpTaskConfirmationAction = 'COMPLETE' | 'POSTPONE' | 'CANCEL' | 'KEEP_OPEN' | 'UNKNOWN'
 
+export interface FollowUpTaskLinkedEntity {
+  entity_type: FollowUpTaskLinkedEntityType | string
+  entity_type_label: string
+  entity_id?: string | null
+  public_id?: string | null
+  customer_public_id?: string | null
+  customer_name?: string | null
+  number?: string | null
+  title?: string | null
+  display_label: string
+  can_view: boolean
+  link_mode: 'entity_drawer' | 'masked_todo' | string
+  entity_deleted: boolean
+  entity_status_warning?: string | null
+}
 export interface FollowUpTaskCustomer {
   id: string
   public_id: string
@@ -46,6 +76,12 @@ export interface FollowUpTaskPendingConfirmation {
 export interface FollowUpTaskItem {
   id: string
   public_id: string
+  task_kind?: FollowUpTaskKind | string
+  source_label?: string | null
+  linked_entity?: FollowUpTaskLinkedEntity | null
+  can_operate?: boolean
+  reminder_suppressed_reason?: string | null
+  overdue_reminded_at?: string | null
   customer: FollowUpTaskCustomer | null
   owner_id: string
   owner_info?: FollowUpTaskUser | null
@@ -70,7 +106,6 @@ export interface FollowUpTaskItem {
   pending_confirmations?: FollowUpTaskPendingConfirmation[]
   source_activity?: FollowUpTaskSourceActivity | null
 }
-
 export interface FollowUpTaskListResponse {
   items: FollowUpTaskItem[]
   total: number
@@ -92,11 +127,72 @@ export interface FollowUpTaskListParams {
   sorts?: string
   search?: string
   status?: FollowUpTaskStatusFilter
+  tab?: FollowUpTaskStatusFilter
+  task_kind?: FollowUpTaskKindFilter
+  linked_entity_type?: FollowUpTaskLinkedEntityType | string
+  linked_entity_id?: string | number
+  journey_chain_id?: string | number
   due_window?: string
   customer_id?: string
   owner_scope?: 'mine' | 'customer'
   limit?: number
 }
+
+export interface FollowUpTaskListExportPayload extends ListExportPayload<FollowUpTaskExportTab> {
+  task_kind?: FollowUpTaskKindFilter
+}
+
+export interface CollaborationTodoCreatePayload {
+  title: string
+  description?: string | null
+  due_at: string
+  assignee_id: string
+  linked_entity_type: FollowUpTaskLinkedEntityType
+  linked_entity_id: string | number
+}
+
+export interface CollaborationTodoUpdatePayload {
+  title?: string
+  description?: string | null
+  due_at?: string
+  assignee_id?: string
+}
+
+export const TodoUrgentSummarySchema = z.object({
+  urgent_count: z.number().int().nonnegative(),
+  pending_confirmation_count: z.number().int().nonnegative(),
+  overdue_count: z.number().int().nonnegative(),
+  due_today_count: z.number().int().nonnegative(),
+  open_total: z.number().int().nonnegative(),
+  open_follow_up_count: z.number().int().nonnegative(),
+  open_collaboration_count: z.number().int().nonnegative(),
+  assigned_by_me_open_count: z.number().int().nonnegative(),
+})
+
+export type TodoUrgentSummary = z.infer<typeof TodoUrgentSummarySchema>
+
+export const TodoAssigneeCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  avatar_url: z.string().nullable().optional(),
+  role_names: z.array(z.string()).default([]),
+  primary_role_name: z.string().nullable().optional(),
+  can_view_entity: z.boolean(),
+  is_owner: z.boolean().default(false),
+  access_tag: z.string().nullable().optional(),
+})
+
+export type TodoAssigneeCandidate = z.infer<typeof TodoAssigneeCandidateSchema>
+
+export const TodoAssigneeCandidatesResponseSchema = z.object({
+  entity_type: z.string(),
+  entity_type_label: z.string(),
+  entity_label: z.string(),
+  authorized: z.array(TodoAssigneeCandidateSchema),
+  masked: z.array(TodoAssigneeCandidateSchema),
+})
+
+export type TodoAssigneeCandidatesResponse = z.infer<typeof TodoAssigneeCandidatesResponseSchema>
 
 export interface FollowUpTaskTransitionPayload {
   action: FollowUpTaskTransitionAction
@@ -109,7 +205,36 @@ export const followUpTaskApi = {
     return request.get<FollowUpTaskListResponse>('/v1/follow-up-tasks', { params })
   },
 
-  exportFollowUpTasks(payload: ListExportPayload<FollowUpTaskExportTab>): Promise<Blob> {
+  async getUrgentSummary(): Promise<TodoUrgentSummary> {
+    const raw = await request.get<unknown>('/v1/follow-up-tasks/urgent-summary')
+    return TodoUrgentSummarySchema.parse(raw)
+  },
+
+  async listAssigneeCandidates(
+    entityType: FollowUpTaskLinkedEntityType | string,
+    entityId: string | number,
+  ): Promise<TodoAssigneeCandidatesResponse> {
+    const raw = await request.get<unknown>('/v1/follow-up-tasks/assignee-candidates', {
+      params: {
+        entity_type: entityType,
+        entity_id: String(entityId),
+      },
+    })
+    return TodoAssigneeCandidatesResponseSchema.parse(raw)
+  },
+
+  createCollaborationTodo(payload: CollaborationTodoCreatePayload): Promise<FollowUpTaskItem> {
+    return request.post<FollowUpTaskItem>('/v1/follow-up-tasks', payload)
+  },
+
+  updateCollaborationTodo(
+    taskId: string,
+    payload: CollaborationTodoUpdatePayload,
+  ): Promise<FollowUpTaskItem> {
+    return request.patch<FollowUpTaskItem>(`/v1/follow-up-tasks/${taskId}`, payload)
+  },
+
+  exportFollowUpTasks(payload: FollowUpTaskListExportPayload): Promise<Blob> {
     return postListExport('/v1/follow-up-tasks/export', payload)
   },
 

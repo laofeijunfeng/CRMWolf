@@ -16,6 +16,7 @@
  * - ✅ Flexbox 高度管理
  */
 import { ref, reactive, computed, onMounted, watch, watchEffect } from 'vue'
+import { useRoute } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Trash2, Send, RotateCcw, Stamp, Download } from 'lucide-vue-next'
@@ -731,6 +732,19 @@ const formatDateTime = (dateStr: string): string => {
 }
 
 // ==================== Lifecycle ====================
+const route = useRoute()
+watch(
+  () => route.query['invoiceId'],
+  (raw) => {
+    const text = Array.isArray(raw) ? raw[0] : raw
+    const id = typeof text === 'string' ? Number.parseInt(text, 10) : Number.NaN
+    if (Number.isFinite(id) && id > 0) {
+      selectedInvoiceId.value = id
+      invoiceDetailSheetVisible.value = true
+    }
+  },
+  { immediate: true },
+)
 onMounted(() => {
   void customFilterViews.loadCustomViews()
   fetchCustomers()

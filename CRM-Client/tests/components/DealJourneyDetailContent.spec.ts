@@ -476,15 +476,16 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).not.toContain('80%')
   })
 
-  it('summarises stage, win rate, contract and payment in the four summary cells', async () => {
+  it('summarises stage, win rate, contract, payment, and chain todos in the five summary cells', async () => {
     const wrapper = await mountDetail()
 
     const cells = wrapper.findAll('.strip__cell').map((cell) => cell.text().replace(/\s+/g, ''))
-    expect(cells).toHaveLength(4)
+    expect(cells).toHaveLength(5)
     expect(cells[0]).toContain('阶段即将签约进度75%')
     expect(cells[1]).toContain('赢率50%方案沟通')
     expect(cells[2]).toContain('合同')
     expect(cells[3]).toContain('回款')
+    expect(cells[4]).toContain('交易链协作待办')
   })
 
   it('moves opportunity actions into the footer: advance / win / lose on the left, edit far right', async () => {

@@ -89,5 +89,6 @@ class LeadListSummaryRequest(BaseListSummaryRequest):
 
 
 class FollowUpTaskListSummaryRequest(BaseListSummaryRequest):
-    tab: Literal["all", "open", "completed", "cancelled"] = "open"
+    tab: Literal["all", "open", "needs_confirm", "assigned_by_me", "completed", "cancelled"] = "open"
+    task_kind: Literal["all", "follow_up", "collaboration"] = "all"
     customer_id: str | None = Field(default=None, max_length=64)

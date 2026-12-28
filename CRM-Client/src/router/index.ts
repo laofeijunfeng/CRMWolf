@@ -132,7 +132,7 @@ const routes: RouteRecordRaw[] = [
         path: 'customer-tracking',
         name: 'CustomerTracking',
         component: () => import('@/views/CustomerTracking.vue'),
-        meta: { requiresAuth: true, title: '客户追踪' }
+        meta: { requiresAuth: true, title: '待办中心' }
       },
       {
         path: 'public-customers',

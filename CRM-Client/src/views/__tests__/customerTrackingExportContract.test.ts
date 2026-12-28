@@ -17,7 +17,7 @@ describe('customer tracking list export contract', () => {
 
   it('binds the export dialog through permission and composable handler', () => {
     expect(viewSource).toContain(':export-enabled="canExportFollowUpTasks"')
-    expect(viewSource).toContain('export-title="客户追踪列表"')
+    expect(viewSource).toContain('export-title="待办中心列表"')
     expect(viewSource).toContain(':export-handler="exportFollowUpTaskFields"')
     expect(viewSource).toContain("permissionStore.hasPermission('follow_up_task:export')")
   })
