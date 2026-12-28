@@ -27,6 +27,7 @@ from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
     TokenUsage,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -237,6 +238,7 @@ class AutomationAgentRunner:
         try:
             api_host, api_key, model_name = team_model_credentials(db, team_id)
             output_mode = team_output_mode(db, team_id)
+            disable_thinking = team_disable_thinking(db, team_id)
         except AssistantLLMError as exc:
             raise AutomationAgentError(
                 str(exc),
@@ -302,6 +304,7 @@ class AutomationAgentRunner:
                     error_prefix="自动化 Agent 分析",
                     timeout_seconds=min(remaining, 45.0),
                     output_mode=output_mode,
+                    disable_thinking=disable_thinking,
                     stage="automation_agent",
                 )
             except AssistantLLMError as exc:

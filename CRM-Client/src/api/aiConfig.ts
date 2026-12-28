@@ -3,8 +3,8 @@ import { z } from 'zod'
 import request from '@/utils/request'
 
 export type StructuredOutputMode = 'json_object' | 'json_schema'
+export type ThinkingPolicy = 'compatible' | 'disable_thinking'
 export type AssistantVerificationState = 'UNVERIFIED' | 'VERIFIED'
-
 export interface AIConfigResponse {
   id: number
   api_host: string
@@ -14,6 +14,7 @@ export interface AIConfigResponse {
   max_tokens: number
   updated_at: string | null
   structured_output_mode: StructuredOutputMode
+  thinking_policy: ThinkingPolicy
   assistant_verification_state: AssistantVerificationState
   assistant_verified_at: string | null
 }
@@ -22,7 +23,7 @@ export interface AIConfigCreate {
   api_host: string
   api_key: string
   model_name: string
-  structured_output_mode: StructuredOutputMode
+  structured_output_mode?: StructuredOutputMode
 }
 
 export interface AITestRequest { test_message: string }
@@ -49,6 +50,7 @@ export interface AssistantCapabilityResult {
   code: AssistantVerificationCode | null
   message: string
   output_mode: StructuredOutputMode | null
+  thinking_policy: ThinkingPolicy | null
   verified_at: string | null
 }
 
@@ -64,6 +66,7 @@ const AIConfigResponseSchema = z.object({
   id: z.number(), api_host: z.string(), api_key_masked: z.string(), model_name: z.string(),
   temperature: z.number(), max_tokens: z.number(), updated_at: z.string().nullable(),
   structured_output_mode: z.enum(['json_object', 'json_schema']),
+  thinking_policy: z.enum(['compatible', 'disable_thinking']).default('compatible'),
   assistant_verification_state: z.enum(['UNVERIFIED', 'VERIFIED']),
   assistant_verified_at: z.string().nullable(),
 }).passthrough()
@@ -72,7 +75,9 @@ const AIConfigSaveEnvelopeSchema = z.object({ code: z.number(), message: z.strin
 const AssistantCapabilityResultSchema = z.object({
   success: z.boolean(), stage: z.enum(['CONFIGURATION', 'LOOP_NOMINATION', 'MEETING_STREAM', 'QUALITY_STREAM', 'SAVE_VERIFICATION', 'COMPLETE']),
   code: z.enum(['CONFIGURATION_ERROR', 'REQUEST_PROTOCOL_ERROR', 'AUTHENTICATION_ERROR', 'UPSTREAM_UNAVAILABLE', 'UPSTREAM_TIMEOUT', 'MODEL_OUTPUT_INVALID', 'INTERNAL_ERROR', 'CONFIGURATION_CHANGED']).nullable(),
-  message: z.string(), output_mode: z.enum(['json_object', 'json_schema']).nullable(), verified_at: z.string().nullable(),
+  message: z.string(), output_mode: z.enum(['json_object', 'json_schema']).nullable(),
+  thinking_policy: z.enum(['compatible', 'disable_thinking']).nullable().default(null),
+  verified_at: z.string().nullable(),
 })
 const AssistantCapabilityEnvelopeSchema = z.object({ code: z.number(), message: z.string(), data: AssistantCapabilityResultSchema })
 

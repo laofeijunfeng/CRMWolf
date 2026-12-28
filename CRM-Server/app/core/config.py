@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     ASSISTANT_LOOP_ACTIVITY_INTAKE_TIMEOUT_SECONDS: float = 150.0
     ASSISTANT_LOOP_MAX_PARALLEL_READS: int = 4
     ASSISTANT_LOOP_MODEL_TIMEOUT_SECONDS: float = 30.0
-    # 发给模型网关的 reasoning_effort; 网关默认开隐藏推理 (每次提名 2K-6K 字符, 10-30 秒), 置空则不带该参数。
+    # 团队能力验证探测通过「关闭深度思考」时附带的 reasoning_effort 参数值; 默认兼容模式不发送, 置空则全局永不发送.
     ASSISTANT_MODEL_REASONING_EFFORT: str | None = "none"
     # 助手设置 (CRM-294): 生效中的指导合计、单份知识正文、每人保存的问法条数; 服务端强制。
     ASSISTANT_GUIDANCE_MAX_CHARS: int = 30000

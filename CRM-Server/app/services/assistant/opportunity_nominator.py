@@ -14,6 +14,7 @@ from app.services.assistant.failure_contract import attempt_budget_remaining
 from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -88,7 +89,7 @@ _SYSTEM_PROMPT = """你是销售助手的商机信号提名器，不是 CRM 操�
 def _stage_options(
     db: Session, task: AssistantTask, customer_id: int
 ) -> tuple[
-    list[dict[str, str | None | bool]],
+    list[dict[str, str | bool | None]],
     dict[str, tuple[str, int | None, int, int, str]],
     dict[str, tuple[str, int, bool]],
 ]:
@@ -105,7 +106,7 @@ def _stage_options(
         .order_by(Opportunity.id)
         .all()
     )
-    options: list[dict[str, str | None | bool]] = []
+    options: list[dict[str, str | bool | None]] = []
     stage_bindings: dict[str, tuple[str, int | None, int, int, str]] = {}
     loss_bindings: dict[str, tuple[str, int, bool]] = {}
     for row in active:
@@ -184,6 +185,7 @@ class OpportunityNominator:
                 api_key=key,
                 model=name,
                 output_mode=team_output_mode(db, task.team_id),
+                disable_thinking=team_disable_thinking(db, task.team_id),
                 temperature=0.0,
                 system_prompt=_SYSTEM_PROMPT,
                 user_prompt=json.dumps(

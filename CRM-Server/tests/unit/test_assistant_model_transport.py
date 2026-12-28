@@ -714,15 +714,19 @@ async def test_transport_fences_keep_json_and_schema_validation(monkeypatch, str
 
 
 @pytest.mark.parametrize(
-    ("configured", "expected"),
+    ("configured", "disable_thinking", "expected"),
     [
-        ("none", "none"),
-        ("  ", None),
-        (None, None),
-        ("low", "low"),
+        ("none", False, None),
+        ("none", True, "none"),
+        ("  ", True, None),
+        (None, True, None),
+        ("low", False, None),
+        ("low", True, "low"),
     ],
 )
-def test_request_payload_carries_the_configured_reasoning_effort(monkeypatch, configured, expected) -> None:
+def test_request_payload_only_carries_reasoning_effort_when_disable_thinking_enabled(
+    monkeypatch, configured, disable_thinking, expected,
+) -> None:
     from app.core.config import get_settings
     from app.services.assistant.model_transport import _request_payload
 
@@ -734,8 +738,64 @@ def test_request_payload_carries_the_configured_reasoning_effort(monkeypatch, co
         user_prompt="u",
         response_model=ActivityReading,
         stream=False,
+        disable_thinking=disable_thinking,
     )
-    # The gateway runs hidden reasoning unless told otherwise; an empty setting leaves the field out
-    # so providers that reject it keep working.
     assert payload.get("reasoning_effort") == expected
     assert ("reasoning_effort" in payload) is (expected is not None)
+
+
+def test_team_disable_thinking_requires_verified_matching_credentials_and_env(monkeypatch) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.core.config import get_settings
+    from app.core.database import Base
+    from app.models.ai_config import AIConfig
+    from app.services.assistant.model_transport import team_disable_thinking, team_output_mode
+
+    monkeypatch.setattr(get_settings(), "ASSISTANT_MODEL_REASONING_EFFORT", "none")
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[AIConfig.__table__])
+    with Session(engine) as db:
+        cfg = AIConfig(
+            id=1,
+            team_id=1,
+            api_host="https://model.example/v1",
+            api_key_encrypted=AIConfig.encrypt_api_key("sk-test-12345678"),
+            model_name="deepseek-chat",
+            temperature=0.1,
+            max_tokens=1024,
+            structured_output_mode="json_schema",
+            thinking_policy="compatible",
+        )
+        db.add(cfg)
+        db.commit()
+
+        # Legacy json_schema row is safely coerced to json_object at runtime.
+        assert team_output_mode(db, 1) == "json_object"
+        assert team_disable_thinking(db, 1) is False
+
+        # Setting thinking_policy without matching verification fingerprint still stays False.
+        cfg.thinking_policy = "disable_thinking"
+        db.commit()
+        assert team_disable_thinking(db, 1) is False
+
+        # Matching verified fingerprint enables disable_thinking.
+        cfg.assistant_verified_at = datetime(2026, 12, 28, 10, 0)
+        cfg.assistant_verified_fingerprint = AIConfig.capability_fingerprint(
+            "https://model.example/v1", "sk-test-12345678", "deepseek-chat", "json_object", "disable_thinking",
+        )
+        db.commit()
+        assert team_disable_thinking(db, 1) is True
+
+        # Changing model name immediately invalidates disable_thinking.
+        cfg.model_name = "gpt-4o"
+        db.commit()
+        assert team_disable_thinking(db, 1) is False
+
+        # Clearing env disables thinking override globally.
+        cfg.model_name = "deepseek-chat"
+        db.commit()
+        monkeypatch.setattr(get_settings(), "ASSISTANT_MODEL_REASONING_EFFORT", "")
+        assert team_disable_thinking(db, 1) is False
+    engine.dispose()

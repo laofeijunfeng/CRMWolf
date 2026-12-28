@@ -143,6 +143,7 @@ def fake_db() -> Session:
 def _model_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
     monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: False)
 
 
 @pytest.mark.asyncio
@@ -884,11 +885,11 @@ async def test_a_model_failure_is_its_own_outcome_instead_of_a_spent_budget(fake
     )
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "error"
-    assert result.text == "助手暂时没有响应，已查到的结果保留，可以重新试试。"
+    assert result.text == "模型服务暂时响应超时，已查到的结果保留，可以重新试试。本次未写入 CRM。"
     assert result.loop_actions == {"read_only": True, "model_failure": "UPSTREAM_TIMEOUT"}
     step = result.trace[0]
     assert (step.step, step.title, step.status) == (1, "分析问题", "FAILED")
-    assert step.description == "分析失败：处理超时"
+    assert step.description == "分析失败：助手响应超时"
     assert step.model_calls[0].model_dump() == {
         "stage": "judge",
         "model": "model",
@@ -1385,13 +1386,81 @@ async def test_a_team_without_a_usable_model_is_the_nominations_typed_failure_no
     result = await _run_answer(fake_db, _FakeTransport([{"action": "answer", "text": "不该到达。"}]))
     assert isinstance(result, runner_module.LoopResult)
     assert result.kind == "error"
-    assert result.loop_actions == {"read_only": True, "model_failure": "CONFIGURATION_ERROR"}
-    assert result.text == "助手暂时没有响应，已查到的结果保留，可以重新试试。"
+    assert result.loop_actions == {"read_only": True, "model_failure": "CONFIGURATION_ERROR", "retryable": False}
+    assert result.text == "请团队管理员先到「设置 → AI 配置」填写模型地址、名称与密钥。本次未写入 CRM。"
+    assert result.suggested_actions == []
+    assert result.blocks[0].type == "error"
+    assert result.blocks[0].code == "CONFIGURATION_ERROR"
+    assert result.blocks[0].retryable is False
     step = result.trace[0]
     assert (step.title, step.status) == ("分析问题", "FAILED")
-    assert step.description == "分析失败：助手暂不可用"
+    assert step.description == "分析失败：助手服务未配置完成"
     assert [(call.result, call.code) for call in step.model_calls] == [("error", "CONFIGURATION_ERROR")]
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "expected_title", "expected_step_desc"),
+    [
+        ("CONFIGURATION_ERROR", "助手服务未配置完成", "分析失败：助手服务未配置完成"),
+        ("AUTHENTICATION_ERROR", "模型认证失败", "分析失败：模型认证失败"),
+        ("REQUEST_PROTOCOL_ERROR", "模型协议或参数不兼容", "分析失败：模型协议或参数不兼容"),
+    ],
+)
+async def test_config_failures_emit_red_error_block_without_reanswer_and_keep_partial_results(
+    fake_db: Session, code: str, expected_title: str, expected_step_desc: str
+) -> None:
+    class _Step2ConfigFailTransport(_FakeTransport):
+        async def ainvoke_structured(self, **kwargs):
+            if self.nominations:
+                return await super().ainvoke_structured(**kwargs)
+            raise AssistantLLMError("config fault", code=AssistantFailureCode(code))
+
+    query = AggregateQuery(
+        resource="payment",
+        measures=[MeasureSpec(key="amount", operator="sum", field="actual_amount")],
+    )
+    transport = _Step2ConfigFailTransport([
+        {"action": "call_tools", "calls": [{"tool": "aggregate", "query": query.model_dump(mode="json")}]},
+    ])
+    runner = runner_module.QueryLoopRunner(transport=transport, data_tools=_FakeTools())
+    result = await runner.run(
+        fake_db,
+        team_id=1,
+        user_id=1,
+        conversation_id=1,
+        question="本月回款率",
+        permission_codes=frozenset({"payment:view:own"}),
+        authorization=None,
+        entry_public_id="acm_cfg_fail",
+    )
+    assert result.kind == "error"
+    assert result.suggested_actions == []
+    assert result.loop_actions == {"read_only": True, "model_failure": code, "retryable": False}
+    assert result.blocks[0].type == "error"
+    assert result.blocks[0].code == code
+    assert result.blocks[0].title == expected_title
+    assert result.blocks[0].retryable is False
+    assert "本次未写入 CRM" in result.blocks[0].message
+    # Step 1 read-only results stay preserved after the leading ErrorBlock (Edge Case 4).
+    assert len(result.blocks) >= 2
+    assert result.trace[-1].description == expected_step_desc
+
+
+@pytest.mark.asyncio
+async def test_loop_passes_team_disable_thinking_to_transport(
+    fake_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+
+    class _RecordingTransport(_FakeTransport):
+        async def ainvoke_structured(self, **kwargs):
+            seen.append(bool(kwargs.get("disable_thinking")))
+            return await super().ainvoke_structured(**kwargs)
+
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: True)
+    await _run_answer(fake_db, _RecordingTransport([{"action": "answer", "text": "正常回答。"}]))
+    assert seen == [True]
 
 def test_an_ask_the_strict_contract_cannot_build_is_rejected_on_the_wire() -> None:
     query = AggregateQuery(resource="contract", measures=[MeasureSpec(key="count", operator="count", field="id")])

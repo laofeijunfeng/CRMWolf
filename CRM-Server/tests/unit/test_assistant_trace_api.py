@@ -664,6 +664,7 @@ def _timeline_runner(transport) -> runner_module.QueryLoopRunner:
 async def test_the_reloaded_process_block_is_the_last_live_frame(db, monkeypatch):
     monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
     monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: False)
     frames: list[list[dict[str, object]]] = []
 
     async def on_step(steps) -> None:
@@ -713,6 +714,7 @@ async def test_the_reloaded_process_block_is_the_last_live_frame(db, monkeypatch
 async def test_a_failure_code_keeps_its_underscores_after_reload(db, monkeypatch):
     monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
     monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: False)
     frames: list[list[dict[str, object]]] = []
 
     async def on_step(steps) -> None:
@@ -738,7 +740,7 @@ async def test_a_failure_code_keeps_its_underscores_after_reload(db, monkeypatch
         process_title="查了什么",
     )
     item = _process_block(message).items[0]
-    assert item.description == "分析失败：处理超时"
+    assert item.description == "分析失败：助手响应超时"
     assert result.trace[0].model_calls[0].code == "UPSTREAM_TIMEOUT"
     assert item.model_dump(mode="json") == frames[-1][0]
 
@@ -862,6 +864,7 @@ async def test_bare_confirmation_reshow_keeps_its_loop_trace(db):
 async def test_a_record_condition_carries_the_name_the_server_resolved(db, monkeypatch):
     monkeypatch.setattr(runner_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
     monkeypatch.setattr(runner_module, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: False)
     customer(db, "cus_tl", "云杉科技有限公司")
     db.commit()
     # The nomination may carry any text as the record's name; only the server's own name is recorded.

@@ -4,7 +4,7 @@
 
 ## 评分与结构化结果
 
-评分维度和权重由 [`customer_activity_ai/rules.py`](../../../CRM-Server/app/services/customer_activity_ai/rules.py) 定义，跟进和会议各用相应 rubric，页面表单异步评估复用该领域规则。助手 [`quality_gate.py`](../../../CRM-Server/app/services/assistant/quality_gate.py) 通过共享模型传输发起原生 `json_schema` 请求（兼容模式按团队配置选择），用 Pydantic 校验 `AssistantQualityResponse`：
+评分维度和权重由 [`customer_activity_ai/rules.py`](../../../CRM-Server/app/services/customer_activity_ai/rules.py) 定义，跟进和会议各用相应 rubric，页面表单异步评估复用该领域规则。助手 [`quality_gate.py`](../../../CRM-Server/app/services/assistant/quality_gate.py) 通过共享模型传输以 `json_object` 协议发起请求（按团队验证固化的 `thinking_policy` 决定是否附带关闭深度思考参数），用 Pydantic 校验 `AssistantQualityResponse`：
 
 | 字段 | 含义 |
 | --- | --- |

@@ -20,6 +20,7 @@ from app.services.assistant.llm_contracts import (
 from app.services.assistant.model_transport import AssistantLLMError as AssistantLLMError
 from app.services.assistant.model_transport import (
     AssistantModelTransport,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -243,6 +244,7 @@ class AssistantLLM:
                 api_key=key,
                 model=name,
                 output_mode=team_output_mode(db, team_id),
+                disable_thinking=team_disable_thinking(db, team_id),
                 temperature=0.0,
                 system_prompt=prompt,
                 user_prompt=text,

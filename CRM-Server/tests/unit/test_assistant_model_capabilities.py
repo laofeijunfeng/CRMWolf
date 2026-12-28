@@ -54,7 +54,14 @@ def _meeting() -> StructuredActivity:
     )
 
 
-def _reading(*, week_offset: int | None = 2, weekday: int | None = 3, month: int | None = 11) -> ActivityReading:
+def _reading(
+    *,
+    week_offset: int | None = 2,
+    weekday: int | None = 3,
+    month: int | None = 11,
+    follow_raw_text: str = "下下周三",
+    promise_raw_text: str = "11月",
+) -> ActivityReading:
     """What a capable model reads in the sample: the promise month and the next step's weekday, with fields."""
 
     return ActivityReading.model_validate(
@@ -63,21 +70,37 @@ def _reading(*, week_offset: int | None = 2, weekday: int | None = 3, month: int
             "confidence": 0.95,
             "evidence_quote": "线上会议",
             "next_follow_time": {
-                "raw_text": "下下周三", "action_text": "发送方案", "week_offset": week_offset, "weekday": weekday,
+                "raw_text": follow_raw_text,
+                "action_text": "发送方案",
+                "week_offset": week_offset,
+                "weekday": weekday,
             },
-            "customer_commitment_time": [{"raw_text": "11月", "action_text": "完成评估", "owner_text": "客户王经理", "month": month}],
+            "customer_commitment_time": [
+                {"raw_text": promise_raw_text, "action_text": "完成评估", "owner_text": "客户王经理", "month": month}
+            ],
         }
     )
 
 
 class CapabilityTransport:
-    def __init__(self, *, quality=None, failure=None, on_quality=None, nomination=None, meeting=None, reading=None):
+    def __init__(
+        self,
+        *,
+        quality=None,
+        failure=None,
+        fail_when=None,
+        on_quality=None,
+        nomination=None,
+        meeting=None,
+        reading=None,
+    ):
         self.quality = quality or {
             "score": 82, "reason": "事实完整",
             "principle_scores": [{"name": "客户反馈", "score": 18, "max_score": 20, "comment": "清晰"}],
             "supplement_question": None,
         }
         self.failure = failure
+        self.fail_when = fail_when
         self.on_quality = on_quality
         # What the model nominates for the sample in 3.5: call_tools with upsert_activity_draft.
         self.nomination = nomination if nomination is not None else {
@@ -87,9 +110,15 @@ class CapabilityTransport:
         self.meeting = meeting
         self.reading = reading
         self.modes = []
+        self.disable_thinking_calls = []
 
     async def ainvoke_structured(self, **kwargs):
         self.modes.append(kwargs["output_mode"])
+        self.disable_thinking_calls.append(kwargs.get("disable_thinking", False))
+        if self.fail_when is not None:
+            err = self.fail_when(kwargs)
+            if err is not None:
+                raise err
         if self.failure is not None:
             failure, self.failure = self.failure, None
             raise failure
@@ -104,42 +133,92 @@ class CapabilityTransport:
         return deepcopy(self.quality)
 
 
-async def test_schema_fallback_is_explicit_and_certifies_the_actual_protocol(configured_db):
-    transport = CapabilityTransport(failure=AssistantLLMError(
-        "unsupported", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR, schema_protocol_rejected=True,
-    ))
+async def test_capable_model_certifies_disable_thinking_on_json_object(configured_db):
+    transport = CapabilityTransport()
     result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
     saved = configured_db.get(AIConfig, 1)
     assert result.success
     assert result.stage == "COMPLETE"
-    assert result.message == "销售助手能力验证通过：问答提名、时间读取、完整会议流式结构化与质量评估均已通过校验。未写入 CRM。"
-    assert transport.modes == ["json_schema", "json_object", "json_object", "json_object", "json_object"]
+    assert result.thinking_policy == "disable_thinking"
+    assert "探测到当前模型支持关闭深度思考，已自动开启提速" in result.message
+    assert transport.modes == ["json_object"] * 4
+    assert transport.disable_thinking_calls == [True, True, True, True]
     assert saved.structured_output_mode == "json_object"
+    assert saved.thinking_policy == "disable_thinking"
     assert assistant_verification_is_current(saved, "sk-test")
 
 
-def test_a_contract_with_an_open_map_authorizes_the_json_object_fallback():
-    """The loop nomination carries an open attribute map: no provider can take it as a strict schema, so the
-    capability check must be allowed to certify the JSON object protocol instead of failing every team."""
-    from app.services.assistant.model_transport import _strict_json_schema
+async def test_protocol_rejection_of_disable_thinking_falls_back_to_compatible_and_reruns_all_four_checks(
+    configured_db,
+):
+    # Reject disable_thinking only at streaming meeting stage (Edge Case 3) with a generic 400 (no param name, Q2=A).
+    def reject_on_stream(kwargs):
+        if kwargs.get("disable_thinking") and kwargs.get("stream"):
+            return AssistantLLMError("bad request", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR)
+        return None
 
-    with pytest.raises(AssistantLLMError) as rejected:
-        _strict_json_schema(LoopNominationRoot.model_json_schema())
-    assert rejected.value.code == AssistantFailureCode.REQUEST_PROTOCOL_ERROR
-    assert rejected.value.schema_protocol_rejected is True
+    transport = CapabilityTransport(fail_when=reject_on_stream)
+    result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
+    saved = configured_db.get(AIConfig, 1)
+    assert result.success
+    assert result.stage == "COMPLETE"
+    assert result.thinking_policy == "compatible"
+    assert "当前模型不支持关闭深度思考，已自动保持兼容模式" in result.message
+    assert transport.modes == ["json_object"] * 7
+    assert transport.disable_thinking_calls == [True, True, True, False, False, False, False]
+    assert saved.structured_output_mode == "json_object"
+    assert saved.thinking_policy == "compatible"
+    assert assistant_verification_is_current(saved, "sk-test")
 
 
-async def test_authentication_failure_never_falls_back_or_certifies(configured_db):
+async def test_compatible_mode_protocol_rejection_fails_closed(configured_db):
+    transport = CapabilityTransport(
+        fail_when=lambda _kwargs: AssistantLLMError("bad request", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR),
+    )
+    result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
+    saved = configured_db.get(AIConfig, 1)
+    assert not result.success
+    assert result.code == "REQUEST_PROTOCOL_ERROR"
+    assert result.thinking_policy is None
+    assert transport.disable_thinking_calls == [True, False]
+    assert not assistant_verification_is_current(saved, "sk-test")
+
+
+async def test_authentication_failure_never_falls_back_or_certifies_and_clears_stale_verified(configured_db):
+    # First certify in disable_thinking mode to prove a subsequent auth failure clears the stale badge.
+    ok = await AssistantModelCapabilities(CapabilityTransport()).verify(configured_db, team_id=1)
+    assert ok.success and configured_db.get(AIConfig, 1).thinking_policy == "disable_thinking"
+
     transport = CapabilityTransport(failure=AssistantLLMError(
         "provider secret body", code=AssistantFailureCode.AUTHENTICATION_ERROR,
     ))
     result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
+    saved = configured_db.get(AIConfig, 1)
     assert not result.success
     assert result.code == "AUTHENTICATION_ERROR"
-    assert transport.modes == ["json_schema"]
+    assert transport.modes == ["json_object"]
+    assert transport.disable_thinking_calls == [True]
     assert "provider secret body" not in result.message
-    assert not assistant_verification_is_current(configured_db.get(AIConfig, 1), "sk-test")
+    assert saved.thinking_policy == "compatible"
+    assert saved.assistant_verified_fingerprint is None
+    assert not assistant_verification_is_current(saved, "sk-test")
 
+
+async def test_empty_reasoning_effort_env_certifies_compatible_without_probing_disable_thinking(
+    configured_db,
+    monkeypatch,
+):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ASSISTANT_MODEL_REASONING_EFFORT", "")
+    transport = CapabilityTransport()
+    result = await AssistantModelCapabilities(transport).verify(configured_db, team_id=1)
+    saved = configured_db.get(AIConfig, 1)
+    assert result.success
+    assert result.thinking_policy == "compatible"
+    assert transport.disable_thinking_calls == [False, False, False, False]
+    assert saved.thinking_policy == "compatible"
+    assert assistant_verification_is_current(saved, "sk-test")
 
 @pytest.mark.parametrize(
     "nomination",
@@ -185,6 +264,22 @@ async def test_a_reading_without_the_right_calendar_fields_is_not_certified(conf
     assert result.code == "MODEL_OUTPUT_INVALID"
     assert not assistant_verification_is_current(configured_db.get(AIConfig, 1), "sk-test")
 
+
+async def test_verbatim_phrase_quotes_in_reading_are_certified_while_paraphrases_fail(configured_db):
+    ok_reading = _reading(follow_raw_text="下下周三发送方案", promise_raw_text="11月完成评估")
+    ok_result = await AssistantModelCapabilities(CapabilityTransport(reading=ok_reading)).verify(
+        configured_db, team_id=1
+    )
+    assert ok_result.success
+    assert ok_result.thinking_policy == "disable_thinking"
+
+    bad_reading = _reading(follow_raw_text="两周后的星期三", promise_raw_text="十一月")
+    bad_result = await AssistantModelCapabilities(CapabilityTransport(reading=bad_reading)).verify(
+        configured_db, team_id=1
+    )
+    assert not bad_result.success
+    assert bad_result.stage == "MEETING_STREAM"
+    assert bad_result.code == "MODEL_OUTPUT_INVALID"
 
 async def test_an_incomplete_meeting_structure_is_not_certified(configured_db):
     meeting = _meeting()

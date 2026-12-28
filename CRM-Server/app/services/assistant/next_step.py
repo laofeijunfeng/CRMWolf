@@ -16,6 +16,7 @@ from app.services.assistant.llm import (
 )
 from app.services.assistant.model_transport import (
     AssistantModelTransport,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -67,6 +68,7 @@ class RealNextStepPlanner:
             api_key=key,
             model=name,
             output_mode=team_output_mode(db, team_id),
+            disable_thinking=team_disable_thinking(db, team_id),
             temperature=0.0,
             system_prompt=PROPOSAL_ORDER_SYSTEM_PROMPT,
             user_prompt=proposal_order_user_prompt(candidates=candidates, source=source),

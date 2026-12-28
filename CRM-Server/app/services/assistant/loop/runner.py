@@ -46,7 +46,12 @@ from app.services.agent.ui.schemas import (
     ReanswerAction,
     RequestMetricRegistrationAction,
 )
-from app.services.assistant.failure_contract import root_failure_code, root_failure_presentation
+from app.services.assistant.failure_contract import (
+    is_config_failure_code,
+    loop_failure_presentation,
+    root_failure_code,
+    root_failure_presentation,
+)
 from app.services.assistant.loop.composer import (
     compose_chart_blocks,
     compose_content_blocks,
@@ -102,6 +107,7 @@ from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
     OutputMode,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -236,7 +242,7 @@ class QueryLoopRunner:
         model_failure: str | None = None
         last_threshold: tuple[AggregateCall, str] | None = None
         last_query_frame: dict[str, Any] | None = None
-        cached_model_config: tuple[str, str, str, OutputMode] | None = None
+        cached_model_config: tuple[str, str, str, OutputMode, bool] | None = None
         draft_mutations_used = 0
         last_draft_task_public_id: str | None = None
         last_draft_discarded = False
@@ -769,9 +775,10 @@ class QueryLoopRunner:
                     query_frame=last_query_frame,
                 )
             if model_failure is not None:
+                presentation = loop_failure_presentation(root_failure_code(model_failure))
                 return self._closing(
                     kind="error",
-                    text="助手暂时没有响应，已查到的结果保留，可以重新试试。",
+                    text=presentation.message,
                     results=results,
                     process_steps=process_steps,
                     trace=trace,
@@ -831,10 +838,10 @@ class QueryLoopRunner:
         team_id: int,
         static_prompt: str,
         step_history: list[dict[str, object]],
-        model_config: tuple[str, str, str, OutputMode] | None,
+        model_config: tuple[str, str, str, OutputMode, bool] | None,
         timeout_seconds: float,
         step_record: LoopTraceStep,
-    ) -> tuple[LoopNomination | None, str | None, tuple[str, str, str, OutputMode] | None]:
+    ) -> tuple[LoopNomination | None, str | None, tuple[str, str, str, OutputMode, bool] | None]:
         """One nomination call, recorded on the step it nominates; caches credentials across steps in the turn."""
 
         started = monotonic()
@@ -845,9 +852,10 @@ class QueryLoopRunner:
             if model_config is None:
                 host, key, model = team_model_credentials(db, team_id)
                 output_mode = team_output_mode(db, team_id)
-                model_config = (host, key, model, output_mode)
+                disable_thinking = team_disable_thinking(db, team_id)
+                model_config = (host, key, model, output_mode, disable_thinking)
             else:
-                host, key, model, output_mode = model_config
+                host, key, model, output_mode, disable_thinking = model_config
             extra_messages = build_step_messages(step_history) or None
             root = await self.transport.ainvoke_structured(
                 api_host=host,
@@ -861,6 +869,7 @@ class QueryLoopRunner:
                 error_prefix="问答循环提名",
                 timeout_seconds=timeout_seconds,
                 output_mode=output_mode,
+                disable_thinking=disable_thinking,
                 stage="judge",
             )
         except AssistantLLMError as exc:
@@ -1361,11 +1370,37 @@ class QueryLoopRunner:
         query_frame: dict[str, Any] | None = None,
     ) -> LoopResult:
         blocks = _compose_results(results)
-        title = {
-            "stopped": "已停止",
-            "budget_exhausted": "查询未完成",
-            "error": "未能完成查询",
-        }[kind]
+        if kind == "error" and is_config_failure_code(model_failure):
+            failure = root_failure_code(model_failure)
+            presentation = root_failure_presentation(failure)
+            blocks.insert(
+                0,
+                compose_error(
+                    code=failure.value,
+                    title=presentation.title,
+                    message=presentation.message,
+                    retryable=False,
+                ),
+            )
+            return LoopResult(
+                kind=kind,
+                text=presentation.message,
+                blocks=blocks[:28],
+                process_steps=process_steps,
+                trace=trace,
+                suggested_actions=[],
+                loop_actions={"read_only": True, "model_failure": failure.value, "retryable": False},
+                query_frame=query_frame,
+                read_only=True,
+            )
+        if kind == "error" and model_failure is not None:
+            title = loop_failure_presentation(root_failure_code(model_failure)).title
+        else:
+            title = {
+                "stopped": "已停止",
+                "budget_exhausted": "查询未完成",
+                "error": "未能完成查询",
+            }[kind]
         if blocks:
             blocks.insert(0, compose_notice(text, title=title, tone="warning"))
         else:

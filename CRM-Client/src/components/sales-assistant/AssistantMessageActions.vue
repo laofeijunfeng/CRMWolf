@@ -4,9 +4,9 @@ import { computed } from 'vue'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { AgentUIEnvelope } from '@/schemas/agent-contracts'
+import { flattenAgentUIBlocks } from '@/schemas/agent-contracts/ui-blocks'
 import { copyToClipboard } from '@/utils/clipboard'
 import { composeAnswerMarkdown } from './answerCopy'
-
 /** The part of a chat entry the action row reads; the host's entry satisfies it structurally. */
 export interface AssistantMessageActionsEntry {
   ui?: AgentUIEnvelope | null | undefined
@@ -27,9 +27,15 @@ const emit = defineEmits<{
   'open-trace': []
 }>()
 
+const CONFIG_FAILURE_CODES = new Set(['CONFIGURATION_ERROR', 'AUTHENTICATION_ERROR', 'REQUEST_PROTOCOL_ERROR'])
 const reanswerActions = computed(() => props.entry.ui?.suggested_actions.filter((action) => action.type === 'reanswer') ?? [])
+const isConfigFailure = computed(() => (
+  reanswerActions.value.length === 0
+  && flattenAgentUIBlocks(props.entry.ui?.blocks ?? []).some(
+    (block) => block.type === 'error' && CONFIG_FAILURE_CODES.has(block.code)
+  )
+))
 const copyText = computed(() => composeAnswerMarkdown(props.entry.ui?.blocks ?? []))
-
 const copyAnswer = (): void => {
   void copyToClipboard(copyText.value, '回答')
 }
@@ -38,6 +44,7 @@ const copyAnswer = (): void => {
 <template>
   <div class="flex flex-wrap items-center gap-space-1" data-assistant-reanswer>
     <Button
+      v-if="!isConfigFailure"
       type="button"
       variant="ghost"
       size="sm"
@@ -47,6 +54,7 @@ const copyAnswer = (): void => {
       @click="emit('feedback', 'useful')"
     >有用</Button>
     <Button
+      v-if="!isConfigFailure"
       type="button"
       variant="ghost"
       size="sm"
@@ -77,6 +85,7 @@ const copyAnswer = (): void => {
       </DropdownMenuContent>
     </DropdownMenu>
     <Button
+      v-if="!isConfigFailure"
       type="button"
       variant="ghost"
       size="sm"

@@ -69,6 +69,7 @@ def _patch(monkeypatch):
 
     monkeypatch.setattr(mod, "team_model_credentials", lambda db, team_id: ("host", "key", "m1"))
     monkeypatch.setattr(mod, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(mod, "team_disable_thinking", lambda db, team_id: False)
 
 
 def test_create_signal_uses_segment_quote(monkeypatch):

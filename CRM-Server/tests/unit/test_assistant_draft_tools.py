@@ -547,6 +547,10 @@ async def test_loop_enforces_mutation_cap_and_readonly_inspect_stays_readonly(dr
         "app.services.assistant.loop.runner.team_output_mode",
         lambda db, team_id: "json_object",
     )
+    monkeypatch.setattr(
+        "app.services.assistant.loop.runner.team_disable_thinking",
+        lambda db, team_id: False,
+    )
 
     # 1. inspect_draft only -> read_only remains True, draft_task_public_id is None.
     inspect_runner = QueryLoopRunner(
@@ -678,6 +682,10 @@ async def test_conversation_service_projects_live_interaction_card_for_draft_too
     monkeypatch.setattr(
         "app.services.assistant.loop.runner.team_output_mode",
         lambda db, team_id: "json_object",
+    )
+    monkeypatch.setattr(
+        "app.services.assistant.loop.runner.team_disable_thinking",
+        lambda db, team_id: False,
     )
     runner = QueryLoopRunner(
         transport=_ScriptedTransport(  # type: ignore[arg-type]

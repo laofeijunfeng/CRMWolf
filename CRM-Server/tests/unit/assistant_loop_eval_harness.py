@@ -905,6 +905,7 @@ def _evaluation_patches(credentials: Credentials, output_mode: str = "json_objec
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(runner_module, "team_model_credentials", lambda db, team_id: credentials)
             patch.setattr(runner_module, "team_output_mode", lambda db, team_id: output_mode)
+            patch.setattr(runner_module, "team_disable_thinking", lambda db, team_id: False)
             patch.setattr("app.crud.permission.permission_crud.get_user_permissions", _granted_permissions)
             # A handed-off write is accepted, never executed: its turn would need the write pipeline's models.
             patch.setattr(conversation_module, "schedule_turn", lambda *args, **kwargs: None)

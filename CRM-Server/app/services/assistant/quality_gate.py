@@ -12,6 +12,7 @@ from app.services.assistant.failure_contract import attempt_budget_remaining
 from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -125,6 +126,7 @@ class QualityGate:
                 raise AssistantLLMError("活动正文结构无效") from exc
         host, key, name = team_model_credentials(db, team_id)
         output_mode = team_output_mode(db, team_id)
+        disable_thinking = team_disable_thinking(db, team_id)
         remaining = attempt_budget_remaining()
         base_timeout = _QUALITY_GATE_CALL_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
         call_timeout = base_timeout if remaining is None else min(base_timeout, remaining)
@@ -135,6 +137,7 @@ class QualityGate:
                 api_key=key,
                 model=name,
                 output_mode=output_mode,
+                disable_thinking=disable_thinking,
                 temperature=0.0,
                 system_prompt=quality_system_prompt(kind),
                 user_prompt=json.dumps(

@@ -47,6 +47,7 @@ from app.services.agent.ui.schemas import (
     MetricGroupBlock,
     NoticeBlock,
     OpenFollowUpDispositionCardItem,
+    OpenPageAction,
     PaginationBlock,
     ProcessBlock,
     ProcessItem,
@@ -74,6 +75,7 @@ from app.services.assistant.failure_contract import (
     QUALITY_GATE_FAILURE_MESSAGE,
     QUALITY_GATE_FAILURE_TITLE,
     ROOT_RETRYABLE_FAILURE_CODES,
+    is_config_failure_code,
     is_root_failure_code,
     root_failure_code,
     root_failure_presentation,
@@ -189,6 +191,7 @@ def finalize_assistant_ui(
     *,
     focused_task: AssistantTaskView | None,
     pending_choice: ConversationBoundary | None,
+    can_manage_ai_config: bool = False,
 ) -> None:
     """Attach UI envelopes, except for user text and host-only completion boundaries."""
 
@@ -220,6 +223,7 @@ def finalize_assistant_ui(
                 active_boundary=active_boundary,
                 submitted_kind=submitted_kind if same_task else None,
                 handled=handled.get(message.id),
+                can_manage_ai_config=can_manage_ai_config,
             )
         except (ValidationError, ValueError):
             message.ui = _last_resort_envelope(message, None)
@@ -631,11 +635,12 @@ def project_assistant_message(
     active_boundary: bool,
     submitted_kind: str | None = None,
     handled: HandledForm | None = None,
+    can_manage_ai_config: bool = False,
 ) -> AgentUIEnvelope | None:
     """Build Web-visible blocks, or leave a normal completion to the host."""
 
     if message.outcome == "failure" or message.error_code is not None:
-        return _project_failure(message)
+        return _project_failure(message, can_manage_ai_config=can_manage_ai_config)
     if _is_completion_only(message):
         return None
     try:
@@ -646,6 +651,7 @@ def project_assistant_message(
         return _project_message_blocks(
             message, result=result, active_waiting=active_waiting, active_boundary=active_boundary,
             submitted_kind=submitted_kind, handled=handled,
+            can_manage_ai_config=can_manage_ai_config,
         )
     except (ValidationError, ValueError):
         return _last_resort_envelope(message, result)
@@ -659,13 +665,14 @@ def _project_message_blocks(
     active_boundary: bool,
     submitted_kind: str | None,
     handled: HandledForm | None = None,
+    can_manage_ai_config: bool = False,
 ) -> AgentUIEnvelope:
     try:
         process = _process_block(message)
     except (ValidationError, ValueError):
         process = None  # The trace is decoration; a broken one is dropped alone.
     lead: tuple[AgentUIBlock, ...] = (process,) if process is not None else ()
-    query_projection = _query_ui_blocks(message)
+    query_projection = _query_ui_blocks(message, can_manage_ai_config=can_manage_ai_config)
     if query_projection is not None:
         projected_blocks: list[AgentUIBlock] = []
         if query_projection.context_block is not None:
@@ -697,10 +704,16 @@ def _project_message_blocks(
         if is_write_merge:
             # Merged read-then-write messages carry a write card, never read-only reanswer or follow-up questions.
             actions = tuple(action for action in actions if action.type not in {"reanswer", "ask_question"})
+        has_config_error = any(
+            isinstance(b, ErrorBlock) and is_config_failure_code(b.code)
+            for b in query_projection.display_blocks
+        )
+        envelope_state: Literal["final", "failed"] = "failed" if has_config_error else "final"
         return _envelope(
             message,
             tuple(projected_blocks),
             route=query_route,
+            state=envelope_state,
             actions=actions,
             result_set_id=query_projection.result_set_id,
             analysis_context_chips=query_projection.analysis_context_chips,
@@ -843,7 +856,36 @@ def _planned_display(message: ConversationMessage) -> tuple[CompositePart, ...] 
     return (lead, *parts[:27])
 
 
-def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
+def _ai_config_action() -> OpenPageAction:
+    return OpenPageAction(
+        type="open_page",
+        action_id="open_page:ai_config",
+        label="前往 AI 配置",
+        page="ai_config",
+    )
+
+
+def _project_config_error_block(block: ErrorBlock, *, can_manage_ai_config: bool) -> ErrorBlock:
+    if not is_config_failure_code(block.code):
+        return block
+    failure = root_failure_code(block.code)
+    presentation = root_failure_presentation(failure, can_manage_ai_config=can_manage_ai_config)
+    block_actions: list[AgentUIAction] = [_ai_config_action()] if can_manage_ai_config else []
+    return block.model_copy(
+        update={
+            "title": presentation.title,
+            "message": presentation.message,
+            "retryable": False,
+            "actions": block_actions,
+        }
+    )
+
+
+def _project_failure(
+    message: ConversationMessage,
+    *,
+    can_manage_ai_config: bool = False,
+) -> AgentUIEnvelope:
     code = message.error_code if message.error_code in _ASSISTANT_ERROR_CODES else "INTERNAL_ERROR"
     text = _plain(message.text) or _UNAVAILABLE
     if code == "UNKNOWN_COMMIT_RESULT":
@@ -856,6 +898,7 @@ def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
         )
         return _envelope(message, (notice,), route="WORKFLOW", state="final")
     actions: tuple[AgentUIAction, ...] = ()
+    block_actions: list[AgentUIAction] = []
     trace_id = _reply_entry_id(message.id)
     retryable = False
     title = _ERROR_TITLES.get(code, "遇到问题" if code == "INTERNAL_ERROR" else "这次没处理成")
@@ -863,12 +906,15 @@ def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
         from app.services.assistant.vision import VISION_UNSUPPORTED_MESSAGE
 
         failure = root_failure_code(code)
-        presentation = root_failure_presentation(failure)
-        title = "当前模型不支持图片识别" if text == VISION_UNSUPPORTED_MESSAGE else presentation.title
-        text = text if text == VISION_UNSUPPORTED_MESSAGE else presentation.message
+        presentation = root_failure_presentation(failure, can_manage_ai_config=can_manage_ai_config)
+        is_vision = text == VISION_UNSUPPORTED_MESSAGE
+        title = "当前模型不支持图片识别" if is_vision else presentation.title
+        text = text if is_vision else presentation.message
         retryable = message.retryable is True and failure in ROOT_RETRYABLE_FAILURE_CODES
         if retryable:
             actions = (RetryAction(type="retry", action_id=f"retry:{trace_id}", label="重试"),)
+        if can_manage_ai_config and is_config_failure_code(failure) and not is_vision:
+            block_actions = [_ai_config_action()]
     elif code in {"STRUCTURING_UNAVAILABLE", "QUALITY_GATE_UNAVAILABLE"}:
         title = "评估未完成" if code == "QUALITY_GATE_UNAVAILABLE" or "质量评估" in text else "整理未完成"
         retryable = message.retryable is True
@@ -877,10 +923,12 @@ def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
         # Turn-event organize/quality failures reuse the root codes but must not
         # offer the root entry retry or replace the saved-content sentence.
         failure = root_failure_code(code)
-        if code in {"REQUEST_PROTOCOL_ERROR", "AUTHENTICATION_ERROR"}:
-            presentation = root_failure_presentation(failure)
+        if is_config_failure_code(failure):
+            presentation = root_failure_presentation(failure, can_manage_ai_config=can_manage_ai_config)
             title = presentation.title
             text = presentation.message
+            if can_manage_ai_config:
+                block_actions = [_ai_config_action()]
         elif "质量评估" in text or text == QUALITY_GATE_FAILURE_MESSAGE:
             title = QUALITY_GATE_FAILURE_TITLE
         elif "活动类型判断" in text:
@@ -898,6 +946,7 @@ def _project_failure(message: ConversationMessage) -> AgentUIEnvelope:
         message=text,
         retryable=retryable,
         trace_id=trace_id,
+        actions=block_actions,
     )
     return _envelope(message, (error,), route="WORKFLOW", state="failed", actions=actions)
 
@@ -2256,7 +2305,11 @@ class _QueryUIProjection(NamedTuple):
     analysis_context_chips: list[AnalysisContextItem] | None
 
 
-def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
+def _query_ui_blocks(
+    message: ConversationMessage,
+    *,
+    can_manage_ai_config: bool = False,
+) -> _QueryUIProjection | None:
     payload = message.query_ui
     if not isinstance(payload, dict):
         return None
@@ -2312,6 +2365,8 @@ def _query_ui_blocks(message: ConversationMessage) -> _QueryUIProjection | None:
         if validated.id in seen_ids:
             continue
         seen_ids.add(validated.id)
+        if isinstance(validated, ErrorBlock):
+            validated = _project_config_error_block(validated, can_manage_ai_config=can_manage_ai_config)
         blocks.append(validated)
         if len(blocks) == 28:
             break

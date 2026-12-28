@@ -101,7 +101,11 @@ def classify_turn_error(exc: Exception) -> str:
     """Map one exception to the TRD §8 closed error-code taxonomy."""
 
     if isinstance(exc, AssistantLLMError):
-        if exc.code in {AssistantFailureCode.REQUEST_PROTOCOL_ERROR, AssistantFailureCode.AUTHENTICATION_ERROR}:
+        if exc.code in {
+            AssistantFailureCode.CONFIGURATION_ERROR,
+            AssistantFailureCode.REQUEST_PROTOCOL_ERROR,
+            AssistantFailureCode.AUTHENTICATION_ERROR,
+        }:
             return exc.code.value
         return "AI_UNAVAILABLE"
     if isinstance(exc, (AssistantStateConflict, TaskStateConflictError, InvalidTaskTransitionError)):
@@ -1493,6 +1497,7 @@ async def execute_turn(turn_id: int, *, factory: sessionmaker | None = None) -> 
                 message = (
                     root_failure_presentation(AssistantFailureCode(code)).message
                     if code in {
+                        AssistantFailureCode.CONFIGURATION_ERROR.value,
                         AssistantFailureCode.REQUEST_PROTOCOL_ERROR.value,
                         AssistantFailureCode.AUTHENTICATION_ERROR.value,
                     }

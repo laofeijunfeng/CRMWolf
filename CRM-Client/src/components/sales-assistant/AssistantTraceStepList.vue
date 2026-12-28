@@ -116,6 +116,22 @@ const stepView = (step: LoopTraceStep, index: number): TraceStepView => ({
 
 const stepViews = computed<TraceStepView[]>(() => props.steps.map(stepView))
 
+const MODEL_CALL_ERROR_LABELS: Readonly<Record<string, string>> = {
+  CONFIGURATION_ERROR: '助手服务未配置完成',
+  AUTHENTICATION_ERROR: '模型认证失败',
+  REQUEST_PROTOCOL_ERROR: '模型协议或参数不兼容',
+  UPSTREAM_TIMEOUT: '助手响应超时',
+  UPSTREAM_UNAVAILABLE: '助手暂时没有响应',
+  MODEL_OUTPUT_INVALID: '整理结果异常',
+  INTERNAL_ERROR: '处理失败',
+}
+
+const modelCallResultText = (result: 'success' | 'error', code: string | null): string => {
+  if (result !== 'error') return '成功'
+  if (code === null || code === '') return '失败'
+  return `失败：${MODEL_CALL_ERROR_LABELS[code] ?? code}`
+}
+
 /** Every model call of the attempt in step order; a call's step is the step that holds it. */
 const modelCalls = computed<TraceModelCallView[]>(() => props.steps.flatMap((step, stepIndex) => (
   step.model_calls.map((call, callIndex): TraceModelCallView => ({
@@ -123,7 +139,7 @@ const modelCalls = computed<TraceModelCallView[]>(() => props.steps.flatMap((ste
     step: step.step,
     model: call.model === '' ? '-' : call.model,
     elapsed: formatElapsed(call.duration_ms),
-    result: call.result === 'error' ? (call.code === null || call.code === '' ? '失败' : `失败：${call.code}`) : '成功',
+    result: modelCallResultText(call.result, call.code),
     failed: call.result === 'error',
   }))
 )))

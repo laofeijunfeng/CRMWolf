@@ -35,6 +35,14 @@ _ROOT_FAILURE_CODES = frozenset(
     }
 )
 
+CONFIG_FAILURE_CODES = frozenset(
+    {
+        AssistantFailureCode.CONFIGURATION_ERROR,
+        AssistantFailureCode.AUTHENTICATION_ERROR,
+        AssistantFailureCode.REQUEST_PROTOCOL_ERROR,
+    }
+)
+
 
 ROOT_RETRYABLE_FAILURE_CODES = frozenset(
     {
@@ -55,28 +63,28 @@ class RootFailurePresentation(NamedTuple):
 
 _PRESENTATIONS: dict[AssistantFailureCode, RootFailurePresentation] = {
     AssistantFailureCode.CONFIGURATION_ERROR: RootFailurePresentation(
-        "助手暂不可用",
-        "助手服务未配置完成，本次未写入 CRM，请联系管理员。",
+        "助手服务未配置完成",
+        "请团队管理员先到「设置 → AI 配置」填写模型地址、名称与密钥。本次未写入 CRM。",
     ),
     AssistantFailureCode.REQUEST_PROTOCOL_ERROR: RootFailurePresentation(
-        "助手暂不可用",
-        "助手服务配置异常，本次未写入 CRM，请联系管理员。",
+        "模型协议或参数不兼容",
+        "当前团队配置的模型接口不接受助手请求格式，请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。",
     ),
     AssistantFailureCode.AUTHENTICATION_ERROR: RootFailurePresentation(
-        "助手暂不可用",
-        "助手服务认证异常，本次未写入 CRM，请联系管理员。",
+        "模型认证失败",
+        "当前配置的 API Key 无效或无权访问该模型，请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。",
     ),
     AssistantFailureCode.UPSTREAM_UNAVAILABLE: RootFailurePresentation(
-        "助手暂时无响应",
-        "助手服务暂时不可达，本次未写入 CRM，请稍后重试。",
+        "助手暂时没有响应",
+        "模型服务暂时不可达，本次未写入 CRM，请稍后重试。",
     ),
     AssistantFailureCode.UPSTREAM_TIMEOUT: RootFailurePresentation(
-        "处理超时",
-        "助手响应超时，本次未写入 CRM，请稍后重试。",
+        "助手响应超时",
+        "模型服务暂时响应超时，本次未写入 CRM，请稍后重试。",
     ),
     AssistantFailureCode.MODEL_OUTPUT_INVALID: RootFailurePresentation(
-        "整理失败",
-        "整理结果异常，本次未写入 CRM，请重试。",
+        "整理结果异常",
+        "模型返回结果格式异常，原始内容已保留，本次未写入 CRM，请重试。",
     ),
     AssistantFailureCode.STRUCTURING_UNAVAILABLE: RootFailurePresentation(
         "整理未完成",
@@ -92,6 +100,45 @@ _PRESENTATIONS: dict[AssistantFailureCode, RootFailurePresentation] = {
     ),
 }
 
+_ADMIN_PRESENTATIONS: dict[AssistantFailureCode, RootFailurePresentation] = {
+    AssistantFailureCode.CONFIGURATION_ERROR: RootFailurePresentation(
+        "助手服务未配置完成",
+        "请前往「设置 → AI 配置」填写模型地址、名称与密钥。本次未写入 CRM。",
+    ),
+    AssistantFailureCode.REQUEST_PROTOCOL_ERROR: RootFailurePresentation(
+        "模型协议或参数不兼容",
+        "当前团队配置的模型接口不接受助手请求格式，请前往「设置 → AI 配置」重新验证或更换兼容模型。本次未写入 CRM。",
+    ),
+    AssistantFailureCode.AUTHENTICATION_ERROR: RootFailurePresentation(
+        "模型认证失败",
+        "当前配置的 API Key 无效或无权访问该模型，请前往「设置 → AI 配置」检查密钥与模型访问权限。本次未写入 CRM。",
+    ),
+}
+
+_LOOP_PRESENTATIONS: dict[AssistantFailureCode, RootFailurePresentation] = {
+    AssistantFailureCode.UPSTREAM_TIMEOUT: RootFailurePresentation(
+        "助手响应超时",
+        "模型服务暂时响应超时，已查到的结果保留，可以重新试试。本次未写入 CRM。",
+    ),
+    AssistantFailureCode.UPSTREAM_UNAVAILABLE: RootFailurePresentation(
+        "助手暂时没有响应",
+        "模型服务暂时不可达，已查到的结果保留，可以重新试试。本次未写入 CRM。",
+    ),
+    AssistantFailureCode.MODEL_OUTPUT_INVALID: RootFailurePresentation(
+        "整理结果异常",
+        "模型返回结果格式异常，原始内容与已查到的结果已保留，可以重新试试。本次未写入 CRM。",
+    ),
+    AssistantFailureCode.INTERNAL_ERROR: RootFailurePresentation(
+        "未能完成查询",
+        "处理时遇到异常，可以重新试试。",
+    ),
+}
+
+
+def is_config_failure_code(value: object) -> bool:
+    if isinstance(value, AssistantFailureCode):
+        return value in CONFIG_FAILURE_CODES
+    return isinstance(value, str) and value in {item.value for item in CONFIG_FAILURE_CODES}
 
 def is_root_failure_code(value: object) -> bool:
     return isinstance(value, str) and value in {item.value for item in _ROOT_FAILURE_CODES}
@@ -105,9 +152,24 @@ def root_failure_code(value: object) -> AssistantFailureCode:
     return AssistantFailureCode.INTERNAL_ERROR
 
 
-def root_failure_presentation(code: AssistantFailureCode) -> RootFailurePresentation:
+def root_failure_presentation(
+    code: AssistantFailureCode,
+    *,
+    can_manage_ai_config: bool = False,
+) -> RootFailurePresentation:
+    if can_manage_ai_config and code in _ADMIN_PRESENTATIONS:
+        return _ADMIN_PRESENTATIONS[code]
     return _PRESENTATIONS[code]
 
+
+def loop_failure_presentation(
+    code: AssistantFailureCode,
+    *,
+    can_manage_ai_config: bool = False,
+) -> RootFailurePresentation:
+    if code in _LOOP_PRESENTATIONS:
+        return _LOOP_PRESENTATIONS[code]
+    return root_failure_presentation(code, can_manage_ai_config=can_manage_ai_config)
 
 def root_failure_retryable(code: AssistantFailureCode) -> bool:
     return code in ROOT_RETRYABLE_FAILURE_CODES

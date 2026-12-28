@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 StructuredOutputMode = Literal["json_object", "json_schema"]
+ThinkingPolicy = Literal["compatible", "disable_thinking"]
 AssistantVerificationStage = Literal[
     "CONFIGURATION", "LOOP_NOMINATION", "MEETING_STREAM", "QUALITY_STREAM", "SAVE_VERIFICATION", "COMPLETE",
 ]
@@ -17,7 +18,7 @@ AssistantVerificationCode = Literal[
 
 class AIConfigCreate(BaseModel):
     api_host: str = Field(..., min_length=1, max_length=255)
-    api_key: str = Field(..., max_length=255, description="更新时空值保持现有密钥；新建时必须提供")
+    api_key: str = Field(..., max_length=255, description="更新时空值保持现有密钥; 新建时必须提供")
     model_name: str = Field(..., min_length=1, max_length=100)
     structured_output_mode: StructuredOutputMode = "json_object"
 
@@ -31,6 +32,7 @@ class AIConfigResponse(BaseModel):
     max_tokens: int
     updated_at: datetime | None = None
     structured_output_mode: StructuredOutputMode = "json_object"
+    thinking_policy: ThinkingPolicy = "compatible"
     assistant_verification_state: Literal["UNVERIFIED", "VERIFIED"] = "UNVERIFIED"
     assistant_verified_at: datetime | None = None
 
@@ -54,6 +56,7 @@ class AssistantCapabilityResponse(BaseModel):
     code: AssistantVerificationCode | None = None
     message: str
     output_mode: StructuredOutputMode | None = None
+    thinking_policy: ThinkingPolicy | None = None
     verified_at: datetime | None = None
 
 

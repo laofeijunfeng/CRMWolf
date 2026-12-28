@@ -38,6 +38,7 @@ from app.services.assistant.failure_contract import AssistantFailureCode
 from app.services.assistant.model_transport import (
     AssistantLLMError,
     AssistantModelTransport,
+    team_disable_thinking,
     team_model_credentials,
     team_output_mode,
 )
@@ -836,13 +837,16 @@ def normalize_and_validate_widget_config(
 
 def _friendly_llm_error(exc: AssistantLLMError) -> str:
     if exc.code is AssistantFailureCode.CONFIGURATION_ERROR:
-        return "当前团队尚未配置可用的 AI 模型，请先在设置中配置后再试，或直接从下方模板选择。"
+        return "当前团队尚未配置可用的 AI 模型，请先在「设置 → AI 配置」中配置后再试，或直接从下方模板选择。"
+    if exc.code is AssistantFailureCode.AUTHENTICATION_ERROR:
+        return "当前团队配置的 AI 密钥无效或无权访问该模型，请联系管理员检查「设置 → AI 配置」，或直接从下方模板选择。"
+    if exc.code is AssistantFailureCode.REQUEST_PROTOCOL_ERROR:
+        return "当前团队配置的模型接口暂不兼容图表生成请求，请联系管理员检查「设置 → AI 配置」，或直接从下方模板选择。"
     if exc.code is AssistantFailureCode.UPSTREAM_TIMEOUT:
         return "AI 生成图表超时，请稍后重试，或先从下方模板选择后微调。"
     if exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID:
         return "未能把这句话准确翻译为标准图表配置，请换一种更具体的说法，或先选一个相近模板。"
     return "AI 服务暂时不可用，请稍后重试，或直接从下方模板创建图表。"
-
 
 async def generate_dashboard_chart_from_prompt(
     db: Session,
@@ -878,6 +882,7 @@ async def generate_dashboard_chart_from_prompt(
     try:
         host, key, model = team_model_credentials(db, team_id)
         output_mode = team_output_mode(db, team_id)
+        disable_thinking = team_disable_thinking(db, team_id)
         draft = await runtime.ainvoke_structured(
             api_host=host,
             api_key=key,
@@ -889,6 +894,7 @@ async def generate_dashboard_chart_from_prompt(
             error_prefix="看板 AI 生成图表",
             timeout_seconds=_AI_GENERATE_TIMEOUT_SECONDS,
             output_mode=output_mode,
+            disable_thinking=disable_thinking,
             stage="route",
         )
     except AssistantLLMError as exc:

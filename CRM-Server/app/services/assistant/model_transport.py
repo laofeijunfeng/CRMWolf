@@ -90,16 +90,29 @@ def _model_stage(stage: str | None, error_prefix: str) -> str:
     return label if label in {"capability", "edit"} or is_stage_name(label) else "other"
 
 
-def _record_model_call(*, stage: str, duration_ms: int, attempt: int, result: str) -> None:
+def _record_model_call(
+    *,
+    stage: str,
+    duration_ms: int,
+    attempt: int,
+    result: str,
+    disable_thinking: bool = False,
+) -> None:
     """One durable record per attempt; P50/P95 are aggregated from logs across workers."""
 
-    fields = {"stage": stage, "duration_ms": duration_ms, "attempt": attempt, "result": result}
+    fields = {
+        "stage": stage,
+        "duration_ms": duration_ms,
+        "attempt": attempt,
+        "result": result,
+        "disable_thinking": disable_thinking,
+    }
     logger.info(
-        "assistant_model_call stage=%(stage)s duration_ms=%(duration_ms)s attempt=%(attempt)s result=%(result)s",
+        "assistant_model_call stage=%(stage)s duration_ms=%(duration_ms)s attempt=%(attempt)s "
+        "result=%(result)s disable_thinking=%(disable_thinking)s",
         fields,
         extra={"extra_fields": fields},
     )
-
 
 class AssistantLLMError(RuntimeError):
     """Public message plus bounded diagnostics, never raw upstream business content."""
@@ -136,8 +149,8 @@ class AssistantModelTransport:
                                  timeout_seconds: float | None = None, stream: bool = False,
                                  retry_timeouts: bool = False,
                                  output_mode: OutputMode = "json_object", stage: str | None = None,
-                                 extra_messages: Sequence[dict[str, str]] | None = None) -> ResultT:
-        """Use the turn's remainder, capped by an explicit call limit when supplied."""
+                                 extra_messages: Sequence[dict[str, str]] | None = None,
+                                 disable_thinking: bool = False) -> ResultT:
         started = monotonic()
         turn_remaining = attempt_budget_remaining()
         limit = timeout_seconds
@@ -153,7 +166,8 @@ class AssistantModelTransport:
             raise AssistantLLMError(f"{error_prefix}：结构化协议无效", code=AssistantFailureCode.REQUEST_PROTOCOL_ERROR)
         payload = _request_payload(model=model, temperature=temperature, system_prompt=system_prompt,
                                    user_prompt=user_prompt, response_model=response_model,
-                                   stream=stream, output_mode=output_mode, extra_messages=extra_messages)
+                                   stream=stream, output_mode=output_mode, extra_messages=extra_messages,
+                                   disable_thinking=disable_thinking)
         for attempt in range(1, 3):
             attempt_started = monotonic()
             remaining = deadline - attempt_started
@@ -182,16 +196,20 @@ class AssistantModelTransport:
                     raise
                 finally:
                     _record_model_call(stage=model_stage, duration_ms=round((monotonic() - attempt_started) * 1000),
-                                       attempt=attempt, result=outcome)
+                                       attempt=attempt, result=outcome, disable_thinking=disable_thinking)
             except AssistantLLMError as exc:
-                logger.warning("assistant_model_failure stage=%s mode=%s stream=%s attempt=%s code=%s "
-                               "status=%s request_id=%s provider_type=%s provider_param=%s",
-                               model_stage, output_mode, stream, attempt, exc.code.value,
+                logger.warning("assistant_model_failure stage=%s mode=%s stream=%s disable_thinking=%s attempt=%s "
+                               "code=%s status=%s request_id=%s provider_type=%s provider_param=%s",
+                               model_stage, output_mode, stream, disable_thinking, attempt, exc.code.value,
                                exc.provider_status, exc.provider_request_id, exc.provider_error_type,
                                exc.provider_error_param)
                 if attempt == 2:
                     raise
-                if exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID and _is_bounded_correction(exc):
+                if (
+                    exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID
+                    and _is_bounded_correction(exc)
+                    and isinstance(exc.cause, ValidationError)
+                ):
                     validation_errors = exc.cause.errors(
                         include_input=False, include_context=True, include_url=False
                     )[:12]
@@ -266,8 +284,8 @@ class AssistantModelTransport:
         timeout_seconds: float | None = None,
         output_mode: OutputMode = "json_object",
         stage: str | None = None,
+        disable_thinking: bool = False,
     ) -> tuple[ResultT, TokenUsage]:
-        """Non-streaming structured call returning parsed model and provider token usage."""
         started = monotonic()
         limit = timeout_seconds if timeout_seconds is not None else _DEFAULT_CALL_TIMEOUT_SECONDS
         deadline = started + limit
@@ -284,6 +302,7 @@ class AssistantModelTransport:
             response_model=response_model,
             stream=False,
             output_mode=output_mode,
+            disable_thinking=disable_thinking,
         )
         for attempt in range(1, 3):
             attempt_started = monotonic()
@@ -339,11 +358,16 @@ class AssistantModelTransport:
                         duration_ms=round((monotonic() - attempt_started) * 1000),
                         attempt=attempt,
                         result=outcome,
+                        disable_thinking=disable_thinking,
                     )
             except AssistantLLMError as exc:
                 if attempt == 2:
                     raise
-                if exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID and _is_bounded_correction(exc):
+                if (
+                    exc.code is AssistantFailureCode.MODEL_OUTPUT_INVALID
+                    and _is_bounded_correction(exc)
+                    and isinstance(exc.cause, ValidationError)
+                ):
                     validation_errors = exc.cause.errors(
                         include_input=False, include_context=False, include_url=False
                     )[:12]
@@ -524,18 +548,45 @@ def team_model_credentials(db: Any, team_id: int) -> tuple[str, str, str]:  # no
     except (InvalidToken, ValueError, TypeError) as exc:
         raise AssistantLLMError("AI 配置无效", code=AssistantFailureCode.CONFIGURATION_ERROR, cause=exc) from exc
     host, model_name = config.api_host, config.model_name
-    if not all(isinstance(item, str) and item for item in (api_key, host, model_name)):
+    if not (
+        isinstance(api_key, str) and api_key
+        and isinstance(host, str) and host
+        and isinstance(model_name, str) and model_name
+    ):
         raise AssistantLLMError("AI 配置不完整", code=AssistantFailureCode.CONFIGURATION_ERROR)
     return host, api_key, model_name
 
 
 def team_output_mode(db: Any, team_id: int) -> OutputMode:  # noqa: ANN401
-    config = ai_config_crud.get_config(db, team_id)
-    mode = getattr(config, "structured_output_mode", "json_object")
-    if mode not in {"json_object", "json_schema"}:
-        raise AssistantLLMError("结构化协议配置无效", code=AssistantFailureCode.CONFIGURATION_ERROR)
-    return mode
+    """Always use json_object so upgraded legacy json_schema rows never break open-map contracts."""
+    del db, team_id
+    return "json_object"
 
+
+def team_disable_thinking(db: Any, team_id: int) -> bool:  # noqa: ANN401
+    """Return True only when env allows it and this team's current credentials passed disable_thinking verification."""
+    from app.core.config import get_settings
+    from app.models.ai_config import AIConfig
+
+    if not (get_settings().ASSISTANT_MODEL_REASONING_EFFORT or "").strip():
+        return False
+    config = ai_config_crud.get_config(db, team_id)
+    if config is None or getattr(config, "thinking_policy", "compatible") != "disable_thinking":
+        return False
+    if not getattr(config, "assistant_verified_at", None) or not getattr(
+        config, "assistant_verified_fingerprint", None
+    ):
+        return False
+    try:
+        api_key = ai_config_crud.get_decrypted_api_key(db, team_id)
+    except (InvalidToken, ValueError, TypeError):
+        return False
+    if not isinstance(api_key, str) or not api_key:
+        return False
+    expected = AIConfig.capability_fingerprint(
+        config.api_host, api_key, config.model_name, "json_object", "disable_thinking",
+    )
+    return config.assistant_verified_fingerprint == expected
 
 def _strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Adapt typed object schemas to strict provider syntax, never erase open-map semantics."""
@@ -566,7 +617,8 @@ def _strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def _request_payload(*, model: str, temperature: float, system_prompt: str, user_prompt: str,
                      response_model: type[BaseModel], stream: bool,
                      output_mode: OutputMode = "json_object",
-                     extra_messages: Sequence[dict[str, str]] | None = None) -> dict[str, Any]:
+                     extra_messages: Sequence[dict[str, str]] | None = None,
+                     disable_thinking: bool = False) -> dict[str, Any]:
     schema = response_model.model_json_schema()
     system_content = (
         system_prompt
@@ -590,11 +642,13 @@ def _request_payload(*, model: str, temperature: float, system_prompt: str, user
             "name": response_model.__name__, "strict": True, "schema": _strict_json_schema(schema),
         }} if output_mode == "json_schema" else {"type": "json_object"},
     }
-    # nomination); the switch is configurable so providers that reject the field can leave it empty.
-    from app.core.config import get_settings
-    reasoning_effort = (get_settings().ASSISTANT_MODEL_REASONING_EFFORT or "").strip()
-    if reasoning_effort:
-        payload["reasoning_effort"] = reasoning_effort
+    # Only inject reasoning_effort when explicitly enabled for a team whose verified model accepts it.
+    if disable_thinking:
+        from app.core.config import get_settings
+
+        reasoning_effort = (get_settings().ASSISTANT_MODEL_REASONING_EFFORT or "").strip()
+        if reasoning_effort:
+            payload["reasoning_effort"] = reasoning_effort
     return payload
 
 
@@ -678,6 +732,8 @@ def _stream_piece(line: str) -> str:
     choice = choices[0]
     for key in ("delta", "message"):
         part = choice.get(key)
-        if isinstance(part, dict) and isinstance(part.get("content"), str):
-            return part["content"]
+        if isinstance(part, dict):
+            content = part.get("content")
+            if isinstance(content, str):
+                return content
     return ""

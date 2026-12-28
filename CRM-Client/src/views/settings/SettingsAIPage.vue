@@ -6,7 +6,7 @@ import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 import { toast } from 'vue-sonner'
 import { AlertCircle, Check } from 'lucide-vue-next'
-import { FieldHelpTip, InputField, RefreshProgressBar, SelectField } from '@/components/crmwolf'
+import { FieldHelpTip, InputField, RefreshProgressBar, SelectField, StatusBadge } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card'
@@ -14,7 +14,14 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import { handleApiError } from '@/utils/errorHandler'
 import { aiConfigApi } from '@/api/aiConfig'
-import type { AIConfigResponse, SSEEvent, AssistantCapabilityResult, AssistantVerificationStage } from '@/api/aiConfig'
+import type {
+  AIConfigResponse,
+  SSEEvent,
+  AssistantCapabilityResult,
+  AssistantVerificationCode,
+  AssistantVerificationStage,
+  ThinkingPolicy,
+} from '@/api/aiConfig'
 import { useUserStore } from '@/stores/user'
 import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
@@ -30,7 +37,6 @@ import SettingsContent from '@/views/settings/SettingsContent.vue'
 usePageTitle()
 const headerStore = useHeaderStore()
 const isMobile = useMobileViewport()
-const STRUCTURED_OUTPUT_HELP = '能力验证优先检查严格协议，仅在服务明确不支持时检查 JSON 对象协议。'
 
 
 const userStore = useUserStore()
@@ -60,13 +66,61 @@ const verifyingAssistant = ref(false)
 const assistantResult = ref<AssistantCapabilityResult | null>(null)
 let configurationRevision = 0
 const savedForm = ref('')
-const formSnapshot = (): string => JSON.stringify([values.api_host, values.api_key, values.model_name, values.structured_output_mode])
+const formSnapshot = (): string => JSON.stringify([values.api_host, values.api_key, values.model_name])
 const hasUnsavedChanges = computed(() => formSnapshot() !== savedForm.value)
 const assistantReady = computed(() => !hasUnsavedChanges.value && configInfo.value?.assistant_verification_state === 'VERIFIED')
 const assistantStageLabels: Record<AssistantVerificationStage, string> = {
-  CONFIGURATION: '配置检查', LOOP_NOMINATION: '问答提名', MEETING_STREAM: '会议流式结构化',
+  CONFIGURATION: '配置检查',
+  LOOP_NOMINATION: '问答提名',
+  MEETING_STREAM: '会议流式结构化',
   QUALITY_STREAM: '质量流式评估',
-  SAVE_VERIFICATION: '保存验证结果', COMPLETE: '全部完成',
+  SAVE_VERIFICATION: '保存验证结果',
+  COMPLETE: '全部完成',
+}
+const assistantCodeLabels: Record<AssistantVerificationCode, string> = {
+  CONFIGURATION_ERROR: '服务未配置完成',
+  AUTHENTICATION_ERROR: '认证失败（不自动降级）',
+  REQUEST_PROTOCOL_ERROR: '协议或参数不兼容',
+  UPSTREAM_TIMEOUT: '响应超时',
+  UPSTREAM_UNAVAILABLE: '服务暂不可达',
+  MODEL_OUTPUT_INVALID: '输出格式异常',
+  INTERNAL_ERROR: '处理异常',
+  CONFIGURATION_CHANGED: '配置已变化',
+}
+const assistantFailureTitles: Record<AssistantVerificationCode, string> = {
+  CONFIGURATION_ERROR: '助手服务未配置完成，本次未写入 CRM',
+  AUTHENTICATION_ERROR: '模型认证失败，本次未写入 CRM',
+  REQUEST_PROTOCOL_ERROR: '模型协议或参数不兼容，本次未写入 CRM',
+  UPSTREAM_TIMEOUT: '助手响应超时，本次未写入 CRM',
+  UPSTREAM_UNAVAILABLE: '助手暂时没有响应，本次未写入 CRM',
+  MODEL_OUTPUT_INVALID: '整理结果异常，本次未写入 CRM',
+  INTERNAL_ERROR: '能力验证异常，本次未写入 CRM',
+  CONFIGURATION_CHANGED: '验证期间配置已变化，未保存验证结果',
+}
+const verificationBadge = computed<{ status: 'inactive' | 'success' | 'danger'; label: string }>(() => {
+  if (assistantReady.value) {
+    return { status: 'success', label: '已验证' }
+  }
+  if (!hasUnsavedChanges.value && assistantResult.value !== null && !assistantResult.value.success) {
+    return { status: 'danger', label: '未通过' }
+  }
+  return { status: 'inactive', label: '待验证' }
+})
+const thinkingPolicyDetail = (policy: ThinkingPolicy | null | undefined): string => (
+  policy === 'disable_thinking'
+    ? '已自动关闭思考以提速'
+    : '当前模型不支持关闭思考，已自动保持兼容模式'
+)
+const thinkingPolicySummary = computed<string>(() => {
+  if (!assistantReady.value) return '深度思考策略：默认兼容模式'
+  return `深度思考策略：${thinkingPolicyDetail(configInfo.value?.thinking_policy)}`
+})
+const assistantFailureTitle = (code: AssistantVerificationCode | null): string => (
+  code !== null ? assistantFailureTitles[code] : '销售助手能力验证未通过，本次未写入 CRM'
+)
+const formatVerifiedAt = (raw: string | null | undefined): string => {
+  if (raw === null || raw === undefined || raw === '') return ''
+  return raw.replace('T', ' ').slice(0, 16)
 }
 
 const hasAccess = computed(() => aiSettings !== undefined && canAccess(aiSettings))
@@ -83,14 +137,8 @@ const aiConfigSchema = toTypedSchema(
     ]),
     model_name: z.string()
       .min(1, '请输入模型名称'),
-    structured_output_mode: z.enum(['json_object', 'json_schema']),
   }),
 )
-
-const structuredOutputModeOptions = [
-  { value: 'json_object', label: 'JSON 对象（本地完整校验）' },
-  { value: 'json_schema', label: 'JSON Schema（严格协议）' },
-] as const
 
 const { handleSubmit, resetForm, values, meta } = useForm({
   validationSchema: aiConfigSchema,
@@ -98,7 +146,6 @@ const { handleSubmit, resetForm, values, meta } = useForm({
     api_host: '',
     api_key: '',
     model_name: '',
-    structured_output_mode: 'json_object' as const,
   },
 })
 
@@ -133,7 +180,6 @@ const handleProviderChange = (provider: string | number | bigint | Record<string
       api_host: defaults.api_host,
       api_key: values.api_key ?? '',
       model_name: defaults.model_name,
-      structured_output_mode: values.structured_output_mode ?? 'json_object',
     },
   })
 }
@@ -155,7 +201,6 @@ const fetchConfig = async (): Promise<void> => {
           api_host: response.data.api_host,
           api_key: '',
           model_name: response.data.model_name,
-          structured_output_mode: response.data.structured_output_mode,
         },
       })
     }
@@ -180,8 +225,8 @@ const onSubmit = handleSubmit(async (formValues) => {
       api_host: formValues.api_host,
       api_key: formValues.api_key,
       model_name: formValues.model_name,
-      structured_output_mode: formValues.structured_output_mode,
     })
+    assistantResult.value = null
     toast.success('AI 配置保存成功')
     await fetchConfig()
   } catch (error) {
@@ -250,7 +295,7 @@ const handleTest = async (): Promise<void> => {
   }
 }
 
-watch(() => [values.api_host, values.api_key, values.model_name, values.structured_output_mode], () => {
+watch(() => [values.api_host, values.api_key, values.model_name], () => {
   configurationRevision += 1
   testResult.value = null
   streamingContent.value = ''
@@ -258,11 +303,16 @@ watch(() => [values.api_host, values.api_key, values.model_name, values.structur
 }, { flush: 'sync' })
 
 const handleAssistantVerification = async (): Promise<void> => {
-  if (!configInfo.value || hasUnsavedChanges.value) return
+  if (verifyingAssistant.value || !configInfo.value || hasUnsavedChanges.value) return
   const revision = configurationRevision
   verifyingAssistant.value = true
   assistantResult.value = null
-  configInfo.value = { ...configInfo.value, assistant_verification_state: 'UNVERIFIED', assistant_verified_at: null }
+  configInfo.value = {
+    ...configInfo.value,
+    thinking_policy: 'compatible',
+    assistant_verification_state: 'UNVERIFIED',
+    assistant_verified_at: null,
+  }
   try {
     const result = await aiConfigApi.testAssistantCapability()
     if (revision !== configurationRevision) return
@@ -270,10 +320,13 @@ const handleAssistantVerification = async (): Promise<void> => {
     if (revision !== configurationRevision) return
     configInfo.value = config.data
     if (config.data) {
-      resetForm({ values: {
-        api_host: config.data.api_host, api_key: '', model_name: config.data.model_name,
-        structured_output_mode: config.data.structured_output_mode,
-      } })
+      resetForm({
+        values: {
+          api_host: config.data.api_host,
+          api_key: '',
+          model_name: config.data.model_name,
+        },
+      })
       savedForm.value = formSnapshot()
     }
     assistantResult.value = result
@@ -340,7 +393,7 @@ watch(hasAccess, (ok) => {
         <Card>
           <CardHeader>
             <CardTitle>服务配置</CardTitle>
-            <CardDescription class="sm:hidden">配置 AI 供应商的接口地址和密钥</CardDescription>
+            <CardDescription>供销售助手、自动化与数据看板 AI 配图共用</CardDescription>
           </CardHeader>
           <CardContent>
             <div class="settings-form-grid">
@@ -398,58 +451,64 @@ watch(hasAccess, (ok) => {
                   @blur="handleBlur"
                 />
               </Field>
-              <Field v-slot="{ value, handleChange, errorMessage }" name="structured_output_mode">
-                <SelectField
-                  id="ai-structured-output-mode"
-                  class="settings-form-grid-full"
-                  label="结构化输出协议"
-                  :model-value="value as string"
-                  :options="structuredOutputModeOptions"
-                  trigger-class="min-h-11"
-                  :helper-text="isMobile ? STRUCTURED_OUTPUT_HELP : ''"
-                  :error="errorMessage ?? ''"
-                  @update:model-value="handleChange"
-                >
-                  <template v-if="!isMobile" #label-action>
-                    <FieldHelpTip label="结构化输出协议说明">{{ STRUCTURED_OUTPUT_HELP }}</FieldHelpTip>
-                  </template>
-                </SelectField>
-              </Field>
             </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <div class="flex items-center gap-1">
-              <CardTitle>销售助手能力验证</CardTitle>
-              <FieldHelpTip v-if="!isMobile" label="销售助手能力验证说明">使用固定无害样例验证，不会写入 CRM</FieldHelpTip>
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1">
+                <CardTitle>销售助手能力验证</CardTitle>
+                <FieldHelpTip v-if="!isMobile" label="销售助手能力验证说明">使用固定无害样例验证问答提名、时间读取、会议整理与质量评估，并自动探测是否支持关闭深度思考；不会写入 CRM。</FieldHelpTip>
+              </div>
+              <StatusBadge
+                type="generic"
+                :status="verificationBadge.status"
+                :label="verificationBadge.label"
+                data-assistant-verification-badge
+              />
             </div>
-            <CardDescription class="sm:hidden">使用固定无害样例验证问答提名、完整会议流式输出与质量评估；不会写入 CRM。</CardDescription>
+            <CardDescription class="sm:hidden">使用固定无害样例验证问答提名、完整会议流式输出与质量评估，自动探测关闭思考策略；不会写入 CRM。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="text-sm" aria-live="polite">
-              <p>{{ assistantReady ? '当前已保存配置：销售助手能力已验证' : '当前配置尚未通过销售助手能力验证' }}</p>
-              <p v-if="configInfo" class="mt-1 text-xs text-muted-foreground">
-                当前协议：{{ configInfo.structured_output_mode }}
-                <span v-if="assistantReady && configInfo.assistant_verified_at"> · 验证时间：{{ configInfo.assistant_verified_at }}</span>
+              <p class="font-medium text-foreground">{{ assistantReady ? '当前已保存配置：销售助手能力已验证' : '当前配置尚未通过销售助手能力验证' }}</p>
+              <p v-if="configInfo" class="mt-1 text-xs text-muted-foreground" data-assistant-thinking-policy>
+                {{ thinkingPolicySummary }}
+                <span v-if="assistantReady && configInfo.assistant_verified_at"> · 验证时间：{{ formatVerifiedAt(configInfo.assistant_verified_at) }}</span>
               </p>
               <p v-if="hasUnsavedChanges" class="mt-1 text-xs text-muted-foreground">配置已修改，请先保存，再验证已保存配置。</p>
             </div>
-            <div class="flex justify-end">
-              <Button type="button" class="min-h-11" :loading="verifyingAssistant" :disabled="!configInfo || hasUnsavedChanges || saving || testing" @click="handleAssistantVerification">
-                验证销售助手能力
-              </Button>
-            </div>
-            <div v-if="assistantResult" role="status" aria-live="polite">
-              <Alert :variant="assistantResult.success ? 'default' : 'destructive'">
+            <div v-if="assistantResult" role="status" aria-live="polite" data-assistant-verification-result>
+              <Alert
+                :variant="assistantResult.success ? 'default' : 'destructive'"
+                :class="assistantResult.success ? 'tone-surface' : ''"
+                :data-tone="assistantResult.success ? 'success' : undefined"
+              >
                 <Check v-if="assistantResult.success" class="size-4" />
                 <AlertCircle v-else class="size-4" />
                 <AlertDescription>
-                  <p>{{ assistantResult.message }}</p>
-                  <p class="mt-1 text-xs">阶段：{{ assistantStageLabels[assistantResult.stage] }}<span v-if="assistantResult.code"> · {{ assistantResult.code }}</span><span v-if="assistantResult.output_mode"> · {{ assistantResult.output_mode }}</span></p>
+                  <p class="font-medium">{{ assistantResult.success ? '销售助手能力验证通过' : assistantFailureTitle(assistantResult.code) }}</p>
+                  <p class="mt-1">{{ assistantResult.message }}</p>
+                  <p class="mt-1 text-xs text-muted-foreground">
+                    阶段：{{ assistantStageLabels[assistantResult.stage] }}
+                    <span v-if="assistantResult.success"> · 深度思考策略：{{ thinkingPolicyDetail(assistantResult.thinking_policy) }}</span>
+                    <span v-else-if="assistantResult.code"> · 原因：{{ assistantCodeLabels[assistantResult.code] }}</span>
+                  </p>
                 </AlertDescription>
               </Alert>
+            </div>
+            <div class="flex justify-end">
+              <Button
+                type="button"
+                class="min-h-11"
+                :loading="verifyingAssistant"
+                :disabled="!configInfo || hasUnsavedChanges || saving || testing || verifyingAssistant"
+                @click="handleAssistantVerification"
+              >
+                验证销售助手能力
+              </Button>
             </div>
           </CardContent>
         </Card>
@@ -457,9 +516,9 @@ watch(hasAccess, (ok) => {
           <CardHeader>
             <div class="flex items-center gap-1">
               <CardTitle>连接测试</CardTitle>
-              <FieldHelpTip v-if="!isMobile" label="连接测试说明">仅测连通性，不代表销售助手已就绪</FieldHelpTip>
+              <FieldHelpTip v-if="!isMobile" label="连接测试说明">仅测接口连通性，不代表销售助手能力已就绪</FieldHelpTip>
             </div>
-            <CardDescription class="sm:hidden">普通连接成功只代表服务可连接，不代表销售助手已就绪。</CardDescription>
+            <CardDescription>仅测接口连通性，不代表销售助手能力已就绪</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <InputField
@@ -494,7 +553,8 @@ watch(hasAccess, (ok) => {
           </CardContent>
         </Card>
 
-        <div class="settings-form-actions">
+        <div class="settings-form-actions flex flex-wrap items-center justify-between gap-3">
+          <p class="m-0 text-xs text-muted-foreground">修改供应商、接口地址、模型名称或密钥后，需先点「保存配置」再重新验证。</p>
           <Button type="submit" class="min-h-11" :loading="saving" :disabled="verifyingAssistant || testing">保存配置</Button>
         </div>
       </form>

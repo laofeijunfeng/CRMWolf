@@ -266,12 +266,12 @@ async def test_model_error_fails_closed_and_releases_conversation(db):
     assert response.conversation.pending_choice is None
     assert response.conversation.has_pending_request is False
     message = response.conversation.messages[-1]
-    assert message.text == "助手响应超时，本次未写入 CRM，请稍后重试。"
+    assert message.text == "模型服务暂时响应超时，本次未写入 CRM，请稍后重试。"
     assert message.ui is not None
     error = message.ui.blocks[0]
     assert error.type == "error"
     assert error.code == "UPSTREAM_TIMEOUT"
-    assert error.title == "处理超时"
+    assert error.title == "助手响应超时"
     assert error.retryable is True
     assert error.trace_id is not None
     assert message.ui.suggested_actions[0].action_id == f"retry:{error.trace_id}"
@@ -1142,7 +1142,7 @@ async def test_root_configuration_failure_has_no_retry_and_hides_provider_text(d
     state = service.open(db, team_id=1, user_id=2)
     response = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
     message = response.conversation.messages[-1]
-    assert message.text == "助手服务未配置完成，本次未写入 CRM，请联系管理员。"
+    assert message.text == "请团队管理员先到「设置 → AI 配置」填写模型地址、名称与密钥。本次未写入 CRM。"
     assert message.ui is not None
     assert message.ui.blocks[0].retryable is False
     assert message.ui.suggested_actions == []
@@ -1274,8 +1274,82 @@ async def test_root_retry_failure_updates_the_original_entry(db):
     assert entry.error_code == "MODEL_OUTPUT_INVALID"
     assert entry.state == "READY"
     assert again.conversation.has_pending_request is False
-    assert again.conversation.messages[-1].text == "整理结果异常，本次未写入 CRM，请重试。"
+    assert again.conversation.messages[-1].text == "模型返回结果格式异常，原始内容已保留，本次未写入 CRM，请重试。"
     assert db.query(AssistantTask).count() == 0
+
+
+async def test_config_failure_reanswer_rejected_and_open_page_follows_live_permissions(db, monkeypatch):
+    from app.crud.assistant_conversation import ConversationConflict
+    from app.schemas.assistant_conversation import ConversationReanswerRequest
+    from app.services.assistant.loop.composer import compose_error
+    from app.services.assistant.loop.contracts import LoopResult
+
+    class ConfigFailLoop:
+        async def run(self, db, **kwargs):
+            return LoopResult(
+                kind="error",
+                text=(
+                    "当前配置的 API Key 无效或无权访问该模型，"
+                    "请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。"
+                ),
+                blocks=[
+                    compose_error(
+                        code="AUTHENTICATION_ERROR",
+                        title="模型认证失败",
+                        message=(
+                            "当前配置的 API Key 无效或无权访问该模型，"
+                            "请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。"
+                        ),
+                        retryable=False,
+                    )
+                ],
+                suggested_actions=[],
+                loop_actions={"read_only": True, "model_failure": "AUTHENTICATION_ERROR", "retryable": False},
+                read_only=True,
+            )
+
+    granted: set[str] = set()
+    monkeypatch.setattr(
+        ConversationService,
+        "_user_permission_codes",
+        staticmethod(lambda _db, *, team_id, user_id: set(granted)),
+    )
+    service = ConversationService(loop_runner=ConfigFailLoop())
+    state = service.open(db, team_id=1, user_id=2)
+    reply = await service.submit_text(db, team_id=1, user_id=2, request=text(state))
+    entry = db.query(AssistantConversationEntry).one()
+
+    # Non-admin sees no open_page action.
+    err_block = next(b for b in reply.conversation.messages[-1].ui.blocks if b.type == "error")
+    assert err_block.actions == []
+
+    # Grant ai:manage -> re-reading immediately injects open_page:ai_config.
+    granted.add("ai:manage")
+    admin_view = service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
+    admin_err = next(b for b in admin_view.messages[-1].ui.blocks if b.type == "error")
+    assert [a.type for a in admin_err.actions] == ["open_page"]
+    assert admin_err.actions[0].page == "ai_config"
+
+    # Revoke ai:manage -> re-reading immediately hides open_page:ai_config.
+    granted.clear()
+    revoked_view = service.read(db, team_id=1, user_id=2, conversation_id=cid(db))
+    revoked_err = next(b for b in revoked_view.messages[-1].ui.blocks if b.type == "error")
+    assert revoked_err.actions == []
+
+    # Backend rejects reanswer on non-retryable config failures with 409 Conflict.
+    with pytest.raises(ConversationConflict):
+        await service.reanswer(
+            db,
+            team_id=1,
+            user_id=2,
+            request=ConversationReanswerRequest(
+                conversation_id=cid(db),
+                entry_id=entry.public_id,
+                mode="again",
+                expected_version=revoked_view.version,
+                client_request_id="reanswer-config-fail",
+            ),
+        )
 
 
 async def test_lost_root_lease_is_not_stored_as_model_failure(db):

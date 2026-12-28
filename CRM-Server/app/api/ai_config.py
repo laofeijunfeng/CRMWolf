@@ -1,4 +1,5 @@
 """AI 配置管理接口。"""
+# ruff: noqa: RUF001, RUF002 -- Chinese user-facing copy and docstrings.
 from __future__ import annotations
 
 import json
@@ -7,13 +8,14 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session  # noqa: TC002 -- FastAPI Depends runtime annotation.
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, get_current_user_team
 from app.crud.ai_config import ai_config_crud
 from app.models.ai_config import AIConfig
-from app.models.user import User
+from app.models.user import User  # noqa: TC001 -- FastAPI Depends runtime annotation.
 from app.schemas.ai_config import (
     AIConfigCreate,
     AITestRequest,
@@ -51,8 +53,13 @@ def _require_manage(db: Session, user: User) -> None:
 
 
 def _config_data(config: AIConfig, api_key: str) -> dict[str, object]:
-    mode = config.structured_output_mode or "json_object"
     verified = assistant_verification_is_current(config, api_key)
+    allow_disable = bool((get_settings().ASSISTANT_MODEL_REASONING_EFFORT or "").strip())
+    policy = (
+        "disable_thinking"
+        if allow_disable and verified and getattr(config, "thinking_policy", "compatible") == "disable_thinking"
+        else "compatible"
+    )
     return {
         "id": config.id,
         "api_host": config.api_host,
@@ -61,9 +68,14 @@ def _config_data(config: AIConfig, api_key: str) -> dict[str, object]:
         "temperature": config.temperature,
         "max_tokens": config.max_tokens,
         "updated_at": config.updated_at.isoformat() if config.updated_at else None,
-        "structured_output_mode": mode,
+        "structured_output_mode": "json_object",
+        "thinking_policy": policy,
         "assistant_verification_state": "VERIFIED" if verified else "UNVERIFIED",
-        "assistant_verified_at": config.assistant_verified_at.isoformat() if verified else None,
+        "assistant_verified_at": (
+            config.assistant_verified_at.isoformat()
+            if verified and config.assistant_verified_at is not None
+            else None
+        ),
     }
 
 
@@ -77,7 +89,7 @@ async def get_ai_config(
     team_id: int = _get_config_team_dependency,
     db: Session = _get_config_db_dependency,
     current_user: User = _get_config_user_dependency,
-):
+) -> dict[str, object]:
     _require_read(db, current_user)
     config = ai_config_crud.get_config(db, team_id)
     if not config:
@@ -97,7 +109,7 @@ async def save_ai_config(
     team_id: int = _save_config_team_dependency,
     db: Session = _save_config_db_dependency,
     current_user: User = _save_config_user_dependency,
-):
+) -> dict[str, object]:
     _require_manage(db, current_user)
     try:
         config = ai_config_crud.save_or_update(db, config_in, current_user.id, team_id)
@@ -143,7 +155,7 @@ async def test_ai_connection(
     team_id: int = _test_connection_team_dependency,
     db: Session = _test_connection_db_dependency,
     current_user: User = _test_connection_user_dependency,
-):
+) -> StreamingResponse:
     """测试普通 AI 连接；该测试不代表销售助手结构化能力已就绪。"""
     _require_manage(db, current_user)
     config = ai_config_crud.get_config(db, team_id)

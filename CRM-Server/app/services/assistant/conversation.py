@@ -65,6 +65,7 @@ from app.services.assistant.failure_contract import (
     AssistantFailureCode,
     attempt_budget_remaining,
     bind_absolute_attempt_deadline,
+    is_config_failure_code,
     is_root_failure_code,
     reset_attempt_deadline,
     root_failure_code,
@@ -111,6 +112,29 @@ _LOOP_STOP_REQUESTS: set[str] = set()
 _RECORD_CONTEXT_KEYS = ("records", "record_names", "mentioned_customer_public_id", "mentioned_customer_name")
 # The error block only accepts the closed error code set; a data-layer code outside it maps to the wire equivalent.
 _ERROR_BLOCK_CODES: frozenset[str] = frozenset(get_args(AgentErrorCode))
+_AI_CONFIG_PERMISSIONS: frozenset[str] = frozenset({"ai:manage", "system:config"})
+
+
+def _has_config_failure(messages: list[ConversationMessage]) -> bool:
+    for message in messages:
+        if message.role != "assistant":
+            continue
+        if is_config_failure_code(message.error_code):
+            return True
+        if isinstance(message.loop_actions, dict) and is_config_failure_code(
+            message.loop_actions.get("model_failure")
+        ):
+            return True
+        if isinstance(message.query_ui, dict):
+            raw_blocks = message.query_ui.get("blocks")
+            if isinstance(raw_blocks, list) and any(
+                isinstance(block, dict)
+                and block.get("type") == "error"
+                and is_config_failure_code(block.get("code"))
+                for block in raw_blocks
+            ):
+                return True
+    return False
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -479,7 +503,17 @@ class ConversationService:
         )
         from app.services.assistant.ui_projection import finalize_assistant_ui
 
-        finalize_assistant_ui(messages, focused_task=focused_view, pending_choice=pending_choice)
+        can_manage_ai_config = False
+        if _has_config_failure(messages):
+            can_manage_ai_config = bool(
+                self._user_permission_codes(db, team_id=team_id, user_id=user_id) & _AI_CONFIG_PERMISSIONS
+            )
+        finalize_assistant_ui(
+            messages,
+            focused_task=focused_view,
+            pending_choice=pending_choice,
+            can_manage_ai_config=can_manage_ai_config,
+        )
         return ConversationView(
             public_id=conversation.public_id,
             version=conversation.version,
@@ -1119,7 +1153,12 @@ class ConversationService:
         if source is None or source.state != "READY":
             raise crud.ConversationConflict("原回答已不可重新回答，请刷新后重试。")
         loop_actions = source.command_json.get("loop_actions")
-        if not isinstance(loop_actions, dict) or loop_actions.get("read_only") is not True:
+        if (
+            not isinstance(loop_actions, dict)
+            or loop_actions.get("read_only") is not True
+            or loop_actions.get("retryable") is False
+            or is_config_failure_code(loop_actions.get("model_failure"))
+        ):
             raise crud.ConversationConflict("当前回答不支持重新生成。")
         payload: dict[str, object] = {
             "operation": "reanswer",

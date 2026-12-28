@@ -144,6 +144,13 @@ class FocusTaskAction(AgentUIActionBase):
     type: Literal["focus_task"]
 
 
+class OpenPageAction(AgentUIActionBase):
+    """Navigate to an approved in-app page (e.g. AI config for authorized admins)."""
+
+    type: Literal["open_page"]
+    page: Literal["ai_config"]
+
+
 AgentUIAction: TypeAlias = Annotated[
     OpenEntityAction
     | QueryRefinementAction
@@ -154,7 +161,8 @@ AgentUIAction: TypeAlias = Annotated[
     | ReanswerAction
     | RequestMetricRegistrationAction
     | FocusTaskAction
-    | ReopenConfirmationAction,
+    | ReopenConfirmationAction
+    | OpenPageAction,
     Field(discriminator="type"),
 ]
 

@@ -94,6 +94,11 @@ export const RequestMetricRegistrationActionSchema = z.object({
   type: z.literal('request_metric_registration')
 }).strict()
 export const FocusTaskActionSchema = z.object({ ...ActionBaseShape, type: z.literal('focus_task') }).strict()
+export const OpenPageActionSchema = z.object({
+  ...ActionBaseShape,
+  type: z.literal('open_page'),
+  page: z.literal('ai_config')
+}).strict()
 
 export const AgentUIActionSchema = z.discriminatedUnion('type', [
   OpenEntityActionSchema,
@@ -105,7 +110,8 @@ export const AgentUIActionSchema = z.discriminatedUnion('type', [
   ReanswerActionSchema,
   RequestMetricRegistrationActionSchema,
   FocusTaskActionSchema,
-  ReopenConfirmationActionSchema
+  ReopenConfirmationActionSchema,
+  OpenPageActionSchema
 ])
 
 export type AgentUIValue = z.infer<typeof AgentUIValueSchema>

@@ -174,6 +174,7 @@ async def extract_profile_items(db: Session, task: AssistantTask, text: str) -> 
     from app.services.assistant.failure_contract import ATTEMPT_DEADLINE_SECONDS, attempt_budget_remaining
     from app.services.assistant.model_transport import (
         AssistantModelTransport,
+        team_disable_thinking,
         team_model_credentials,
         team_output_mode,
     )
@@ -182,6 +183,7 @@ async def extract_profile_items(db: Session, task: AssistantTask, text: str) -> 
     remaining = attempt_budget_remaining()
     return await AssistantModelTransport().ainvoke_structured(
         api_host=host, api_key=key, model=model, output_mode=team_output_mode(db, task.team_id),
+        disable_thinking=team_disable_thinking(db, task.team_id),
         temperature=0.0, system_prompt=_SYSTEM_PROMPT,
         user_prompt=json.dumps({
             "kinds": {form.KIND: {"record": form.LABEL, "keys": dict(form.EXTRACT_KEYS)}

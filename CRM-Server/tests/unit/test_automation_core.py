@@ -554,8 +554,11 @@ def test_confirmation_cancel_and_expiry_and_retention_cleanup(db_session):
 
 
 def test_agent_runner_evidence_grounding_and_dry_run_no_side_effects(db_session, monkeypatch):
+    seen_disable_thinking: list[bool] = []
+
     class FakeTransport:
         async def ainvoke_structured_with_usage(self, **kwargs: Any):
+            seen_disable_thinking.append(bool(kwargs.get("disable_thinking")))
             return (
                 AutomationAgentTurn(
                     kind="final",
@@ -593,6 +596,7 @@ def test_agent_runner_evidence_grounding_and_dry_run_no_side_effects(db_session,
         lambda db, team_id: ("https://mock.llm", "sk-mock", "mock-model"),
     )
     monkeypatch.setattr("app.services.automation.agent.team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr("app.services.automation.agent.team_disable_thinking", lambda db, team_id: True)
     notified_calls: list[dict[str, Any]] = []
 
     async def fake_notify(*args: Any, **kwargs: Any) -> dict[str, int]:
@@ -637,6 +641,7 @@ def test_agent_runner_evidence_grounding_and_dry_run_no_side_effects(db_session,
     assert len(cards[0].evidence_json) == 1
     assert cards[0].evidence_json[0]["record_id"] == "opp_701"
     assert len(notified_calls) == 1
+    assert seen_disable_thinking and all(seen_disable_thinking)
 
 
 def test_scheduled_reminder_respects_migrated_legacy_waterline(db_session):

@@ -3062,8 +3062,18 @@ const reanswerActions = (entry: ChatEntry): AgentUIAction[] => (
   entry.ui?.suggested_actions.filter((action) => action.type === 'reanswer') ?? []
 )
 
+const CONFIG_FAILURE_CODES = new Set(['CONFIGURATION_ERROR', 'AUTHENTICATION_ERROR', 'REQUEST_PROTOCOL_ERROR'])
 const hasReanswerMenu = (entry: ChatEntry): boolean => reanswerActions(entry).length > 0
-
+const isConfigFailureEntry = (entry: ChatEntry): boolean => (
+  entry.ui?.metadata.route === 'QUERY'
+  && entryBlocks(entry).some((block) => block.type === 'process')
+  && entryBlocks(entry).some(
+    (block) => block.type === 'error' && CONFIG_FAILURE_CODES.has(block.code)
+  )
+)
+const hasMessageActions = (entry: ChatEntry): boolean => (
+  hasReanswerMenu(entry) || (isConfigFailureEntry(entry) && replyEntryId(entry) !== null)
+)
 // 「这一轮的记录」：整段会话只有一个抽屉，记下打开的是哪条回答。
 const traceTarget = shallowRef<{ entryId: string; conversationId: string } | null>(null)
 const traceOpen = computed({
@@ -3116,6 +3126,10 @@ const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
   }
   if (action?.type === 'focus_task') {
     void focusAssistantTask(actionId)
+    return
+  }
+  if (action?.type === 'open_page') {
+    if (action.page === 'ai_config') void router?.push('/settings/ai')
     return
   }
   void retryRootFailure(entry, actionId)
@@ -3965,7 +3979,7 @@ void loadConversation()
               />
               <div v-else class="rounded-lg border border-hairline bg-card px-space-3 py-space-2 text-body text-foreground">这条结果暂时无法显示</div>
               <AssistantMessageActions
-                v-if="hasReanswerMenu(entry)"
+                v-if="hasMessageActions(entry)"
                 :entry="entry"
                 :busy="busy"
                 @feedback="(rating) => recordFeedback(entry, rating)"

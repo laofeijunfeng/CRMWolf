@@ -573,7 +573,8 @@ async def test_ai_generate_stacked_contract_chart_matches_engine_and_resolves_pr
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(ai_generator_module, "team_model_credentials", lambda _db, _tid: ("https://fake", "k", "m"))
-    monkeypatch.setattr(ai_generator_module, "team_output_mode", lambda _db, _tid: "json_schema")
+    monkeypatch.setattr(ai_generator_module, "team_output_mode", lambda _db, _tid: "json_object")
+    monkeypatch.setattr(ai_generator_module, "team_disable_thinking", lambda _db, _tid: True)
 
     draft = AIChartDraftOutput(
         status="ok",
@@ -638,6 +639,8 @@ async def test_ai_generate_stacked_contract_chart_matches_engine_and_resolves_pr
     # Verify Team 20's secret product never appeared in the LLM prompt payload
     assert fake.calls
     assert "绝密外团队产品" not in fake.calls[0]["user_prompt"]
+    assert fake.calls[0]["disable_thinking"] is True
+    assert fake.calls[0]["output_mode"] == "json_object"
 
 
 @pytest.mark.asyncio
@@ -678,6 +681,7 @@ async def test_ai_generate_rbac_denial_and_transport_error_handling(
 ) -> None:
     monkeypatch.setattr(ai_generator_module, "team_model_credentials", lambda _db, _tid: ("https://fake", "k", "m"))
     monkeypatch.setattr(ai_generator_module, "team_output_mode", lambda _db, _tid: "json_schema")
+    monkeypatch.setattr(ai_generator_module, "team_disable_thinking", lambda _db, _tid: False)
 
     # Even if LLM hallucinates an invoice config for a sales user without invoice:view, server RBAC blocks it
     hallucinated_invoice = AIChartDraftOutput(
@@ -820,6 +824,7 @@ async def test_assistant_loop_query_chart_produces_saveable_stacked_chart_and_pa
 ) -> None:
     monkeypatch.setattr(runner_module, "team_model_credentials", lambda _db, _tid: ("https://fake", "k", "m"))
     monkeypatch.setattr(runner_module, "team_output_mode", lambda _db, _tid: "json_schema")
+    monkeypatch.setattr(runner_module, "team_disable_thinking", lambda _db, _tid: False)
 
     chart_cfg = DashboardWidgetConfig(
         object_key="contract",

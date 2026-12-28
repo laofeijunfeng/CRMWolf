@@ -156,7 +156,7 @@ describe('AssistantTurnTraceSheet', () => {
     expect(retriedGroup.find('.grp__acts svg').exists()).toBe(false)
     const retriedCalls = retriedGroup.findAll('[data-assistant-trace-call]')
     expect(retriedCalls).toHaveLength(1)
-    expect(retriedCalls[0]?.get('[data-assistant-trace-first-failure]').text()).toBe('第一次失败：这一步查询超时（UPSTREAM_TIMEOUT）')
+    expect(retriedCalls[0]?.get('[data-assistant-trace-first-failure]').text()).toBe('第一次失败：这一步查询超时')
     expect(retriedCalls[0]?.get('[data-assistant-trace-first-failure]').classes()).toContain('text-muted-foreground')
     expect(rowValues(retriedCalls[0]!)).toMatchObject({
       核对入口: '去回款记录核对',
@@ -190,7 +190,7 @@ describe('AssistantTurnTraceSheet', () => {
 
     const sheet = await mountOpen()
 
-    const failedResult = sheet.findAll('[data-assistant-trace-call-result]').find((result) => result.text() === '失败：查询执行出错，请稍后重试（INTERNAL_ERROR）')
+    const failedResult = sheet.findAll('[data-assistant-trace-call-result]').find((result) => result.text() === '失败：查询执行出错，请稍后重试')
     expect(failedResult?.classes()).toContain('text-tone-danger')
     // A rejected nomination keeps the server's own wording.
     // A failed step carries the status word in danger with a red cross.
@@ -203,7 +203,7 @@ describe('AssistantTurnTraceSheet', () => {
     expect(modelCalls.get('h3').text()).toBe('模型调用 2 次')
     expect(modelCalls.findAll('[data-assistant-trace-model-call]').map((call) => call.text())).toEqual([
       '第 1 步 · - · 950ms · 成功',
-      '第 2 步 · glm-4.6 · 800ms · 失败：MODEL_OUTPUT_INVALID',
+      '第 2 步 · glm-4.6 · 800ms · 失败：整理结果异常',
     ])
     expect(modelCalls.findAll('[data-assistant-trace-model-call] .text-tone-danger')).toHaveLength(1)
   })
@@ -248,7 +248,7 @@ describe('AssistantTurnTraceSheet', () => {
     const calls = sheet.findAll('[data-assistant-trace-call]')
     expect(calls).toHaveLength(2)
     expect(sheet.find('[data-assistant-trace-first-failure]').exists()).toBe(false)
-    expect(calls.map((call) => rowValues(call).工具)).toEqual(['查询明细', '聚合'])
+    expect(calls.map((call) => rowValues(call).工具)).toEqual(['查询明细', '统计'])
   })
 
   it('says how many stored records could not be read instead of presenting the rest as complete', async () => {

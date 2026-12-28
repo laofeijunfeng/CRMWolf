@@ -260,6 +260,7 @@ class _Runtime:
 async def test_the_model_is_asked_for_the_kind_and_the_three_times_in_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(llm_module, "team_model_credentials", lambda db, team_id: ("host", "key", "model"))
     monkeypatch.setattr(llm_module, "team_output_mode", lambda db, team_id: "json_object")
+    monkeypatch.setattr(llm_module, "team_disable_thinking", lambda db, team_id: False)
     runtime = _Runtime(
         {"kind": "PHONE_FOLLOW_UP", "confidence": 0.9, "communication_time": {"raw_text": "今天上午", "day_offset": 0}}
     )

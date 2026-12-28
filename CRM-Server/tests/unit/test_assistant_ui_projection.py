@@ -555,10 +555,10 @@ def test_different_prose_stays_beside_the_field_prompt() -> None:
 
 def test_root_model_failures_use_fixed_copy_and_retry_only_three_codes() -> None:
     cases = {
-        "CONFIGURATION_ERROR": (False, "助手暂不可用"),
-        "UPSTREAM_UNAVAILABLE": (True, "助手暂时无响应"),
-        "UPSTREAM_TIMEOUT": (True, "处理超时"),
-        "MODEL_OUTPUT_INVALID": (True, "整理失败"),
+        "CONFIGURATION_ERROR": (False, "助手服务未配置完成"),
+        "UPSTREAM_UNAVAILABLE": (True, "助手暂时没有响应"),
+        "UPSTREAM_TIMEOUT": (True, "助手响应超时"),
+        "MODEL_OUTPUT_INVALID": (True, "整理结果异常"),
         "INTERNAL_ERROR": (False, "处理失败"),
     }
     for code, (retryable, title) in cases.items():
@@ -585,7 +585,17 @@ def test_root_model_failures_use_fixed_copy_and_retry_only_three_codes() -> None
 
 
 def test_protocol_and_auth_failures_never_gain_retry_from_message_flags() -> None:
-    for code in ("REQUEST_PROTOCOL_ERROR", "AUTHENTICATION_ERROR"):
+    expected = {
+        "REQUEST_PROTOCOL_ERROR": (
+            "模型协议或参数不兼容",
+            "当前团队配置的模型接口不接受助手请求格式，请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。",
+        ),
+        "AUTHENTICATION_ERROR": (
+            "模型认证失败",
+            "当前配置的 API Key 无效或无权访问该模型，请联系团队管理员检查「设置 → AI 配置」。本次未写入 CRM。",
+        ),
+    }
+    for code, (expected_title, expected_message) in expected.items():
         for message_id in ("acm_123:reply", "acm_123:atn_1:4"):
             message = _message(
                 message_id,
@@ -599,16 +609,59 @@ def test_protocol_and_auth_failures_never_gain_retry_from_message_flags() -> Non
             assert error.type == "error"
             assert error.code == code
             assert error.retryable is False
+            assert error.actions == []
             assert envelope.suggested_actions == []
             assert "secret.example" not in error.message
             assert "sk-live" not in error.message
-            assert error.title == "助手暂不可用"
-            assert "本次未写入 CRM" in error.message
-            if code == "REQUEST_PROTOCOL_ERROR":
-                assert error.message == "助手服务配置异常，本次未写入 CRM，请联系管理员。"
-            else:
-                assert error.message == "助手服务认证异常，本次未写入 CRM，请联系管理员。"
+            assert error.title == expected_title
+            assert error.message == expected_message
 
+
+def test_config_error_projection_injects_open_page_action_only_for_ai_config_admins() -> None:
+    for code in ("CONFIGURATION_ERROR", "AUTHENTICATION_ERROR", "REQUEST_PROTOCOL_ERROR"):
+        query_msg = ConversationMessage(
+            id="acm_q:reply",
+            role="assistant",
+            text="配置异常",
+            at="2026-12-28T10:00:00",
+            query_ui={
+                "blocks": [
+                    {
+                        "id": "b_error_1",
+                        "type": "error",
+                        "code": code,
+                        "title": "旧标题",
+                        "message": "旧文案",
+                        "retryable": False,
+                    }
+                ],
+                "suggested_actions": [],
+                "route": "QUERY",
+                "analysis_context_chips": [],
+            },
+            loop_actions={"read_only": True, "model_failure": code, "retryable": False},
+        )
+        regular_env = project_assistant_message(
+            query_msg, active_waiting=False, active_boundary=False, can_manage_ai_config=False
+        )
+        assert regular_env is not None
+        assert regular_env.state == "failed"
+        regular_err = regular_env.blocks[0]
+        assert regular_err.type == "error"
+        assert regular_err.actions == []
+        assert "团队管理员" in regular_err.message
+
+        admin_env = project_assistant_message(
+            query_msg, active_waiting=False, active_boundary=False, can_manage_ai_config=True
+        )
+        assert admin_env is not None
+        admin_err = admin_env.blocks[0]
+        assert admin_err.type == "error"
+        assert len(admin_err.actions) == 1
+        assert admin_err.actions[0].type == "open_page"
+        assert admin_err.actions[0].page == "ai_config"
+        assert admin_err.actions[0].label == "前往 AI 配置"
+        assert "请前往「设置 → AI 配置」" in admin_err.message
 
 def test_organize_failure_keeps_saved_content_sentence_and_skips_root_retry() -> None:
     from app.services.assistant.failure_contract import ORGANIZE_FAILURE_MESSAGE
@@ -2178,7 +2231,7 @@ def _metric(block_id: str = "b_plan_metric") -> dict[str, object]:
 def test_projection_bug_degrades_to_a_final_capability_notice_without_model_prose(monkeypatch) -> None:
     from app.services.assistant import ui_projection
 
-    def broken(_message):
+    def broken(_message, **_kwargs):
         raise ValueError("broken projection")
 
     monkeypatch.setattr(ui_projection, "_query_ui_blocks", broken)
