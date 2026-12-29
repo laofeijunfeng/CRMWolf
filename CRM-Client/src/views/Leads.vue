@@ -67,6 +67,7 @@ import { sanitizeTeamViewFiltersByPermission } from '@/utils/teamViewSanitizer'
 import { useAcquisitionSourceOptions } from '@/composables/useAcquisitionSourceOptions'
 import { getAcquisitionSourceDisplayName } from '@/schemas/acquisition-source'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 
 // 自动从 route.meta.title 设置页面标题
 usePageTitle()
@@ -98,6 +99,7 @@ const selectedLeadIds = ref<(string | number)[]>([])
 const batchAssignDialogOpen = ref(false)
 const batchReturnDialogOpen = ref(false)
 const batchClaimDialogOpen = ref(false)
+const addToCampaignDialogOpen = ref(false)
 
 // LeadDetailSheet 状态
 const sheetVisible = ref(false)
@@ -342,8 +344,6 @@ const getLeadSelectDisabledReason = (row: Lead): string | undefined => {
     if (row.status === 2 || row.status === 3) return '已转化或无效线索不支持批量流转'
     return undefined
   }
-  if (row.status === 2 || row.status === 3) return '已转化或无效线索不支持批量流转'
-  if (!canAssignLead.value && !canReturnRow(row)) return '当前无该记录的批量操作权限'
   return undefined
 }
 
@@ -353,19 +353,23 @@ const leadBatchBarActions = computed<BatchActionBarItem[]>(() => {
       ? [{ key: 'claim', label: '批量领取', variant: 'primary' }]
       : []
   }
-  const items: BatchActionBarItem[] = []
+  const items: BatchActionBarItem[] = [
+    { key: 'campaign', label: '+ 加入专题清单', variant: 'primary' },
+  ]
   if (canAssignLead.value) {
-    items.push({ key: 'assign', label: '批量分配', variant: 'primary' })
+    items.push({ key: 'assign', label: '批量分配', variant: 'secondary' })
   }
   if (canReturnLead.value) {
-    items.push({ key: 'return', label: '批量退回公海', variant: items.length === 0 ? 'primary' : 'secondary' })
+    items.push({ key: 'return', label: '批量退回公海', variant: 'secondary' })
   }
   return items
 })
 
 const handleLeadBatchAction = (key: string): void => {
   if (selectedLeads.value.length === 0) return
-  if (key === 'assign') {
+  if (key === 'campaign') {
+    addToCampaignDialogOpen.value = true
+  } else if (key === 'assign') {
     batchAssignDialogOpen.value = true
   } else if (key === 'return') {
     batchReturnDialogOpen.value = true
@@ -1421,6 +1425,14 @@ watchEffect(() => {
         items: selectedLeads.map((item) => ({ id: item.id, expected_version: item.version })),
       }, options)"
       @completed="handleLeadBatchCompleted"
+    />
+
+    <!-- 批量加入专题清单弹窗 -->
+    <AddToCampaignDialog
+      v-model:open="addToCampaignDialogOpen"
+      entity-type="LEAD"
+      :entity-ids="selectedLeads.map((item) => String(item.id))"
+      @added="clearSelectedLeads()"
     />
   </div>
 </template>

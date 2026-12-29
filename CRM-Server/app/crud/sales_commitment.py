@@ -151,12 +151,14 @@ def _sync_task_status_timestamps(db_obj: FollowUpTask, data: dict[str, Any]) -> 
 
 
 def _lock_profile_source(db: Session, row: SalesCommitment | FollowUpTask) -> bool:
+    if row.customer_id is None:
+        return False
     return follow_up_origin(db, row, row.team_id, row.customer_id)
 
 
 def _eligible_task_event(db: Session, event: FollowUpTaskEvent) -> FollowUpTask | None:
     task = db.query(FollowUpTask).filter_by(id=event.task_id, team_id=event.team_id).one_or_none()
-    if task is None:
+    if task is None or task.customer_id is None:
         return None
     # A deletion SET NULLs the task FK; the task's source_key and deletion
     # tombstone still identify the original activity. Require the same source
@@ -164,7 +166,6 @@ def _eligible_task_event(db: Session, event: FollowUpTaskEvent) -> FollowUpTask 
     from app.services.legacy_profile_source import task_event_source_status
 
     return task if task_event_source_status(db, event, task, task.team_id, task.customer_id) == "VERIFIED" else None
-
 class SalesCommitmentCRUD:
     def get_by_id(self, db: Session, commitment_id: int, team_id: int | None = None) -> SalesCommitment | None:
         query = db.query(SalesCommitment).filter(SalesCommitment.id == commitment_id)

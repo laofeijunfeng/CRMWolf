@@ -56,6 +56,7 @@ FOLLOW_UP_TASK_QUERY_KINDS = {
 }
 FOLLOW_UP_TASK_OWNER_SCOPES = {"mine", "customer"}
 _COLLAB_SOURCE_PREFIX = {
+    FollowUpTaskLinkedEntityType.LEAD: "线索抽屉",
     FollowUpTaskLinkedEntityType.CUSTOMER: "客户抽屉",
     FollowUpTaskLinkedEntityType.OPPORTUNITY: "商机抽屉",
     FollowUpTaskLinkedEntityType.CONTRACT: "合同抽屉",
@@ -295,7 +296,11 @@ class FollowUpTaskQueryService:
         task = follow_up_task_crud.get_by_public_id(db, task_public_id, team_id)
         if task is None:
             raise ValueError("任务不存在")
-        customer = db.query(Customer).filter(Customer.team_id == team_id, Customer.id == task.customer_id).first()
+        customer = (
+            db.query(Customer).filter(Customer.team_id == team_id, Customer.id == task.customer_id).first()
+            if task.customer_id is not None
+            else None
+        )
         permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
         uid = str(user_id)
         can_view_task = (
@@ -353,12 +358,18 @@ class FollowUpTaskQueryService:
         payload = self._task_payload(
             task,
             customer,
-            product_name=product_intent_payloads_by_owner(
-                db,
-                link_model=CustomerProduct,
-                owner_fk="customer_id",
-                owner_ids=[customer.id] if customer is not None else [],
-            ).get(task.customer_id, {}).get("product_name"),
+            product_name=(
+                product_intent_payloads_by_owner(
+                    db,
+                    link_model=CustomerProduct,
+                    owner_fk="customer_id",
+                    owner_ids=[customer.id],
+                )
+                .get(customer.id, {})
+                .get("product_name")
+                if customer is not None
+                else None
+            ),
             users_by_id=users_by_id,
             pending_confirmations=pending_confirmations_by_task_id.get(task.id, []),
             linked_entity=linked_entities.get(int(task.id)),
@@ -461,8 +472,12 @@ class FollowUpTaskQueryService:
         return [
             self._task_payload(
                 task,
-                customers_by_id.get(task.customer_id),
-                product_name=products_by_customer_id.get(task.customer_id, no_product).get("product_name"),
+                customers_by_id.get(task.customer_id) if task.customer_id is not None else None,
+                product_name=(
+                    products_by_customer_id.get(task.customer_id, no_product).get("product_name")
+                    if task.customer_id is not None
+                    else None
+                ),
                 users_by_id=users_by_id,
                 semantic_evidence=evidence.get(str(task.public_id)),
                 pending_confirmations=pending_confirmations_by_task_id.get(task.id, []),

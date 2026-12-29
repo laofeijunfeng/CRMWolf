@@ -356,7 +356,8 @@ class FollowUpTaskTransitionExecutionService:
             payload_json=rollback_payload,
             commit=False,
         )
-        self.vector_document_service.upsert_follow_up_task(db, task, commit=False)
+        if task.task_kind != FollowUpTaskKind.COLLABORATION and task.customer_id is not None:
+            self.vector_document_service.upsert_follow_up_task(db, task, commit=False)
         if commit:
             db.commit()
             db.refresh(task)

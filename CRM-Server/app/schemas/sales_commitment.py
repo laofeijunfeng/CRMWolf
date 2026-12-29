@@ -225,7 +225,7 @@ class SalesCommitmentResponse(_PublicIdResponse):
 
 class FollowUpTaskInternalCreate(BaseModel):
     team_id: int = Field(..., description="团队ID")
-    customer_id: int = Field(..., description="客户内部ID")
+    customer_id: int | None = Field(None, description="客户内部ID")
     commitment_id: int | None = Field(None, description="关联承诺内部ID")
     deal_journey_id: int | None = Field(None, description="业务旅程内部ID")
     task_kind: str = Field(FollowUpTaskKind.FOLLOW_UP, description="任务双轨类型")

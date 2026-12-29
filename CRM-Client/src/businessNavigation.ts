@@ -15,6 +15,17 @@ export const BUSINESS_ROUTE_ACCESS: readonly BusinessRouteAccess[] = [
   { path: '/payments/plans', requiredAnyPermissions: ['payment:view:all', 'payment:view:own'] },
   { path: '/payments/records', requiredAnyPermissions: ['payment:view:all', 'payment:view:own'] },
   { path: '/invoices', requiredAnyPermissions: ['invoice:view:all', 'invoice:view:own'] },
+  {
+    path: '/campaigns',
+    requiredAnyPermissions: [
+      'lead:view:all',
+      'lead:view:own',
+      'customer:view:all',
+      'customer:view:own',
+      'opportunity:view:all',
+      'opportunity:view:own',
+    ],
+  },
 ]
 
 export const getBusinessRouteAccess = (path: string): BusinessRouteAccess | undefined => {
@@ -32,6 +43,7 @@ export const canAccessBusinessPath = (
 export const BUSINESS_JOURNEYS_PATH = '/business-journeys'
 export const APPROVALS_PATH = '/approvals'
 export const DATA_DASHBOARD_PATH = '/dashboards'
+export const CAMPAIGNS_PATH = '/campaigns'
 
 /**
  * 审批中心入口权限。
@@ -70,6 +82,7 @@ export type BusinessNavPath =
   | '/customer-tracking'
   | typeof BUSINESS_JOURNEYS_PATH
   | typeof APPROVALS_PATH
+  | typeof CAMPAIGNS_PATH
   | '/opportunities'
   | '/contracts'
   | '/payments/plans'
@@ -98,6 +111,7 @@ export const BUSINESS_NAV_GROUPS: readonly BusinessNavGroup[] = [
       { label: '待办中心', path: '/customer-tracking' },
       { label: '业务旅程', path: BUSINESS_JOURNEYS_PATH },
       { label: '审批中心', path: APPROVALS_PATH },
+      { label: '专题清单', path: CAMPAIGNS_PATH },
     ],
   },
   {

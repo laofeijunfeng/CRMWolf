@@ -14,6 +14,7 @@ from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer, CustomerMember
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
+from app.models.lead import Lead, LeadStatus
 from app.models.opportunity import Opportunity, OpportunityStatus
 from app.models.payment import PaymentPlan, PaymentPlanStatus
 from app.models.permission import Permission
@@ -40,6 +41,7 @@ _VIEW_ACCESS_LEVELS = tuple(
 )
 
 ENTITY_TYPE_LABELS: dict[str, str] = {
+    FollowUpTaskLinkedEntityType.LEAD: "线索",
     FollowUpTaskLinkedEntityType.CUSTOMER: "客户",
     FollowUpTaskLinkedEntityType.OPPORTUNITY: "商机",
     FollowUpTaskLinkedEntityType.CONTRACT: "合同",
@@ -49,6 +51,7 @@ ENTITY_TYPE_LABELS: dict[str, str] = {
 }
 
 ENTITY_TYPE_FULL_LABELS: dict[str, str] = {
+    FollowUpTaskLinkedEntityType.LEAD: "线索",
     FollowUpTaskLinkedEntityType.CUSTOMER: "客户",
     FollowUpTaskLinkedEntityType.OPPORTUNITY: "商机",
     FollowUpTaskLinkedEntityType.CONTRACT: "合同",
@@ -74,7 +77,7 @@ class ResolvedEntityContext:
     entity_id: int
     canonical_id: str
     public_id: str | None
-    customer_id: int
+    customer_id: int | None
     customer_public_id: str | None
     customer_name: str
     deal_journey_id: int | None
@@ -160,6 +163,11 @@ def _can_view_context(
         return False
     uid = str(user_id)
     et = context.entity_type
+
+    if et == FollowUpTaskLinkedEntityType.LEAD:
+        if "lead:view:all" in permission_codes:
+            return True
+        return "lead:view:own" in permission_codes and context.owner_id == uid
 
     if et == FollowUpTaskLinkedEntityType.CUSTOMER:
         if "customer:view:all" in permission_codes:
@@ -282,6 +290,37 @@ class EntityAccessService:
         et = _normalize_entity_type(entity_type)
         int_id = _parse_int_id(entity_identifier)
         str_id = str(entity_identifier).strip()
+        if et == FollowUpTaskLinkedEntityType.LEAD:
+            lead_q = db.query(Lead).filter(Lead.team_id == team_id)
+            lead = (
+                lead_q.filter(Lead.id == int_id).first()
+                if int_id is not None
+                else lead_q.filter(Lead.public_id == str_id).first()
+            )
+            if lead is None:
+                return None
+            return ResolvedEntityContext(
+                entity_type=et,
+                entity_id=int(lead.id),
+                canonical_id=str(lead.public_id),
+                public_id=str(lead.public_id),
+                customer_id=None,
+                customer_public_id=None,
+                customer_name="",
+                deal_journey_id=None,
+                number=None,
+                title=str(lead.lead_name or ""),
+                owner_id=str(lead.owner_id) if lead.owner_id else None,
+                customer_owner_id=None,
+                primary_opportunity_owner_id=None,
+                invalidation_reason=(
+                    FollowUpTaskReminderSuppressedReason.ENTITY_INVALIDATED
+                    if lead.status == LeadStatus.INVALID
+                    else None
+                ),
+                deleted=False,
+            )
+
 
         if et == FollowUpTaskLinkedEntityType.CUSTOMER:
             q = db.query(Customer).filter(Customer.team_id == team_id)
@@ -495,7 +534,8 @@ class EntityAccessService:
             else {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
         )
         is_collaborator = (
-            db.query(CustomerMember.id)
+            context.customer_id is not None
+            and db.query(CustomerMember.id)
             .filter(
                 CustomerMember.team_id == team_id,
                 CustomerMember.customer_id == context.customer_id,
@@ -624,17 +664,19 @@ class EntityAccessService:
                 perms_by_role.setdefault(int(rid), set()).add(str(code))
 
         # 4. Batch-load customer collaborators for this customer
-        collaborator_rows = (
-            db.query(CustomerMember.user_id)
-            .filter(
-                CustomerMember.team_id == team_id,
-                CustomerMember.customer_id == context.customer_id,
-                CustomerMember.is_active.is_(True),
-                CustomerMember.access_level.in_(_VIEW_ACCESS_LEVELS),
+        collaborator_ids: set[str] = set()
+        if context.customer_id is not None:
+            collaborator_rows = (
+                db.query(CustomerMember.user_id)
+                .filter(
+                    CustomerMember.team_id == team_id,
+                    CustomerMember.customer_id == context.customer_id,
+                    CustomerMember.is_active.is_(True),
+                    CustomerMember.access_level.in_(_VIEW_ACCESS_LEVELS),
+                )
+                .all()
             )
-            .all()
-        )
-        collaborator_ids = {str(row[0]) for row in collaborator_rows}
+            collaborator_ids = {str(row[0]) for row in collaborator_rows}
 
         authorized: list[dict[str, Any]] = []
         masked: list[dict[str, Any]] = []
@@ -789,6 +831,7 @@ class EntityAccessService:
             collaborator_customer_ids = {int(row[0]) for row in rows}
 
         # Collect entity IDs per type for batch loading
+        lead_ids: set[int] = set()
         opp_ids: set[int] = set()
         contract_ids: set[int] = set()
         plan_ids: set[int] = set()
@@ -801,7 +844,9 @@ class EntityAccessService:
             if not et or eid is None:
                 continue
             eid_int = int(eid)
-            if et == FollowUpTaskLinkedEntityType.OPPORTUNITY:
+            if et == FollowUpTaskLinkedEntityType.LEAD:
+                lead_ids.add(eid_int)
+            elif et == FollowUpTaskLinkedEntityType.OPPORTUNITY:
                 opp_ids.add(eid_int)
             elif et == FollowUpTaskLinkedEntityType.CONTRACT:
                 contract_ids.add(eid_int)
@@ -811,6 +856,15 @@ class EntityAccessService:
                 invoice_ids.add(eid_int)
             elif et == FollowUpTaskLinkedEntityType.DEAL_JOURNEY:
                 journey_ids.add(eid_int)
+
+        leads_by_id: dict[int, Lead] = {}
+        if lead_ids:
+            leads_by_id = {
+                int(lead.id): lead
+                for lead in db.query(Lead)
+                .filter(Lead.team_id == team_id, Lead.id.in_(lead_ids))
+                .all()
+            }
 
         opps_by_id: dict[int, Opportunity] = {}
         if opp_ids:
@@ -880,10 +934,38 @@ class EntityAccessService:
             is_collab = int(task.customer_id) in collaborator_customer_ids if task.customer_id is not None else False
 
             et = task.linked_entity_type or FollowUpTaskLinkedEntityType.CUSTOMER
-            eid = int(task.linked_entity_id) if task.linked_entity_id is not None else int(task.customer_id)
+            eid = (
+                int(task.linked_entity_id)
+                if task.linked_entity_id is not None
+                else (int(task.customer_id) if task.customer_id is not None else 0)
+            )
 
             context: ResolvedEntityContext | None = None
-            if et == FollowUpTaskLinkedEntityType.CUSTOMER:
+            if et == FollowUpTaskLinkedEntityType.LEAD:
+                lead = leads_by_id.get(eid)
+                if lead is not None:
+                    context = ResolvedEntityContext(
+                        entity_type=et,
+                        entity_id=int(lead.id),
+                        canonical_id=str(lead.public_id),
+                        public_id=str(lead.public_id),
+                        customer_id=None,
+                        customer_public_id=None,
+                        customer_name="",
+                        deal_journey_id=None,
+                        number=None,
+                        title=str(lead.lead_name or ""),
+                        owner_id=str(lead.owner_id) if lead.owner_id else None,
+                        customer_owner_id=None,
+                        primary_opportunity_owner_id=None,
+                        invalidation_reason=(
+                            FollowUpTaskReminderSuppressedReason.ENTITY_INVALIDATED
+                            if lead.status == LeadStatus.INVALID
+                            else None
+                        ),
+                        deleted=False,
+                    )
+            elif et == FollowUpTaskLinkedEntityType.CUSTOMER:
                 if customer is not None:
                     context = ResolvedEntityContext(
                         entity_type=et,

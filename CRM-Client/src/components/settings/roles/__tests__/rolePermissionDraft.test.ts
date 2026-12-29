@@ -174,10 +174,10 @@ describe('buildPermissionPreview', () => {
     expect(preview.modules.every(module => module.can.length === 0)).toBe(true)
   })
 
-  it('菜单与侧栏同源：待办中心与数据看板对全员可见，客户权限同时解锁业务旅程', () => {
+  it('菜单与侧栏同源：待办中心与数据看板对全员可见，客户权限同时解锁业务旅程与专题清单', () => {
     expect(menuLabels(new Set(['follow_up_task:view:all']))).toEqual(['销售助手', '待办中心', '数据看板'])
     expect(menuLabels(new Set(['customer:view:own'])))
-      .toEqual(['销售助手', '客户管理', '待办中心', '业务旅程', '数据看板'])
+      .toEqual(['销售助手', '客户管理', '待办中心', '业务旅程', '专题清单', '数据看板'])
   })
 
   it('设置菜单按非所有者计算', () => {

@@ -21,6 +21,8 @@ import {
   Box,
   Building2,
   Compass,
+  ListFilter,
+  MoreHorizontal,
   MapPin,
   MessageSquare,
   Phone,
@@ -62,6 +64,14 @@ import {
   DialogDescription,
   DialogFooter
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
+import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -98,6 +108,8 @@ const emit = defineEmits<{
 
 const userStore = useUserStore()
 const isMobile = useMobileViewport()
+const addToCampaignOpen = ref(false)
+const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const mobileAddItems: DetailSheetAddMenuItem[] = [{ id: 'follow-up', label: '跟进', icon: MessageSquare }]
 
 const leadMobileTiles = computed<MobileAttributeTile[]>(() => {
@@ -384,7 +396,30 @@ watch(
       </MobileDetailBar>
 
       <!-- 桌面关闭行：行首「×」+ 发丝线，所有一级抽屉同一格 -->
-      <DetailSheetBar close-label="关闭线索详情" @close="$emit('update:visible', false)" />
+      <DetailSheetBar close-label="关闭线索详情" @close="$emit('update:visible', false)">
+        <template v-if="leadData" #extra>
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
+                aria-label="更多操作"
+                data-testid="lead-detail-more-btn"
+              >
+                <MoreHorizontal class="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="min-w-menu">
+              <DropdownMenuItem data-testid="lead-detail-add-campaign" @select="addToCampaignOpen = true">
+                <ListFilter class="size-4 text-brand" aria-hidden="true" />
+                加入专题清单
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </template>
+      </DetailSheetBar>
 
       <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>
@@ -412,6 +447,13 @@ watch(
             <DetailSheetSkeleton :cards="2" />
           </template>
           <template v-else-if="leadData">
+            <!-- 进行中专题清单反显条 -->
+            <EntityCampaignBacklinkBar
+              ref="campaignBacklinkRef"
+              entity-type="LEAD"
+              :entity-id="leadData.public_id || leadId"
+              @navigate="closeSheet"
+            />
             <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
             <section class="lead-mobile-hero mobile-detail-hero" aria-label="线索摘要">
               <div class="mobile-detail-hero__head">
@@ -657,6 +699,16 @@ watch(
     v-model:open="showConvertDialog"
     :lead-id="leadId"
     @success="handleConvertSuccess"
+  />
+
+  <!-- 单条加入专题清单弹窗 -->
+  <AddToCampaignDialog
+    v-if="leadData !== null"
+    v-model:open="addToCampaignOpen"
+    entity-type="LEAD"
+    :entity-ids="[leadData.public_id || String(leadId ?? '')]"
+    elevated
+    @added="void campaignBacklinkRef?.refresh()"
   />
 </template>
 

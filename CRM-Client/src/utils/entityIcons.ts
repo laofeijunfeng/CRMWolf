@@ -7,6 +7,7 @@ import {
   Flag,
   GitBranch,
   ListChecks,
+  ListFilter,
   Receipt,
   Sparkles,
   Stamp,
@@ -17,6 +18,7 @@ import {
 import {
   APPROVALS_PATH,
   BUSINESS_JOURNEYS_PATH,
+  CAMPAIGNS_PATH,
   DATA_DASHBOARD_PATH,
   type BusinessNavPath,
 } from '@/businessNavigation'
@@ -32,6 +34,7 @@ export const BUSINESS_NAV_ICONS: Readonly<Record<BusinessNavPath, Component>> = 
   '/customer-tracking': ListChecks,
   [BUSINESS_JOURNEYS_PATH]: GitBranch,
   [APPROVALS_PATH]: ClipboardCheck,
+  [CAMPAIGNS_PATH]: ListFilter,
   '/opportunities': TrendingUp,
   '/contracts': FileText,
   '/payments/plans': Wallet,

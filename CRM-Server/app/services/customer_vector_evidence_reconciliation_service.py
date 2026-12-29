@@ -210,6 +210,8 @@ class CustomerVectorEvidenceReconciliationService:
         return self._refreshed(document, "metadata_stale", business_object_id=commitment_public_id)
 
     def _build_task_evidence(self, db: Session, task: FollowUpTask) -> BuiltCustomerEvidence | None:
+        if task.customer_id is None:
+            return None
         customer = self._get_customer(db, customer_id=int(task.customer_id), team_id=int(task.team_id))
         commitment = None
         if task.commitment_id is not None:

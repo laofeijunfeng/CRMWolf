@@ -18,6 +18,8 @@ import {
   KeyRound,
   Layers,
   ListChecks,
+  ListFilter,
+  MoreHorizontal,
   RefreshCw,
   Route,
   ShieldCheck,
@@ -55,6 +57,14 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
+import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -635,6 +645,8 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
   ]
 })
 const opportunityTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const addToCampaignOpen = ref(false)
+const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
 const opportunityMobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
   { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !props.readonly },
 ])
@@ -711,7 +723,7 @@ function handleOpportunityMobileAddSelect(id: string): void {
           <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
           <StatusBadge type="procurementType" :status="opportunity.purchase_type" />
         </template>
-        <template v-if="!readonly && opportunity && (askAssistantTarget !== null || canViewDealJourney)" #journey>
+        <template v-if="!readonly && opportunity" #journey>
           <Button v-if="askAssistantTarget !== null" as-child variant="outline" data-ask-assistant>
             <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
               <Sparkles aria-hidden="true" />
@@ -728,6 +740,26 @@ function handleOpportunityMobileAddSelect(id: string): void {
           >
             所属旅程 ›
           </Button>
+          <DropdownMenu v-if="!embedded">
+            <DropdownMenuTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
+                aria-label="更多操作"
+                data-testid="opportunity-detail-more-btn"
+              >
+                <MoreHorizontal class="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="min-w-menu">
+              <DropdownMenuItem data-testid="opportunity-detail-add-campaign" @select="addToCampaignOpen = true">
+                <ListFilter class="size-4 text-brand" aria-hidden="true" />
+                加入专题清单
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </template>
         <template v-if="opportunity" #kpi>
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(opportunity.total_amount)" />
@@ -777,6 +809,15 @@ function handleOpportunityMobileAddSelect(id: string): void {
         </div>
 
         <template v-else-if="opportunity">
+          <!-- 进行中专题清单反显条 -->
+          <EntityCampaignBacklinkBar
+            ref="campaignBacklinkRef"
+            entity-type="OPPORTUNITY"
+            :entity-id="opportunity.id || opportunityId"
+            :readonly="readonly"
+            :embedded="embedded"
+            @navigate="emit('close')"
+          />
           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
           <section class="opportunity-mobile-hero mobile-detail-hero" aria-label="商机摘要">
             <div class="mobile-detail-hero__head">
@@ -1142,6 +1183,16 @@ function handleOpportunityMobileAddSelect(id: string): void {
       :copy-source="opportunity"
       @update:open="copyDialogOpen = $event"
       @success="handleCopySuccess"
+    />
+
+    <!-- 单条加入专题清单弹窗 -->
+    <AddToCampaignDialog
+      v-if="opportunity && !readonly && !embedded"
+      v-model:open="addToCampaignOpen"
+      entity-type="OPPORTUNITY"
+      :entity-ids="[opportunity.id || String(opportunityId ?? '')]"
+      elevated
+      @added="void campaignBacklinkRef?.refresh()"
     />
   </div>
 </template>

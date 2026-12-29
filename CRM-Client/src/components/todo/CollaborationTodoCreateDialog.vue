@@ -118,6 +118,8 @@ const timeSlotOptions = computed(() => {
 
 function mapSearchTypeToEntityType(type: string): FollowUpTaskLinkedEntityType | null {
   switch (type) {
+    case 'lead':
+      return 'LEAD'
     case 'customer':
       return 'CUSTOMER'
     case 'opportunity':

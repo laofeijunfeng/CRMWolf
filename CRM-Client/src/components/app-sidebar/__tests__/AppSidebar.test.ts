@@ -156,7 +156,7 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '交易管理', '财务管理', '数据看板'])
-    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '待办中心', '业务旅程', '审批中心'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '线索管理', '客户管理', '待办中心', '业务旅程', '审批中心', '专题清单'])
     expect(items(wrapper, '交易管理')).toEqual(['商机管理', '合同管理', '回款计划'])
     expect(items(wrapper, '财务管理')).toEqual(['回款管理', '发票管理'])
     expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
@@ -172,7 +172,7 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(groupLabels(wrapper)).toEqual(['销售工作', '数据看板'])
-    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '待办中心', '业务旅程'])
+    expect(items(wrapper, '销售工作')).toEqual(['销售助手', '客户管理', '待办中心', '业务旅程', '专题清单'])
     expect(items(wrapper, '数据看板')).toEqual(['数据看板'])
   })
 
@@ -188,6 +188,17 @@ describe('AppSidebar business navigation', () => {
     wrappers.push(wrapper)
 
     expect(items(wrapper, '销售工作')).not.toContain('业务旅程')
+  })
+
+  it('shows campaign lists with lead view permission and hides without lead/customer/opportunity view', () => {
+    const withLead = mountSidebar('ready', ['lead:view:own'])
+    wrappers.push(withLead)
+    expect(items(withLead, '销售工作')).toContain('专题清单')
+    expect(pathFor(withLead, '专题清单')).toBe('/campaigns')
+
+    const withoutEntityView = mountSidebar('ready', ['invoice:view:own'])
+    wrappers.push(withoutEntityView)
+    expect(items(withoutEntityView, '销售工作')).not.toContain('专题清单')
   })
 
   it.each<PermissionLoadState>(['idle', 'loading'])('shows business journeys while permissions are %s', (loadState) => {

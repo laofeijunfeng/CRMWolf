@@ -15,6 +15,7 @@ export interface TodoEntityOption {
 }
 
 export const TODO_ENTITY_SHORT_LABELS: Record<FollowUpTaskLinkedEntityType, string> = {
+  LEAD: '线索',
   CUSTOMER: '客户',
   OPPORTUNITY: '商机',
   CONTRACT: '合同',
@@ -24,6 +25,7 @@ export const TODO_ENTITY_SHORT_LABELS: Record<FollowUpTaskLinkedEntityType, stri
 }
 
 export const TODO_ENTITY_FULL_LABELS: Record<FollowUpTaskLinkedEntityType, string> = {
+  LEAD: '线索',
   CUSTOMER: '客户',
   OPPORTUNITY: '商机',
   CONTRACT: '合同',

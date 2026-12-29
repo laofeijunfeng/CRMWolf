@@ -982,8 +982,26 @@ def check_follow_up_task_view_permission(
     if "follow_up_task:view:all" in permission_codes:
         return task
 
-    check_customer_view_permission(task.customer_id, team_id, current_user, db)
-    return task
+    if task.customer_id is not None:
+        check_customer_view_permission(task.customer_id, team_id, current_user, db)
+        return task
+
+    if task.linked_entity_type and task.linked_entity_id is not None:
+        from app.services.entity_access_service import entity_access_service
+
+        if entity_access_service.user_can_view_entity(
+            db,
+            team_id=team_id,
+            user_id=current_user.id,
+            entity_type=task.linked_entity_type,
+            entity_identifier=task.linked_entity_id,
+        ):
+            return task
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="无权查看该跟进任务",
+    )
 
 
 def check_follow_up_task_owner_permission(

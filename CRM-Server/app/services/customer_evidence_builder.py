@@ -121,7 +121,7 @@ class CustomerEvidenceBuilder:
         customer: Customer | None = None,
         commitment: SalesCommitment | None = None,
     ) -> BuiltCustomerEvidence | None:
-        if not task.public_id:
+        if not task.public_id or task.customer_id is None:
             return None
 
         text = self._follow_up_task_text(task, customer=customer, commitment=commitment)

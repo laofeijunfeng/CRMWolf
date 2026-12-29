@@ -8,6 +8,7 @@ export type FollowUpTaskStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED' | string
 export type FollowUpTaskKind = 'FOLLOW_UP' | 'COLLABORATION'
 export type FollowUpTaskKindFilter = 'all' | 'follow_up' | 'collaboration'
 export type FollowUpTaskLinkedEntityType =
+  | 'LEAD'
   | 'CUSTOMER'
   | 'OPPORTUNITY'
   | 'CONTRACT'

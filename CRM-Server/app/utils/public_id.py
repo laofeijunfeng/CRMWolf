@@ -18,6 +18,9 @@ FOLLOW_UP_TASK_LLM_MATCHER_RUN_PUBLIC_ID_PATTERN = re.compile(r"^tlm_[0-9a-f]{32
 FOLLOW_UP_TASK_RECONCILIATION_EVALUATION_RUN_PUBLIC_ID_PATTERN = re.compile(r"^ter_[0-9a-f]{32}$")
 INTERNAL_DISCUSSION_PUBLIC_ID_PATTERN = re.compile(r"^dsc_[0-9a-f]{32}$")
 DISCUSSION_NOTIFICATION_PUBLIC_ID_PATTERN = re.compile(r"^dsn_[0-9a-f]{32}$")
+CAMPAIGN_LIST_PUBLIC_ID_PATTERN = re.compile(r"^cml_[0-9a-f]{32}$")
+CAMPAIGN_LIST_COLUMN_PUBLIC_ID_PATTERN = re.compile(r"^cmc_[0-9a-f]{32}$")
+CAMPAIGN_LIST_ITEM_PUBLIC_ID_PATTERN = re.compile(r"^cmi_[0-9a-f]{32}$")
 
 
 def generate_public_id(prefix: str) -> str:
@@ -106,3 +109,21 @@ def is_discussion_notification_public_id(value: object) -> bool:
     if not isinstance(value, str):
         return False
     return bool(DISCUSSION_NOTIFICATION_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_campaign_list_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(CAMPAIGN_LIST_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_campaign_list_column_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(CAMPAIGN_LIST_COLUMN_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_campaign_list_item_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(CAMPAIGN_LIST_ITEM_PUBLIC_ID_PATTERN.fullmatch(value))

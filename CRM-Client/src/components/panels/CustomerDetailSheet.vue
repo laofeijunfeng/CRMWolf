@@ -32,6 +32,14 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
+import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { ContextTabs, PersonAvatar, RefreshProgressBar } from '@/components/crmwolf'
@@ -75,6 +83,8 @@ import {
   AlertTriangle,
   Box,
   Briefcase,
+  ListFilter,
+  MoreHorizontal,
   Building2,
   ChevronRight,
   FolderOpen,
@@ -1757,6 +1767,8 @@ interface TimelineReaderExpose {
 const timelinePanelRef = ref<TimelineReaderExpose | null>(null)
 /** 右栏「团队成员」清单里的那个面板实例：入口行的 ＋ 要调它的 openCreate */
 const customerMembersFocusRef = ref<{ openCreate: () => Promise<void> } | null>(null)
+const addToCampaignOpen = ref(false)
+const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
 
 /** 右栏清单抬头 = 标题 · 计数（v3 图 94：不写「客户 ›」，面板里不再重复分组标题） */
 
@@ -2091,7 +2103,29 @@ const focusAddLabel = computed<string>(() => {
       >
       <!-- 抽屉级动作放关闭行行尾（审批来源模式只读，没有） -->
       <template v-if="customer && !isSourceMode" #bar-extra>
-        <AskAssistantButton @click="askAssistant" />
+        <div class="inline-flex items-center gap-space-1">
+          <AskAssistantButton @click="askAssistant" />
+          <DropdownMenu v-if="!embedded">
+            <DropdownMenuTrigger as-child>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
+                aria-label="更多操作"
+                data-testid="customer-detail-more-btn"
+              >
+                <MoreHorizontal class="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="min-w-menu">
+              <DropdownMenuItem data-testid="customer-detail-add-campaign" @select="addToCampaignOpen = true">
+                <ListFilter class="size-4 text-brand" aria-hidden="true" />
+                加入专题清单
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </template>
       <template #directory>
       <Transition name="drilldown-fade" mode="out-in">
@@ -2199,6 +2233,16 @@ const focusAddLabel = computed<string>(() => {
             </div>
           </div>
           <div v-else class="customer-detail-sheet__body relative flex h-full flex-col gap-space-6 p-space-6 max-sm:gap-space-4">
+            <!-- 进行中专题清单反显条 -->
+            <EntityCampaignBacklinkBar
+              v-if="customer && !isSourceMode"
+              ref="campaignBacklinkRef"
+              entity-type="CUSTOMER"
+              :entity-id="customer.public_id || customerId"
+              :readonly="isSourceMode"
+              :embedded="embedded"
+              @navigate="handleSurfaceOpenChange(false)"
+            />
             <!-- 移动端 v2 统一 Hero 摘要卡 + 分段 Tabs（仅 < 768px 展示） -->
             <section v-if="customer && !isSourceMode" class="customer-mobile-hero mobile-detail-hero" aria-label="客户摘要">
               <div class="mobile-detail-hero__head">
@@ -3232,6 +3276,16 @@ const focusAddLabel = computed<string>(() => {
     :open="tradePartyDialogOpen"
     @update:open="handleTradePartyDialogClose"
     @success="handleTradePartySuccess"
+  />
+
+  <!-- 单条加入专题清单弹窗 -->
+  <AddToCampaignDialog
+    v-if="customer && !isSourceMode && !embedded"
+    v-model:open="addToCampaignOpen"
+    entity-type="CUSTOMER"
+    :entity-ids="[customer.public_id || String(customerId ?? '')]"
+    elevated
+    @added="void campaignBacklinkRef?.refresh()"
   />
 </template>
 

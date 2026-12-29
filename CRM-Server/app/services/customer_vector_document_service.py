@@ -172,6 +172,8 @@ class CustomerVectorDocumentService:
         *,
         commit: bool = True,
     ) -> CustomerVectorDocument | None:
+        if task.customer_id is None:
+            return None
         customer = self._get_customer(db, int(task.customer_id), int(task.team_id))
         commitment = None
         if task.commitment_id is not None:

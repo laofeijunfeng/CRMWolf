@@ -21,6 +21,7 @@ from app.api import (
     assistant_settings,
     auth,
     business_journeys,
+    campaign_lists,
     contracts,
     customer_activities,
     customer_deal_journeys,
@@ -149,6 +150,7 @@ api_router.include_router(internal_discussions.router)
 api_router.include_router(business_journeys.router)
 api_router.include_router(system_configs.router)
 api_router.include_router(view_preferences.router)
+api_router.include_router(campaign_lists.router)
 api_router.include_router(payments.router)
 api_router.include_router(invoices.router, prefix="/v1")
 api_router.include_router(invoices.invoice_router, prefix="/v1")

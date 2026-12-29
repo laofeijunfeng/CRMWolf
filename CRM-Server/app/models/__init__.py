@@ -38,6 +38,17 @@ from app.models.automation import (
     AutomationTriggerKind,
     AutomationVersion,
 )
+from app.models.campaign_list import (
+    CampaignList,
+    CampaignListColumn,
+    CampaignListColumnType,
+    CampaignListEntityType,
+    CampaignListItem,
+    CampaignListOptionTone,
+    CampaignListScope,
+    CampaignListStatus,
+    CampaignListTemplateKey,
+)
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
 from app.models.contract_change import ContractChangeRequest
@@ -237,6 +248,15 @@ __all__ = [
     "AutomationStepStatus",
     "AutomationTriggerKind",
     "AutomationVersion",
+    "CampaignList",
+    "CampaignListColumn",
+    "CampaignListColumnType",
+    "CampaignListEntityType",
+    "CampaignListItem",
+    "CampaignListOptionTone",
+    "CampaignListScope",
+    "CampaignListStatus",
+    "CampaignListTemplateKey",
     "ChartTemplate",
     "ChartTemplateScope",
     "CommandExecution",

@@ -38,6 +38,7 @@ class FollowUpTaskKind:
 
 
 class FollowUpTaskLinkedEntityType:
+    LEAD = "LEAD"
     CUSTOMER = "CUSTOMER"
     OPPORTUNITY = "OPPORTUNITY"
     CONTRACT = "CONTRACT"
@@ -47,8 +48,9 @@ class FollowUpTaskLinkedEntityType:
 
     ALL = frozenset(
         {
-            CUSTOMER,
+            LEAD,
             OPPORTUNITY,
+            CUSTOMER,
             CONTRACT,
             PAYMENT_PLAN,
             INVOICE,
@@ -254,7 +256,7 @@ class FollowUpTask(Base):
     customer_id = Column(
         BigInteger,
         ForeignKey("crm_customers.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
         comment="客户ID",
     )

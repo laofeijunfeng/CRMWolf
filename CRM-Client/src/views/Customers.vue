@@ -109,6 +109,7 @@ import {
   type CommandExecutionResponse,
   type CommandRequestOptions,
 } from '@/api/command'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 
 // 自动从 route.meta.title 设置页面标题
 usePageTitle()
@@ -141,6 +142,7 @@ const selectedCustomerIds = ref<(string | number)[]>([])
 const batchTransferDialogOpen = ref(false)
 const batchReturnDialogOpen = ref(false)
 const batchClaimDialogOpen = ref(false)
+const addToCampaignDialogOpen = ref(false)
 const selectedCustomer = ref<CustomerResponse | null>(null)
 
 interface CustomerDetailSheetExpose {
@@ -1095,7 +1097,6 @@ const getCustomerSelectDisabledReason = (row: CustomerResponse): string | undefi
     if (row.owner_id !== null && row.owner_id.trim() !== '') return '该客户已有负责人，无法领取'
     return undefined
   }
-  if (!canAssignCustomer.value && !canReturnRow(row)) return '当前无该记录的批量操作权限'
   return undefined
 }
 
@@ -1105,19 +1106,23 @@ const customerBatchBarActions = computed<BatchActionBarItem[]>(() => {
       ? [{ key: 'claim', label: '批量领取', variant: 'primary' }]
       : []
   }
-  const items: BatchActionBarItem[] = []
+  const items: BatchActionBarItem[] = [
+    { key: 'campaign', label: '+ 加入专题清单', variant: 'primary' },
+  ]
   if (canAssignCustomer.value) {
-    items.push({ key: 'transfer', label: '批量移交客户', variant: 'primary' })
+    items.push({ key: 'transfer', label: '批量移交客户', variant: 'secondary' })
   }
   if (canReturnCustomer.value) {
-    items.push({ key: 'return', label: '批量退回公海', variant: items.length === 0 ? 'primary' : 'secondary' })
+    items.push({ key: 'return', label: '批量退回公海', variant: 'secondary' })
   }
   return items
 })
 
 const handleCustomerBatchAction = (key: string): void => {
   if (selectedCustomers.value.length === 0) return
-  if (key === 'transfer') {
+  if (key === 'campaign') {
+    addToCampaignDialogOpen.value = true
+  } else if (key === 'transfer') {
     batchTransferDialogOpen.value = true
   } else if (key === 'return') {
     batchReturnDialogOpen.value = true
@@ -2770,6 +2775,14 @@ defineExpose({
         items: selectedCustomers.map((item) => ({ id: item.id, expected_version: item.version })),
       }, options)"
       @completed="handleCustomerBatchCompleted"
+    />
+
+    <!-- 批量加入专题清单弹窗 -->
+    <AddToCampaignDialog
+      v-model:open="addToCampaignDialogOpen"
+      entity-type="CUSTOMER"
+      :entity-ids="selectedCustomers.map((item) => String(item.id))"
+      @added="clearSelectedCustomers()"
     />
   </div>
 </template>

@@ -64,6 +64,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
 import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
 import { isCollaborationTodo } from '@/components/todo/todoUtils'
+import LeadDetailSheet from '@/components/panels/LeadDetailSheet.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
 import ContractDetailSheet from '@/components/panels/ContractDetailSheet.vue'
@@ -141,6 +142,7 @@ type TrackingRow = FollowUpTaskItem & {
 
 type LinkedEntitySheetState =
   | { type: 'customer'; customerId: string }
+  | { type: 'lead'; leadId: string }
   | { type: 'opportunity'; opportunityId: string }
   | { type: 'contract'; contractId: number }
   | { type: 'payment_plan'; planId: number }
@@ -300,6 +302,7 @@ const fields: ListFieldDefinition[] = [
     label: '关联单据',
     type: 'enum',
     options: [
+      { value: 'LEAD', label: '线索' },
       { value: 'CUSTOMER', label: '客户' },
       { value: 'OPPORTUNITY', label: '商机' },
       { value: 'CONTRACT', label: '合同' },
@@ -762,6 +765,12 @@ function openLinkedEntitySheet(task: FollowUpTaskItem): boolean {
   const linked = task.linked_entity
   if (!linked || !linked.can_view || linked.entity_deleted) return false
 
+  if (linked.entity_type === 'LEAD') {
+    const lid = (linked.public_id ?? linked.entity_id ?? '').trim()
+    if (lid === '') return false
+    activeLinkedSheet.value = { type: 'lead', leadId: lid }
+    return true
+  }
   if (linked.entity_type === 'CUSTOMER') {
     const cid = (linked.public_id ?? linked.entity_id ?? task.customer?.public_id ?? '').trim()
     if (cid === '') return false
@@ -2363,8 +2372,15 @@ watchEffect(() => {
     </DetailSheetSurface>
 
     <!-- 6 类单据原地右侧抽屉（点击有权关联单据芯片 / 飞书卡片深链直接打开，不丢待办列表筛选与页码） -->
+    <LeadDetailSheet
+      v-if="activeLinkedSheet?.type === 'lead'"
+      :visible="true"
+      :lead-id="activeLinkedSheet.leadId"
+      @update:visible="!$event && closeLinkedEntitySheet()"
+      @refresh="void refreshActiveView()"
+    />
     <CustomerDetailSheet
-      v-if="activeLinkedSheet?.type === 'customer'"
+      v-else-if="activeLinkedSheet?.type === 'customer'"
       :visible="true"
       :customer-id="activeLinkedSheet.customerId"
       @update:visible="!$event && closeLinkedEntitySheet()"

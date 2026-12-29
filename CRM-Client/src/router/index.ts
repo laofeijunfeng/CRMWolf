@@ -135,6 +135,12 @@ const routes: RouteRecordRaw[] = [
         meta: { requiresAuth: true, title: '待办中心' }
       },
       {
+        path: 'campaigns',
+        name: 'CampaignLists',
+        component: () => import('@/views/CampaignLists.vue'),
+        meta: { requiresAuth: true, title: '专题清单' }
+      },
+      {
         path: 'public-customers',
         name: 'PublicCustomers',
         redirect: '/customers'
