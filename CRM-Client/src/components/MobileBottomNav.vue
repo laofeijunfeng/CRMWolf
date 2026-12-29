@@ -29,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
@@ -40,6 +40,7 @@ import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { usePermissionStore } from '@/stores/permissions'
+import { useTeamStore } from '@/stores/team'
 import { canShowBusinessNavItem } from '@/businessNavigation'
 
 interface MobileNavItem {
@@ -59,6 +60,7 @@ const approvalStore = useApprovalStore()
 const followUpStore = useFollowUpConfirmationStore()
 const assistantPendingStore = useAssistantPendingStore()
 const permissionStore = usePermissionStore()
+const teamStore = useTeamStore()
 
 const { pendingCount: approvalPendingCount } = storeToRefs(approvalStore)
 const { urgentCount: urgentTodoCount } = storeToRefs(followUpStore)
@@ -146,6 +148,10 @@ const handleVisibilityChange = (): void => {
     refreshNavBadges()
   }
 }
+
+watch(() => teamStore.switchRevision, () => {
+  refreshNavBadges()
+})
 
 onMounted(() => {
   refreshNavBadges()

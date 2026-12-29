@@ -6,7 +6,6 @@ from __future__ import annotations
 from app.models.customer_activity import CustomerActivity
 from app.services.agent.bi.semantic_registry import (
     CATEGORY_OPERATORS,
-    COUNT_OPERATORS,
     OWNER_OPERATORS,
     STATUS_OPERATORS,
     TEMPORAL_OPERATORS,
@@ -21,7 +20,6 @@ from app.services.agent.bi.semantic_registry import (
 
 _DIMENSIONS = (
     DimensionDefinition("activity_kind", "活动类型", "activity_kind"),
-    DimensionDefinition("effectiveness_is_valid", "是否有效跟进", "effectiveness_is_valid"),
     DimensionDefinition("submission_source", "提交来源", "submission_source"),
     DimensionDefinition("owner_id", "负责人", "owner_id", person=True),
     DimensionDefinition("occurred_at", "发生时间", "occurred_at", kind="temporal"),
@@ -35,10 +33,6 @@ _FIELDS = (
     FieldDefinition("title", "标题", "title", "text", TEXT_OPERATORS),
     FieldDefinition("submission_source", "提交来源", "submission_source", "category", CATEGORY_OPERATORS),
     FieldDefinition("processing_status", "整理状态", "processing_status", "status", STATUS_OPERATORS),
-    FieldDefinition("effectiveness_score", "跟进评分", "effectiveness_score", "count", COUNT_OPERATORS),
-    FieldDefinition(
-        "effectiveness_is_valid", "是否有效跟进", "effectiveness_is_valid", "boolean", CATEGORY_OPERATORS
-    ),
     FieldDefinition("owner_id", "负责人", "owner_id", "owner", OWNER_OPERATORS),
     FieldDefinition("creator_id", "创建人", "creator_id", "owner", OWNER_OPERATORS),
     FieldDefinition("occurred_at", "发生时间", "occurred_at", "datetime", TEMPORAL_OPERATORS, sortable=True),
@@ -59,14 +53,6 @@ CUSTOMER_ACTIVITY_THEME = ThemeDefinition(
     dimensions=_DIMENSIONS,
     metrics=(
         MetricDefinition("activity_count", "活动数", "count", "number", "可见客户活动数量（跟进记录/会议纪要）"),
-        MetricDefinition(
-            "activity_avg_score",
-            "平均跟进评分",
-            "avg",
-            "decimal",
-            "可见客户活动的最终评分均值",
-            field="effectiveness_score",
-        ),
     ),
     joins=(JoinDefinition("customer", "many_to_one", "customer_id", "id"),),
     public_id_column="id",

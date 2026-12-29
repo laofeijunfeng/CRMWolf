@@ -680,17 +680,6 @@ const fields = computed<ListFieldDefinition[]>(() => {
     summary: false,
   },
   {
-    key: 'avg_activity_score_30d',
-    label: '近30天活动均分',
-    type: 'number',
-    group: 'touchpoint',
-    column: { width: '128px', align: 'right', visible: false },
-    filter: { operators: NUMBER_FILTER_OPS },
-    sort: true,
-    export: true,
-    summary: { kind: 'number', defaultMetric: 'avg' },
-  },
-  {
     key: 'has_overdue_followup',
     label: '有逾期跟进',
     type: 'enum',
@@ -2533,9 +2522,6 @@ defineExpose({
           <TooltipContent class="max-w-sm whitespace-pre-wrap">{{ row.last_touchpoint_summary }}</TooltipContent>
         </Tooltip>
         <span v-else class="text-muted-foreground">-</span>
-      </template>
-      <template #cell-avg_activity_score_30d="{ row }">
-        {{ row.avg_activity_score_30d != null ? Number(row.avg_activity_score_30d).toFixed(1) : '-' }}
       </template>
       <template #cell-has_overdue_followup="{ row }">
         <StatusBadge v-if="row.has_overdue_followup === 'YES'" status="danger" type="generic" label="有逾期" />

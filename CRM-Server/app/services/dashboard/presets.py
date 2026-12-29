@@ -292,7 +292,7 @@ SYSTEM_PRESET_DASHBOARDS: tuple[PresetDashboardSpec, ...] = (
                 ),
             ),
             PresetWidgetSpec(
-                title="本月有效跟进数",
+                title="本月跟进数",
                 widget_kind="kpi",
                 chart_type="kpi",
                 row_index=0,
@@ -303,7 +303,6 @@ SYSTEM_PRESET_DASHBOARDS: tuple[PresetDashboardSpec, ...] = (
                     metric_op="count",
                     chart_type="kpi",
                     filters=_fg(
-                        _fc("effectiveness_is_valid", "eq", True),
                         _fc("occurred_at", "relative_period", "this_month"),
                     ),
                     compare_previous=True,
@@ -378,7 +377,7 @@ SYSTEM_PRESET_DASHBOARDS: tuple[PresetDashboardSpec, ...] = (
                     metric_op="count",
                     primary_dimension="occurred_at",
                     time_grain="week",
-                    secondary_dimension="effectiveness_is_valid",
+                    secondary_dimension="activity_kind",
                     chart_type="line",
                     filters=_fg(_fc("occurred_at", "relative_period", "last_30_days")),
                 ),
@@ -1182,7 +1181,7 @@ SYSTEM_CHART_TEMPLATES: tuple[SystemChartTemplateSpec, ...] = (
     SystemChartTemplateSpec(
         key="tpl_weekly_activity_trend",
         name="团队每周跟进趋势",
-        description="客户活动 · 总数与有效跟进折线",
+        description="客户活动 · 按活动类型统计每周跟进趋势",
         category="activity",
         recommended=True,
         widget_kind="chart",
@@ -1192,7 +1191,7 @@ SYSTEM_CHART_TEMPLATES: tuple[SystemChartTemplateSpec, ...] = (
             metric_op="count",
             primary_dimension="occurred_at",
             time_grain="week",
-            secondary_dimension="effectiveness_is_valid",
+            secondary_dimension="activity_kind",
             chart_type="line",
             filters=_fg(_fc("occurred_at", "relative_period", "last_30_days")),
         ),

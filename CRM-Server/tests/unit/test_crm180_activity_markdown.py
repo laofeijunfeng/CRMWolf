@@ -164,7 +164,7 @@ def test_retry_ai_processing_increments_revision_skips_stale_job_and_is_idempote
     assert result.activity.activity_revision == 2
     assert result.activity.processing_status == CustomerActivityProcessingStatus.PENDING.value
     assert result.activity.processing_error is None
-    assert result.activity.effectiveness_status == CustomerActivityEffectivenessStatus.PENDING.value
+    assert result.activity.effectiveness_status is None
     assert result.activity.effectiveness_error_message is None
     assert result.ai_job is not None
     assert stale_job.status == CustomerActivityAIJobStatus.SKIPPED.value
@@ -253,7 +253,7 @@ def test_cutover_migration_enqueues_pending_ai_job_and_enforces_6a_and_q3a(db_se
     activity = migrated[0]
     assert activity.submission_source == CustomerActivitySubmissionSource.CUTOVER_MIGRATION.value
     assert activity.processing_status == CustomerActivityProcessingStatus.PENDING.value
-    assert activity.effectiveness_status == CustomerActivityEffectivenessStatus.PENDING.value
+    assert activity.effectiveness_status is None
 
     requests = customer_activity_ai_job_service.enqueue_pending_migrated_for_customer(
         db_session,

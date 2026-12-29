@@ -330,123 +330,28 @@ describe('CustomerTracking inline follow-up confirmations', () => {
     followUpConfirmationApi.resolve.mockResolvedValue(resolvedResponse)
   })
 
-  it('does not expose a confirmation tab and renders the case on its matching task', async () => {
+  it('exposes the 4 unified tabs without 需确认 and never renders retired AI confirmation badges (CRM-332)', async () => {
     const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
     await flushPromises()
 
+    expect(topBarState.tabs.map(tab => tab.label)).toEqual(['待处理', '我派出的', '已完成', '已关闭'])
     expect(topBarState.tabs.map(tab => tab.label)).not.toContain('待确认')
+    expect(topBarState.tabs.map(tab => tab.label)).not.toContain('需确认')
     const task = wrapper.get('[data-testid="task-fut_10"]')
-    expect(task.text()).toContain('需确认')
-    expect(task.text()).toContain('8 月 13 号待办的「本周四反馈新的数据分级分类收集表给张雷雨」现在完成了吗?')
-    expect(task.get('[data-action="确认"]').exists()).toBe(true)
-
-    const unrelatedTask = wrapper.get('[data-testid="task-fut_11"]')
-    expect(unrelatedTask.text()).not.toContain('需确认')
-    expect(unrelatedTask.text()).not.toContain('上次安排的')
-    expect(unrelatedTask.find('[data-action="确认"]').exists()).toBe(false)
+    expect(task.text()).not.toContain('需确认')
+    expect(task.find('[data-action="确认"]').exists()).toBe(false)
   })
 
-  it('resolves the task-owned case through the confirmation API and refreshes tasks', async () => {
-    const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
-    await flushPromises()
-
-    await wrapper.get('[data-action="确认"]').trigger('click')
-    await flushPromises()
-
-    expect(followUpConfirmationApi.resolve).toHaveBeenCalledWith('fuc_case_13', { reply_text: '已完成' })
-    expect(followUpTaskApi.transition).not.toHaveBeenCalled()
-    expect(followUpTaskApi.list).toHaveBeenCalledTimes(2)
-  })
-
-  it('closes the detail sheet after manually completing the selected task', async () => {
+  it('renders unified single-track edit and dual-path complete actions on FOLLOW_UP tasks (CRM-332)', async () => {
     const task = regularTaskFixture()
-    const completedTask = { ...task, status: 'COMPLETED' }
-    followUpTaskApi.list
-      .mockResolvedValueOnce({ items: [task], total: 1 })
-      .mockResolvedValueOnce({ items: [], total: 0 })
+    followUpTaskApi.list.mockResolvedValue({ items: [task], total: 1 })
     followUpTaskApi.getDetail.mockResolvedValue(task)
-    followUpTaskApi.transition.mockResolvedValue({
-      executed: true,
-      result: {},
-      task: completedTask,
-    })
 
     const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
     await flushPromises()
 
-    await wrapper.get('[data-testid="task-fut_12"]').trigger('click')
-    await flushPromises()
-    const completeButton = wrapper.get('[data-testid="tracking-detail-sheet"]').findAll('button').find(button => button.text() === '完成')
-    expect(completeButton).toBeDefined()
-    await completeButton!.trigger('click')
-    await flushPromises()
-
-    expect(followUpTaskApi.transition).toHaveBeenCalledWith('fut_12', {
-      action: 'complete',
-      reason: 'manual_complete',
-    }, expect.objectContaining({
-      correlationId: expect.any(String),
-      idempotencyKey: expect.any(String),
-      operationId: expect.any(String),
-    }))
-    expect(wrapper.find('[data-testid="tracking-detail-sheet"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="task-fut_12"]').exists()).toBe(false)
-  })
-
-  it('closes the detail sheet after completing a pending confirmation', async () => {
-    followUpTaskApi.list
-      .mockResolvedValueOnce({ items: [taskFixture(), unrelatedTaskFixture()], total: 2 })
-      .mockResolvedValueOnce({ items: [unrelatedTaskFixture()], total: 1 })
-    followUpTaskApi.getDetail.mockResolvedValue(taskFixture())
-
-    const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
-    await flushPromises()
-
-    await wrapper.get('[data-testid="task-fut_10"]').trigger('click')
-    await flushPromises()
-    const confirmButton = wrapper.get('[data-testid="tracking-detail-sheet"]').findAll('button').find(button => button.text() === '确认完成')
-    expect(confirmButton).toBeDefined()
-    await confirmButton!.trigger('click')
-    await flushPromises()
-
-    expect(followUpConfirmationApi.resolve).toHaveBeenCalledWith('fuc_case_13', { reply_text: '已完成' })
-    expect(wrapper.find('[data-testid="tracking-detail-sheet"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="task-fut_10"]').exists()).toBe(false)
-    expect(followUpTaskApi.getDetail).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not let an older list response restore a completed task', async () => {
-    const task = regularTaskFixture()
-    let resolveOldList: ((response: { items: FollowUpTaskItem[]; total: number }) => void) | undefined
-    const oldList = new Promise<{ items: FollowUpTaskItem[]; total: number }>((resolve) => {
-      resolveOldList = resolve
-    })
-    followUpTaskApi.list
-      .mockResolvedValueOnce({ items: [task], total: 1 })
-      .mockReturnValueOnce(oldList)
-      .mockResolvedValueOnce({ items: [], total: 0 })
-    followUpTaskApi.getDetail.mockResolvedValue(task)
-    followUpTaskApi.transition.mockResolvedValue({
-      executed: true,
-      result: {},
-      task: { ...task, status: 'COMPLETED' },
-    })
-
-    const wrapper = mount(CustomerTracking, { global: { plugins: [createPinia()] } })
-    await flushPromises()
-    expect(wrapper.get('[data-testid="task-fut_12"]').exists()).toBe(true)
-
-    topBarState.actions.find(action => action.id === 'refresh-tracking')?.handler()
-    await Promise.resolve()
-    await wrapper.get('[data-action="标记完成"]').trigger('click')
-    await flushPromises()
-
-    expect(followUpTaskApi.list).toHaveBeenCalledTimes(3)
-    expect(wrapper.find('[data-testid="task-fut_12"]').exists()).toBe(false)
-
-    resolveOldList?.({ items: [task], total: 1 })
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="task-fut_12"]').exists()).toBe(false)
+    const row = wrapper.get('[data-testid="task-fut_12"]')
+    expect(row.text()).toContain('完成')
+    expect(row.text()).toContain('编辑 / 改派 / 改期')
   })
 })

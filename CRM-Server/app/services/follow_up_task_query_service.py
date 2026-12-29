@@ -4,13 +4,16 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from app.core.list_query import FilterCondition, ListQueryContext, SortCondition, apply_search
 from app.core.list_query.catalogs import FOLLOW_UP_TASKS_LIST_QUERY_CATALOG
+from app.crud.customer_member import ACCESS_LEVEL_RANK
 from app.crud.permission import permission_crud
 from app.crud.product_intent import product_intent_payloads_by_owner
 from app.crud.sales_commitment import follow_up_task_confirmation_case_crud, follow_up_task_crud
 from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
+from app.models.internal_discussion import InternalDiscussion
 from app.models.sales_commitment import (
     FollowUpTask,
+    FollowUpTaskBusinessType,
     FollowUpTaskKind,
     FollowUpTaskLinkedEntityType,
     FollowUpTaskSourceType,
@@ -28,6 +31,7 @@ from app.services.follow_up_task_semantic_evidence_service import (
     follow_up_task_semantic_evidence_service,
 )
 from app.services.work_summary_service import work_summary_service
+from app.services.write_policy import WRITE_PERMISSIONS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -54,6 +58,7 @@ FOLLOW_UP_TASK_QUERY_KINDS = {
     "follow_up": FollowUpTaskKind.FOLLOW_UP,
     "collaboration": FollowUpTaskKind.COLLABORATION,
 }
+FOLLOW_UP_TASK_BUSINESS_TYPES = set(FollowUpTaskBusinessType.ALL)
 FOLLOW_UP_TASK_OWNER_SCOPES = {"mine", "customer"}
 _COLLAB_SOURCE_PREFIX = {
     FollowUpTaskLinkedEntityType.LEAD: "线索抽屉",
@@ -99,6 +104,7 @@ class FollowUpTaskQueryService:
         customer_public_id: str | None = None,
         owner_scope: str = "mine",
         task_kind: str = "all",
+        business_type: str | None = None,
         linked_entity_type: str | None = None,
         linked_entity_id: str | None = None,
         journey_chain_id: str | None = None,
@@ -112,6 +118,7 @@ class FollowUpTaskQueryService:
     ) -> dict[str, Any]:
         statuses = self._normalize_status(status)
         normalized_task_kind = self._normalize_task_kind(task_kind)
+        normalized_business_type = self._normalize_business_type(business_type)
         normalized_entity_type: str | None = None
         resolved_entity_id: int | None = None
         resolved_journey_chain = None
@@ -200,6 +207,7 @@ class FollowUpTaskQueryService:
                 team_id=team_id,
                 journey_chain_ids=resolved_journey_chain,
                 statuses=statuses,
+                business_type=normalized_business_type,
                 current_user_id=str(user_id),
                 skip=skip,
                 limit=limit,
@@ -214,6 +222,7 @@ class FollowUpTaskQueryService:
                 linked_entity_type=normalized_entity_type,
                 linked_entity_id=resolved_entity_id,
                 statuses=statuses,
+                business_type=normalized_business_type,
                 current_user_id=str(user_id),
                 skip=skip,
                 limit=limit,
@@ -232,6 +241,7 @@ class FollowUpTaskQueryService:
                 customer_id=customer.id if customer is not None else None,
                 owner_scope=owner_scope,
                 task_kind=normalized_task_kind,
+                business_type=normalized_business_type,
                 skip=skip,
                 limit=limit,
                 filters=filters,
@@ -259,6 +269,7 @@ class FollowUpTaskQueryService:
                 "query_text": semantic_query_text if normalized_retrieval_mode == "semantic_filter" else None,
                 "query_text_ignored_reason": query_text_ignored_reason,
                 "task_kind": task_kind,
+                "business_type": normalized_business_type,
                 "linked_entity_type": normalized_entity_type,
                 "linked_entity_id": str(linked_entity_id) if linked_entity_id is not None else None,
                 "journey_chain_id": str(journey_chain_id) if journey_chain_id is not None else None,
@@ -268,7 +279,7 @@ class FollowUpTaskQueryService:
             "usage_policy": {
                 "task_state_source": "mysql",
                 "semantic_evidence_source": "qdrant",
-                "rule": "任务状态、归属和权限以结构化任务表为准；向量库只提供语义候选和解释证据。",
+                "rule": "任务状态、归属和权限以结构化任务表为准;向量库只提供语义候选和解释证据。",
             },
         }
 
@@ -301,7 +312,7 @@ class FollowUpTaskQueryService:
             if task.customer_id is not None
             else None
         )
-        permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+        permission_codes = self._safe_permission_codes(db, user_id=user_id, team_id=team_id)
         uid = str(user_id)
         can_view_task = (
             task.owner_id == uid
@@ -355,6 +366,18 @@ class FollowUpTaskQueryService:
             task=task,
             permission_codes=permission_codes,
         )
+        can_create_activity_map = self._can_create_activity_by_customer(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            customers_by_id=customers_by_id,
+            permission_codes=permission_codes,
+        )
+        source_discussion_public_ids = self._source_discussion_public_ids(
+            db,
+            team_id=team_id,
+            discussion_ids=[task.source_discussion_id],
+        )
         payload = self._task_payload(
             task,
             customer,
@@ -374,6 +397,14 @@ class FollowUpTaskQueryService:
             pending_confirmations=pending_confirmations_by_task_id.get(task.id, []),
             linked_entity=linked_entities.get(int(task.id)),
             can_operate=can_operate,
+            can_create_activity_on_customer=(
+                can_create_activity_map.get(int(customer.id), False) if customer is not None else False
+            ),
+            source_discussion_public_id=(
+                source_discussion_public_ids.get(int(task.source_discussion_id))
+                if task.source_discussion_id is not None
+                else None
+            ),
         )
         payload["source_activity"] = self._activity_payload(activity, users_by_id=users_by_id)
         return payload
@@ -418,7 +449,22 @@ class FollowUpTaskQueryService:
         return FOLLOW_UP_TASK_QUERY_KINDS[key]
 
     @staticmethod
+    def _normalize_business_type(business_type: str | None) -> str | None:
+        if business_type is None:
+            return None
+        key = business_type.strip().upper()
+        if not key or key == "ALL":
+            return None
+        if key not in FOLLOW_UP_TASK_BUSINESS_TYPES:
+            raise ValueError("未知业务类型过滤")
+        return key
+
+    @staticmethod
     def _source_label(task: FollowUpTask) -> str:
+        if task.source_discussion_id is not None:
+            return "讨论转待办"
+        if task.source_activity_id is not None and task.source_type == FollowUpTaskSourceType.MANUAL:
+            return "跟进派发"
         if task.task_kind == FollowUpTaskKind.COLLABORATION:
             prefix = _COLLAB_SOURCE_PREFIX.get(task.linked_entity_type or "", "待办中心")
             suffix = "自建" if task.owner_id == task.creator_id else "派发"
@@ -467,7 +513,19 @@ class FollowUpTaskQueryService:
             tasks=tasks,
             customers_by_id=customers_by_id,
         )
-        permission_codes = {p.code for p in permission_crud.get_user_permissions(projection_db, user_id, team_id)}
+        permission_codes = self._safe_permission_codes(projection_db, user_id=user_id, team_id=team_id)
+        can_create_activity_map = self._can_create_activity_by_customer(
+            projection_db,
+            team_id=team_id,
+            user_id=user_id,
+            customers_by_id=customers_by_id,
+            permission_codes=permission_codes,
+        )
+        source_discussion_public_ids = self._source_discussion_public_ids(
+            projection_db,
+            team_id=team_id,
+            discussion_ids=[task.source_discussion_id for task in tasks],
+        )
         no_product: dict[str, Any] = {}
         return [
             self._task_payload(
@@ -489,6 +547,16 @@ class FollowUpTaskQueryService:
                     task=task,
                     permission_codes=permission_codes,
                 ),
+                can_create_activity_on_customer=(
+                    can_create_activity_map.get(int(task.customer_id), False)
+                    if task.customer_id is not None
+                    else False
+                ),
+                source_discussion_public_id=(
+                    source_discussion_public_ids.get(int(task.source_discussion_id))
+                    if task.source_discussion_id is not None
+                    else None
+                ),
             )
             for task in tasks
         ]
@@ -505,6 +573,7 @@ class FollowUpTaskQueryService:
         customer_id: int | None,
         owner_scope: str,
         task_kind: str | None,
+        business_type: str | None = None,
         skip: int,
         limit: int,
         filters: list[FilterCondition] | None,
@@ -524,6 +593,7 @@ class FollowUpTaskQueryService:
                     statuses=statuses,
                     due_window=due_window,
                     task_kind=task_kind,
+                    business_type=business_type,
                     skip=skip,
                     limit=limit,
                     filters=filters,
@@ -538,6 +608,7 @@ class FollowUpTaskQueryService:
                 due_window=due_window,
                 customer_id=customer_id,
                 task_kind=task_kind,
+                business_type=business_type,
                 needs_confirm=(status_tab == "needs_confirm"),
                 assigned_by_me=(status_tab == "assigned_by_me"),
                 include_assigned_by_me_in_terminal=(status_tab in {"completed", "cancelled"}),
@@ -571,6 +642,7 @@ class FollowUpTaskQueryService:
             statuses=None,
             due_window=due_window,
             task_kind=task_kind,
+            business_type=business_type,
         )
         rows = query.all()
         rank_by_public_id = {task_public_id: index for index, task_public_id in enumerate(semantic_task_public_ids)}
@@ -654,6 +726,78 @@ class FollowUpTaskQueryService:
             for user in rows
         }
 
+    @staticmethod
+    def _source_discussion_public_ids(
+        db: Session,
+        *,
+        team_id: int,
+        discussion_ids: list[int | None],
+    ) -> dict[int, str]:
+        ids = list(dict.fromkeys(int(did) for did in discussion_ids if did is not None))
+        if not ids:
+            return {}
+        from sqlalchemy import inspect as sa_inspect
+
+        if not sa_inspect(db.connection()).has_table("crm_internal_discussions"):
+            return {}
+        rows = (
+            db.query(InternalDiscussion.id, InternalDiscussion.public_id)
+            .filter(InternalDiscussion.team_id == team_id, InternalDiscussion.id.in_(ids))
+            .all()
+        )
+        return {int(row.id): str(row.public_id) for row in rows}
+
+    @staticmethod
+    def _safe_permission_codes(db: Session, *, user_id: int, team_id: int) -> set[str]:
+        from sqlalchemy import inspect as sa_inspect
+
+        if not sa_inspect(db.connection()).has_table("permissions"):
+            return set()
+        return {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+
+    @staticmethod
+    def _can_create_activity_by_customer(
+        db: Session,
+        *,
+        team_id: int,
+        user_id: int,
+        customers_by_id: dict[int, Customer],
+        permission_codes: set[str],
+    ) -> dict[int, bool]:
+        if not customers_by_id:
+            return {}
+        own_code, all_code = WRITE_PERMISSIONS["customer_activity"]
+        if all_code in permission_codes:
+            return {int(cid): True for cid in customers_by_id}
+        uid_str = str(user_id)
+        from sqlalchemy import inspect as sa_inspect
+
+        follow_up_rank = ACCESS_LEVEL_RANK.get("FOLLOW_UP", 2)
+        member_allowed: set[int] = set()
+        if sa_inspect(db.connection()).has_table("crm_customer_members"):
+            member_rows = (
+                db.query(CustomerMember.customer_id, CustomerMember.access_level)
+                .filter(
+                    CustomerMember.team_id == team_id,
+                    CustomerMember.user_id == uid_str,
+                    CustomerMember.customer_id.in_(list(customers_by_id.keys())),
+                    CustomerMember.is_active.is_(True),
+                )
+                .all()
+            )
+            member_allowed = {
+                int(row.customer_id)
+                for row in member_rows
+                if ACCESS_LEVEL_RANK.get(str(row.access_level), 0) >= follow_up_rank
+            }
+        return {
+            int(cid): (
+                int(cid) in member_allowed
+                or (own_code in permission_codes and customer.owner_id == uid_str)
+            )
+            for cid, customer in customers_by_id.items()
+        }
+
     def _task_payload(
         self,
         task: FollowUpTask,
@@ -665,8 +809,11 @@ class FollowUpTaskQueryService:
         pending_confirmations: list[FollowUpTaskConfirmationCase] | None = None,
         linked_entity: dict[str, Any] | None = None,
         can_operate: bool = False,
+        can_create_activity_on_customer: bool = False,
+        source_discussion_public_id: str | None = None,
     ) -> dict[str, Any]:
         users = users_by_id or {}
+        biz_type = task.business_type or FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP
         is_masked = isinstance(linked_entity, dict) and not linked_entity.get("can_view", True)
         visible_product_name = None if is_masked else product_name
         return {
@@ -694,6 +841,17 @@ class FollowUpTaskQueryService:
             "updated_time": task.updated_time.isoformat() if task.updated_time else None,
             "semantic_evidence": semantic_evidence or [],
             "task_kind": task.task_kind or FollowUpTaskKind.FOLLOW_UP,
+            "business_type": biz_type,
+            "business_type_label": FollowUpTaskBusinessType.LABELS.get(biz_type, "其他协作"),
+            "is_external_business_type": biz_type in FollowUpTaskBusinessType.EXTERNAL_TYPES,
+            "can_create_activity_on_customer": can_create_activity_on_customer,
+            "source_discussion_public_id": source_discussion_public_id,
+            "completion_mode": task.completion_mode,
+            "completion_note": task.completion_note,
+            "completed_by": task.completed_by,
+            "completed_activity_id": (
+                int(task.completed_activity_id) if task.completed_activity_id is not None else None
+            ),
             "source_label": self._source_label(task),
             "linked_entity": linked_entity,
             "can_operate": can_operate,

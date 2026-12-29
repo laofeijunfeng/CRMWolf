@@ -69,13 +69,9 @@ class CustomerActivityAIWorkflow:
         db_retry = RetryPolicy(initial_interval=0.2, backoff_factor=2.0, max_interval=2.0, max_attempts=3)
         graph.add_node("load_context", self._load_context, retry_policy=db_retry)
         graph.add_node("structure_activity", self._structure_activity, retry_policy=llm_retry)
-        graph.add_node("prepare_evaluation_context", self._prepare_evaluation_context)
-        graph.add_node("evaluate_activity", self._evaluate_activity, retry_policy=llm_retry)
         graph.add_edge(START, "load_context")
         graph.add_edge("load_context", "structure_activity")
-        graph.add_edge("structure_activity", "prepare_evaluation_context")
-        graph.add_edge("prepare_evaluation_context", "evaluate_activity")
-        graph.add_edge("evaluate_activity", END)
+        graph.add_edge("structure_activity", END)
         return graph.compile(checkpointer=checkpointer)
 
     async def run(
@@ -126,7 +122,6 @@ class CustomerActivityAIWorkflow:
             expected_activity_revision=expected_activity_revision,
         )
         structure = state.get("structure_result") or {}
-        evaluation = state.get("evaluation_result") or {}
         original = (state.get("original_context") or state.get("context") or {}).get("current_activity") or {}
         next_follow_time = self._resolve_structured_next_follow_time(
             structure,
@@ -156,10 +151,10 @@ class CustomerActivityAIWorkflow:
             next_action_source=next_action_source,
             next_follow_time=next_follow_time,
             next_follow_time_source="AI_EXTRACTED" if next_follow_time else None,
-            effectiveness_score=int(evaluation["score"]),
-            effectiveness_is_valid=bool(evaluation["is_valid"]),
-            effectiveness_reason=str(evaluation["reason"]),
-            effectiveness_detail=evaluation.get("principle_scores") or {},
+            effectiveness_score=None,
+            effectiveness_is_valid=None,
+            effectiveness_reason=None,
+            effectiveness_detail=None,
         )
 
     def _load_context(self, state: CustomerActivityAIState) -> CustomerActivityAIState:

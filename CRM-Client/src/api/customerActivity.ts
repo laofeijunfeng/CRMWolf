@@ -13,6 +13,21 @@ export interface CustomerBasicInfo {
   account_name: string
 }
 
+export interface CustomerActivityAttachedTodoCreate {
+  title: string
+  business_type?: string
+  assignee_id?: string | null
+  due_at: string
+  grant_collaborator?: boolean
+  member_role?: string | null
+}
+
+export interface CustomerActivityDeleteImpactResponse {
+  activity_id: number
+  comment_count: number
+  derived_todo_count: number
+}
+
 export interface CustomerActivityCreate {
   activity_kind: string
   source_content: string
@@ -22,6 +37,10 @@ export interface CustomerActivityCreate {
   next_follow_time_source?: 'UI_DEFAULT' | 'USER' | 'AI_EXTRACTED' | 'AGENT' | 'MIGRATED' | null
   next_action?: string | null
   deal_journey_public_id?: string | null
+  deal_journey_binding_mode?: 'auto' | 'explicit' | 'customer_only'
+  mentioned_user_ids?: number[]
+  grant_collaborator_user_ids?: number[]
+  attached_todo?: CustomerActivityAttachedTodoCreate | null
 }
 
 export interface CustomerActivityResponse {
@@ -57,6 +76,10 @@ export interface CustomerActivityResponse {
   effectiveness_status?: 'PENDING' | 'GENERATING' | 'COMPLETED' | 'FAILED' | string | null
   effectiveness_evaluated_time?: string | null
   effectiveness_error_message?: string | null
+  source_task_id?: number | null
+  mentioned_user_ids?: number[] | null
+  created_todo_public_id?: string | null
+  granted_collaborator_user_ids?: number[] | null
 }
 
 export interface CustomerActivityCreateAndCompleteTrackingResponse {
@@ -92,6 +115,10 @@ const customerActivityApi = {
   deleteActivity: (activityId: number): Promise<{ message: string }> => {
     return request.delete<{ message: string }>(`/v1/customer-activities/${activityId}`)
   },
+  getDeleteImpact: (activityId: number): Promise<CustomerActivityDeleteImpactResponse> => {
+    return request.get<CustomerActivityDeleteImpactResponse>(`/v1/customer-activities/${activityId}/delete-impact`)
+  },
+
 
   retryActivityAI: (activityId: number): Promise<CustomerActivityResponse> => {
     return request.post<CustomerActivityResponse>(`/v1/customer-activities/${activityId}/retry-ai`)

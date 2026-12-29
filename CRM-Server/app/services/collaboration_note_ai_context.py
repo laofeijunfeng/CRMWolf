@@ -31,6 +31,12 @@ from app.models.deal_journey import (
 from app.models.internal_discussion import InternalDiscussion
 from app.models.invoice import InvoiceApplication, InvoiceApplicationStatus
 from app.models.opportunity import Opportunity
+from app.models.sales_commitment import (
+    FollowUpTask,
+    FollowUpTaskBusinessType,
+    FollowUpTaskCompletionMode,
+    FollowUpTaskStatus,
+)
 from app.models.user import User
 from app.services.customer_activity_kinds import get_activity_kind_meta
 from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
@@ -431,6 +437,11 @@ class CollaborationNoteAIContextService:
         discussions = list(reversed(discussions_desc))
         discussion_lines = self._build_discussion_lines(db, discussions=discussions)
 
+        # 5b. Completed Path-2 internal collaboration todo notes (strictly financial-redacted)
+        completed_todo_lines = self._build_completed_todo_note_lines(
+            db, team_id=team_id, customer_id=customer_id
+        )
+
         # 6. Current customer note + latest MANUAL version (to preserve manual insights)
         current_note = collaboration_note_crud.get_customer_note(
             db, team_id=team_id, customer_id=customer_id
@@ -500,6 +511,11 @@ class CollaborationNoteAIContextService:
                 f"## 内部讨论记录（共 {total_discussion_count} 条，展示最近 {len(discussion_lines)} 条）\n"
                 + "\n".join(discussion_lines)
             )
+        if completed_todo_lines:
+            sections.append(
+                f"## 跨角色协作完成备注（最近 {len(completed_todo_lines)} 条，已隐去所有财务金额）\n"
+                + "\n".join(completed_todo_lines)
+            )
         if safe_current_content.strip():
             sections.append(
                 f"## 当前客户长期笔记（v{current_version}，标题：{current_title or '未命名'}）\n"
@@ -519,6 +535,7 @@ class CollaborationNoteAIContextService:
             total_activity_count > 0
             or total_journey_count > 0
             or total_discussion_count > 0
+            or completed_todo_lines
             or legacy_deal_note_ids
             or safe_current_content.strip()
         )
@@ -548,6 +565,45 @@ class CollaborationNoteAIContextService:
             return None
         row = db.query(User.name).filter(User.id == int(user_id_raw)).first()
         return str(row[0]) if row and row[0] else None
+
+    def _build_completed_todo_note_lines(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer_id: int,
+    ) -> list[str]:
+        from sqlalchemy import inspect as sa_inspect
+
+        if not sa_inspect(db.connection()).has_table("crm_follow_up_tasks"):
+            return []
+        rows = (
+            db.query(FollowUpTask)
+            .filter(
+                FollowUpTask.team_id == team_id,
+                FollowUpTask.customer_id == customer_id,
+                FollowUpTask.status == FollowUpTaskStatus.COMPLETED,
+                FollowUpTask.completion_mode == FollowUpTaskCompletionMode.INTERNAL_NOTE,
+                FollowUpTask.completion_note.isnot(None),
+            )
+            .order_by(FollowUpTask.completed_at.desc(), FollowUpTask.id.desc())
+            .limit(20)
+            .all()
+        )
+        lines: list[str] = []
+        for row in reversed(rows):
+            raw_note = (row.completion_note or "").strip()
+            if not raw_note:
+                continue
+            safe_title, _ = redact_financial_amounts(str(row.title or ""))
+            safe_note, _ = redact_financial_amounts(raw_note)
+            biz_label = FollowUpTaskBusinessType.LABELS.get(str(row.business_type or ""), "协作待办")
+            actor_name = self._resolve_user_name(db, row.completed_by or row.owner_id) or "同事"
+            when = row.completed_at.strftime("%Y-%m-%d") if row.completed_at else ""
+            lines.append(
+                f"- [{when}] {biz_label} · {actor_name} 完成「{_clip(safe_title, 80)}」：{_clip(safe_note, 300)}"
+            )
+        return lines
 
     def _build_journey_lines(
         self,

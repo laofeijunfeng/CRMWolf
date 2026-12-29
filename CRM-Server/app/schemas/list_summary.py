@@ -91,4 +91,5 @@ class LeadListSummaryRequest(BaseListSummaryRequest):
 class FollowUpTaskListSummaryRequest(BaseListSummaryRequest):
     tab: Literal["all", "open", "needs_confirm", "assigned_by_me", "completed", "cancelled"] = "open"
     task_kind: Literal["all", "follow_up", "collaboration"] = "all"
+    business_type: str | None = Field(default=None, max_length=32)
     customer_id: str | None = Field(default=None, max_length=64)

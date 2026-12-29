@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { AlertCircle, ChevronRight, Lock, RefreshCw } from 'lucide-vue-next'
+import { AlertCircle, ChevronRight, Info, Lock, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusBadge } from '@/components/crmwolf'
@@ -90,6 +90,10 @@ const isKpi = computed<boolean>(
   () => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi',
 )
 
+const deprecationNotice = computed<string | null>(() => {
+  const msg = props.data?.deprecated_notice ?? props.data?.deprecation_notice ?? null
+  return msg !== null && msg.trim() !== '' ? msg : null
+})
 const effectiveChartType = computed(() => props.data?.chart_type ?? props.widget.chart_type)
 const analysisMode = computed(() => props.data?.analysis_mode ?? props.widget.config.analysis_mode ?? 'current_distribution')
 const isStageDuration = computed<boolean>(() => analysisMode.value === 'stage_duration')
@@ -621,6 +625,19 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       </Button>
     </div>
 
+    <div
+      v-else-if="deprecationNotice !== null && (data?.status === 'empty' || data?.status === 'filtered_empty')"
+      class="flex flex-col gap-space-2"
+      role="status"
+      data-testid="widget-deprecation-notice"
+    >
+      <span class="truncate text-caption text-muted-foreground">{{ widget.title }}</span>
+      <div class="flex items-start gap-1.5 py-space-1 text-caption text-muted-foreground">
+        <Info class="mt-0.5 size-icon-xs shrink-0" aria-hidden="true" />
+        <span>{{ deprecationNotice }}</span>
+      </div>
+    </div>
+
     <button
       v-else-if="kpi !== null"
       type="button"
@@ -736,6 +753,17 @@ function handleDrilldown(bucketKey: string | null, bucketLabel: string | null): 
       <Button type="button" variant="outline" size="sm" @click="emit('retry', widget)">
         重试
       </Button>
+    </div>
+
+    <!-- Deprecated Metric Notice -->
+    <div
+      v-else-if="deprecationNotice !== null && (data?.status === 'empty' || data?.status === 'filtered_empty')"
+      class="mt-space-3 flex items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-6 text-caption text-muted-foreground"
+      role="status"
+      data-testid="widget-deprecation-notice"
+    >
+      <Info class="size-icon-sm shrink-0" aria-hidden="true" />
+      <span>{{ deprecationNotice }}</span>
     </div>
 
     <!-- Empty / Filtered empty -->

@@ -447,9 +447,16 @@ def test_status_band_comes_from_latest_valid_activity_with_next_step_or_risks(en
         next_action="发送报价",
         next_follow_time=datetime(2026, 5, 3, 10, 0),
     )
-    # Invalid scoring never drives the band, and valid rows without next step or risks are skipped.
-    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), is_valid=False, next_action="无效下一步")
-    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=True, content_json='{"risks": [" "]}')
+    # CRM-332: scoring is retired; latest activity with next_action or risks drives status_band.
+    seed_activity(
+        env,
+        customer,
+        at=datetime(2026, 5, 2, 9, 0),
+        is_valid=None,
+        next_action="发送报价",
+        next_follow_time=datetime(2026, 5, 3, 10, 0),
+    )
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=None, content_json='{"risks": [" "]}')
 
     band = get_timeline(env, customer, type="journey", keyword="无关").json()["status_band"]
     assert band == {
@@ -472,12 +479,11 @@ def test_status_band_comes_from_latest_valid_activity_with_next_step_or_risks(en
 
 def test_status_band_is_absent_without_a_qualifying_valid_activity(env):
     customer = seed_customer(env, suffix="A")
-    seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), is_valid=False, next_action="发送报价")
-    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), is_valid=True, content_json="not json")
-    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=True, next_action="他队", team_id=2)
+    seed_activity(env, customer, at=datetime(2026, 5, 1, 9, 0), is_valid=None, content_json='{"risks": [" "]}')
+    seed_activity(env, customer, at=datetime(2026, 5, 2, 9, 0), is_valid=None, content_json="not json")
+    seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=None, next_action="他队", team_id=2)
 
     assert get_timeline(env, customer).json()["status_band"] is None
-
 
 def seed_contract(
     env,

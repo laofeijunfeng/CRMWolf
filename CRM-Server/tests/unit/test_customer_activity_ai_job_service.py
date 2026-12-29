@@ -329,7 +329,6 @@ class _CompletingWriteService:
             activity=SimpleNamespace(id=kwargs["activity_id"]),
             activity_revision=next_revision,
             post_commit_job=None,
-            customer_intelligence_request=None,
         )
 
     def kick(self, result):
@@ -479,7 +478,7 @@ async def test_max_attempt_failure_keeps_source_activity_and_projects_failed_sta
     assert result.success is False
     assert result.retryable is False
     assert activity.processing_status == "FAILED"
-    assert activity.effectiveness_status == "FAILED"
+    assert activity.effectiveness_status == "PENDING"
     db_session.expire_all()
     persisted = crud.get_by_public_id(db_session, team_id=1, public_id=job.public_id)
     assert persisted is not None

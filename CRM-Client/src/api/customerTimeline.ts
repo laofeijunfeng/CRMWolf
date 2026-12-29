@@ -3,16 +3,34 @@ import { normalizeActivity, type CustomerActivityResponse } from '@/api/customer
 import {
   CustomerTimelineResponseSchema,
   type CustomerTimelineActivityPayload,
+  type CustomerTimelineDerivedTodo,
   type CustomerTimelineDiscussionItem,
   type CustomerTimelineJourney,
   type CustomerTimelineJourneyEventItem,
+  type CustomerTimelineMention,
   type CustomerTimelineResponsePayload,
+  type CustomerTimelineSourceTaskBadge,
+  type CustomerTimelineTodoCompletion,
+  type CustomerTimelineTodoCompletionItem,
   type CustomerTimelineType
 } from '@/schemas/customerTimeline'
 
-export type { CustomerTimelineDiscussionItem }
+export type {
+  CustomerTimelineDerivedTodo,
+  CustomerTimelineDiscussionItem,
+  CustomerTimelineMention,
+  CustomerTimelineSourceTaskBadge,
+  CustomerTimelineTodoCompletion,
+  CustomerTimelineTodoCompletionItem
+}
 
-export type CustomerTimelineActivity = CustomerActivityResponse & { display_summary: string }
+export type CustomerTimelineActivity = CustomerActivityResponse & {
+  display_summary: string
+  comments: CustomerTimelineActivityPayload['comments']
+  derived_todos: CustomerTimelineDerivedTodo[]
+  source_task: CustomerTimelineSourceTaskBadge | null
+  mentions: CustomerTimelineMention[]
+}
 
 export interface CustomerTimelineActivityItem {
   kind: 'activity'
@@ -26,6 +44,7 @@ export type CustomerTimelineItem =
   | CustomerTimelineActivityItem
   | CustomerTimelineDiscussionItem
   | CustomerTimelineJourneyEventItem
+  | CustomerTimelineTodoCompletionItem
 
 export type CustomerTimelinePage = Omit<CustomerTimelineResponsePayload, 'items'> & {
   items: CustomerTimelineItem[]

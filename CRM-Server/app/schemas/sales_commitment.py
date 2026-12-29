@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime  # noqa: TC003 - Pydantic resolves datetime annotations at runtime.
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.sales_commitment import (
     DueAtGranularity,
+    FollowUpTaskBusinessType,
+    FollowUpTaskCompletionMode,
     FollowUpTaskConfirmationResolutionAction,
     FollowUpTaskConfirmationStatus,
     FollowUpTaskEventType,
@@ -37,6 +39,8 @@ FOLLOW_UP_TASK_KINDS = {
     FollowUpTaskKind.FOLLOW_UP,
     FollowUpTaskKind.COLLABORATION,
 }
+FOLLOW_UP_TASK_BUSINESS_TYPES = set(FollowUpTaskBusinessType.ALL)
+FOLLOW_UP_TASK_COMPLETION_MODES = set(FollowUpTaskCompletionMode.ALL)
 FOLLOW_UP_TASK_LINKED_ENTITY_TYPES = set(FollowUpTaskLinkedEntityType.ALL)
 FOLLOW_UP_TASK_SOURCE_TYPES = {
     FollowUpTaskSourceType.CUSTOMER_ACTIVITY,
@@ -229,6 +233,7 @@ class FollowUpTaskInternalCreate(BaseModel):
     commitment_id: int | None = Field(None, description="关联承诺内部ID")
     deal_journey_id: int | None = Field(None, description="业务旅程内部ID")
     task_kind: str = Field(FollowUpTaskKind.FOLLOW_UP, description="任务双轨类型")
+    business_type: str = Field(FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP, description="中性业务类型")
     linked_entity_type: str | None = Field(None, description="关联单据类型")
     linked_entity_id: int | None = Field(None, description="关联单据内部ID")
     linked_entity_public_id: str | None = Field(None, max_length=64, description="关联单据对外ID")
@@ -249,6 +254,7 @@ class FollowUpTaskInternalCreate(BaseModel):
     source_type: str = Field(..., description="来源类型")
     source_key: str | None = Field(None, min_length=1, max_length=128, description="幂等来源键")
     source_activity_id: int | None = Field(None, description="来源客户活动内部ID")
+    source_discussion_id: int | None = Field(None, description="来源内部讨论内部ID")
     source_public_id: str | None = Field(None, max_length=64, description="来源对象对外ID")
     confidence: float = Field(1.0, ge=0, le=1, description="抽取置信度")
     evidence_json: dict[str, Any] | None = Field(None, description="抽取证据和上下文")
@@ -278,6 +284,7 @@ class FollowUpTaskInternalCreate(BaseModel):
 
 class FollowUpTaskInternalUpdate(BaseModel):
     commitment_id: int | None = Field(None, description="关联承诺内部ID")
+    business_type: str | None = Field(None, max_length=32, description="中性业务类型")
     deal_journey_id: int | None = Field(None, description="业务旅程内部ID")
     owner_id: str | None = Field(None, description="任务归属人系统用户ID")
     linked_entity_number: str | None = Field(None, max_length=64, description="关联单据编号快照")
@@ -295,6 +302,10 @@ class FollowUpTaskInternalUpdate(BaseModel):
     confidence: float | None = Field(None, ge=0, le=1, description="抽取置信度")
     evidence_json: dict[str, Any] | None = Field(None, description="抽取证据和上下文")
     completed_at: datetime | None = Field(None, description="完成时间")
+    completion_mode: str | None = Field(None, max_length=24, description="完成沉淀路径")
+    completion_note: str | None = Field(None, description="仅标记完成时的一句话备注")
+    completed_by: str | None = Field(None, max_length=100, description="完成操作人")
+    completed_activity_id: int | None = Field(None, description="完成并记跟进生成的客户活动ID")
     cancelled_at: datetime | None = Field(None, description="取消时间")
 
     @field_validator("status")
@@ -811,6 +822,14 @@ class CollaborationTodoCreateRequest(BaseModel):
     assignee_id: str = Field(..., min_length=1, max_length=100, description="执行人用户ID")
     linked_entity_type: str = Field(..., description="关联单据类型")
     linked_entity_id: str | int = Field(..., description="关联单据ID(对外ID或数字ID)")
+    business_type: str = Field(
+        default=FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP,
+        description="中性业务类型",
+    )
+    source_activity_id: int | None = Field(None, description="来源客户活动ID(转待办)")
+    source_discussion_public_id: str | None = Field(None, max_length=64, description="来源内部讨论ID(转待办)")
+    grant_collaborator: bool = Field(default=False, description="派发时同步加执行人为客户协作成员(FOLLOW_UP)")
+    member_role: str | None = Field(None, max_length=20, description="协作成员角色")
 
     @field_validator("title")
     @classmethod
@@ -828,12 +847,23 @@ class CollaborationTodoCreateRequest(BaseModel):
             raise ValueError("不支持的关联单据类型")
         return normalized
 
+    @field_validator("business_type")
+    @classmethod
+    def business_type_must_be_known(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in FOLLOW_UP_TASK_BUSINESS_TYPES:
+            raise ValueError("不支持的待办业务类型")
+        return normalized
+
 
 class CollaborationTodoUpdateRequest(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=255, description="待办内容")
     description: str | None = Field(None, max_length=2000, description="补充说明")
     due_at: datetime | None = Field(None, description="截止时间")
     assignee_id: str | None = Field(None, min_length=1, max_length=100, description="执行人用户ID")
+    business_type: str | None = Field(None, description="中性业务类型")
+    grant_collaborator: bool = Field(default=False, description="改派时同步加执行人为客户协作成员(FOLLOW_UP)")
+    member_role: str | None = Field(None, max_length=20, description="协作成员角色")
 
     @field_validator("title")
     @classmethod
@@ -845,12 +875,64 @@ class CollaborationTodoUpdateRequest(BaseModel):
             raise ValueError("待办内容不能为空")
         return cleaned
 
+    @field_validator("business_type")
+    @classmethod
+    def business_type_must_be_known(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if normalized not in FOLLOW_UP_TASK_BUSINESS_TYPES:
+            raise ValueError("不支持的待办业务类型")
+        return normalized
+
+
+class TodoCompleteNextTodoRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255, description="下一步待办内容")
+    business_type: str = Field(default=FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP, description="中性业务类型")
+    assignee_id: str | None = Field(None, max_length=100, description="下一步待办执行人(可指派任意同事实现链式接力)")
+    due_at: datetime = Field(..., description="下一步待办截止时间")
+    grant_collaborator: bool = Field(default=False, description="同步加执行人为客户协作成员(FOLLOW_UP)")
+    member_role: str | None = Field(None, max_length=20, description="协作成员角色")
+
+    @field_validator("business_type")
+    @classmethod
+    def next_business_type_must_be_known(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in FOLLOW_UP_TASK_BUSINESS_TYPES:
+            raise ValueError("不支持的待办业务类型")
+        return normalized
+
+
+class TodoCompleteRequest(BaseModel):
+    mode: Literal["activity", "internal_note"] = Field(
+        ..., description="完成沉淀路径: activity=完成并记跟进, internal_note=仅标记完成"
+    )
+    activity_kind: str = Field(default="PHONE_FOLLOW_UP", description="正式跟进活动分类")
+    source_content: str | None = Field(None, description="对外跟进内容(mode=activity时必填)")
+    occurred_at: datetime | None = Field(None, description="跟进发生时间")
+    deal_journey_public_id: str | None = Field(None, description="关联业务旅程对外ID")
+    deal_journey_binding_mode: Literal["auto", "explicit", "customer_only"] = Field(
+        default="auto", description="旅程绑定模式"
+    )
+    mentioned_user_ids: list[int] = Field(default_factory=list, description="正文中内联 @ 同事ID列表")
+    grant_collaborator_user_ids: list[int] = Field(default_factory=list, description="一键加协作成员ID列表")
+    next_todo: TodoCompleteNextTodoRequest | None = Field(None, description="下一步待办(可选链式接力)")
+    completion_note: str | None = Field(None, max_length=2000, description="仅标记完成时的一句话备注(选填)")
+
+
+class TodoCompleteResponse(BaseModel):
+    task: FollowUpTaskDetailResponse
+    activity_id: int | None = None
+    next_todo_public_id: str | None = None
+    granted_collaborator_user_ids: list[int] = Field(default_factory=list)
+
 
 class TodoUrgentSummaryResponse(BaseModel):
     urgent_count: int = 0
     pending_confirmation_count: int = 0
     overdue_count: int = 0
     due_today_count: int = 0
+    unhandled_mention_count: int = 0
     open_total: int = 0
     open_follow_up_count: int = 0
     open_collaboration_count: int = 0
@@ -865,6 +947,11 @@ class TodoAssigneeCandidateItem(BaseModel):
     primary_role_name: str | None = None
     can_view_entity: bool
     is_owner: bool = False
+    is_customer_collaborator: bool = False
+    is_recommended: bool = False
+    can_grant_collaborator: bool = False
+    recommended_member_role: str | None = None
+    recommendation_reason: str | None = None
     access_tag: str | None = None
 
 
@@ -872,9 +959,11 @@ class TodoAssigneeCandidatesResponse(BaseModel):
     entity_type: str
     entity_type_label: str
     entity_label: str
+    can_manage_customer_members: bool = False
+    recommended: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
+    others: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
     authorized: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
     masked: list[TodoAssigneeCandidateItem] = Field(default_factory=list)
-
 class FollowUpTaskQueryItemResponse(BaseModel):
     id: str
     public_id: str
@@ -906,6 +995,15 @@ class FollowUpTaskQueryItemResponse(BaseModel):
     reminder_suppressed_reason: str | None = None
     overdue_reminded_at: datetime | None = None
     pending_confirmations: list[FollowUpTaskPendingConfirmationResponse] = Field(default_factory=list)
+    business_type: str = FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP
+    business_type_label: str = "客户跟进"
+    is_external_business_type: bool = True
+    can_create_activity_on_customer: bool = False
+    source_discussion_public_id: str | None = None
+    completion_mode: str | None = None
+    completion_note: str | None = None
+    completed_by: str | None = None
+    completed_activity_id: int | None = None
 
 
 class FollowUpTaskSourceActivityResponse(BaseModel):
@@ -936,6 +1034,7 @@ class FollowUpTaskQueryFiltersResponse(BaseModel):
     linked_entity_type: str | None = None
     linked_entity_id: str | None = None
     journey_chain_id: str | None = None
+    business_type: str | None = None
 
 
 class FollowUpTaskCustomerSummaryResponse(BaseModel):

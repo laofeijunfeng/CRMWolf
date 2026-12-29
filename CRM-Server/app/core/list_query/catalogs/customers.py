@@ -129,19 +129,6 @@ def _touchpoint_count_30d_expression(context: ListQueryContext) -> ColumnElement
     )
 
 
-def _avg_activity_score_30d_expression(context: ListQueryContext) -> ColumnElement[Any]:
-    return (
-        select(func.avg(CustomerActivity.effectiveness_score))
-        .where(
-            CustomerActivity.team_id == Customer.team_id,
-            CustomerActivity.customer_id == Customer.id,
-            CustomerActivity.occurred_at >= touchpoint_window_start(context.business_now()),
-            CustomerActivity.effectiveness_score.isnot(None),
-        )
-        .scalar_subquery()
-    )
-
-
 def _has_overdue_followup_expression(context: ListQueryContext) -> ColumnElement[Any]:
     now = context.business_now()
     overdue_task = exists().where(
@@ -455,12 +442,6 @@ CUSTOMERS_LIST_QUERY_CATALOG = ListQueryCatalog(
             expression_builder=_touchpoint_count_30d_expression,
         ),
         ListQueryField(
-            key="avg_activity_score_30d",
-            type="number",
-            allowed_ops=NUMBER_OPS_WITH_BETWEEN,
-            expression_builder=_avg_activity_score_30d_expression,
-        ),
-        ListQueryField(
             key="has_overdue_followup",
             type="enum",
             expression_builder=_has_overdue_followup_expression,
@@ -564,6 +545,7 @@ CUSTOMERS_LIST_QUERY_CATALOG = ListQueryCatalog(
             expression=_has_decision_maker_expression(),
         ),
     ],
+    ignored_legacy_fields=frozenset({"avg_activity_score_30d"}),
     default_sorts=[SortCondition(field="created_time", direction="desc")],
     search_predicate=text_search_predicate(
         _customer_product_name_expression(),

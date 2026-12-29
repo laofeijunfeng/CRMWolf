@@ -198,16 +198,16 @@ describe('CustomerTimelinePanel', () => {
     expect(wrapper.emitted('filter-change')).toHaveLength(1)
   })
 
-  it('shows the journey filter only when there is more than one journey to choose from', async () => {
+  it('shows the journey filter whenever at least one journey option exists and hides it when empty', async () => {
     const timeline = useCustomerTimeline()
     await loadFirstPage(timeline, [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')])
+    timeline.journeyOptions.value = []
     const wrapper = mountPanel(timeline)
     await flushPromises()
     expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(false)
 
     timeline.journeyOptions.value = [
       { ...journey, count: 1 },
-      { public_id: `djy_${'b'.repeat(32)}`, name: '新产品试点', status: 'ACTIVE', count: 2 },
     ]
     await flushPromises()
     expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(true)
@@ -243,7 +243,7 @@ describe('CustomerTimelinePanel', () => {
     expect(wrapper.find('[data-testid="timeline-filtered-empty"]').text()).toContain('没有找到与“华东”相关的动态')
   })
 
-  it('shows the latest next step and risks above the filters, flagging an overdue follow-up', async () => {
+  it('does not render the retired read-only statusBand strip (replaced by unified TimelinePinnedTodos in CRM-332)', async () => {
     const timeline = useCustomerTimeline()
     const items = [activityItem(1, '2026-12-08T10:00:00', '确认续约预算')]
     requestGet.mockResolvedValueOnce(rawPage(items, 1, {
@@ -256,23 +256,8 @@ describe('CustomerTimelinePanel', () => {
     const wrapper = mountPanel(timeline)
     await flushPromises()
 
-    expect(wrapper.find('[data-testid="timeline-status-next"]').text()).toBe('下一步12-05 · 安排产品演示已逾期')
-    expect(wrapper.find('[data-testid="timeline-status-risks"]').text()).toBe('风险预算未批、竞品压价')
-
-    requestGet.mockResolvedValueOnce(rawPage(items, 1, {
-      next_action: null,
-      next_follow_time: null,
-      is_overdue: false,
-      risks: ['决策人变更'],
-    }))
-    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'merge')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="timeline-status-next"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="timeline-status-risks"]').text()).toBe('风险决策人变更')
-
-    await loadFirstPage(timeline, items)
-    await flushPromises()
     expect(wrapper.find('[data-testid="timeline-status-band"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="timeline-status-next"]').exists()).toBe(false)
   })
 
   it('offers a filter reset when the filtered list is empty', async () => {

@@ -95,8 +95,8 @@ class CapabilityTransport:
         reading=None,
     ):
         self.quality = quality or {
-            "score": 82, "reason": "事实完整",
-            "principle_scores": [{"name": "客户反馈", "score": 18, "max_score": 20, "comment": "清晰"}],
+            "sufficient": True,
+            "reason": "事实完整",
             "supplement_question": None,
         }
         self.failure = failure
@@ -307,8 +307,9 @@ async def test_configuration_changed_during_probe_cannot_be_certified(configured
 
 def test_quality_wire_response_normalizes_open_consumer_map():
     result = AssistantQualityResponse.model_validate({
-        "score": 82, "reason": "事实完整",
-        "principle_scores": [{"name": "客户反馈", "score": 18, "max_score": 20, "comment": "清晰"}],
+        "sufficient": True,
+        "reason": "事实完整",
         "supplement_question": None,
-    }).to_activity_score()
-    assert result.principle_scores["客户反馈"].max_score == 20
+    })
+    assert result.sufficient is True
+    assert result.reason == "事实完整"

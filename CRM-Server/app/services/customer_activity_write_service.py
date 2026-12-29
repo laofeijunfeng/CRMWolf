@@ -52,6 +52,10 @@ from app.services.follow_up_task_confirmation_cleanup_service import (
     FollowUpTaskConfirmationCleanupService,
     follow_up_task_confirmation_cleanup_service,
 )
+from app.services.outbound_notification_job_service import (
+    OutboundNotificationJobRequest,
+    outbound_notification_job_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +65,13 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from app.models.customer_activity import CustomerActivity
+    from app.schemas.customer import CustomerMemberRole
     from app.schemas.customer_activity import CustomerActivityCreate
 
 
 @dataclass(frozen=True)
 class CustomerActivityFinalization:
-    """Canonical structured content and the one final persisted score."""
+    """Canonical structured content (scoring retired in CRM-332; score fields nullable for legacy callers)."""
 
     title: str | None
     content_json: dict
@@ -75,10 +80,10 @@ class CustomerActivityFinalization:
     next_action_source: str | None
     next_follow_time: datetime | None
     next_follow_time_source: str | None
-    effectiveness_score: int
-    effectiveness_is_valid: bool
-    effectiveness_reason: str
-    effectiveness_detail_json: str | None
+    effectiveness_score: int | None = None
+    effectiveness_is_valid: bool | None = None
+    effectiveness_reason: str | None = None
+    effectiveness_detail_json: str | None = None
     brief_summary: str | None = None
 
 
@@ -89,7 +94,9 @@ class CustomerActivityWriteResult:
     post_commit_job: CustomerActivityPostCommitJobRequest | None
     ai_job: CustomerActivityAIJobRequest | None = None
     follow_up_projection_job: AssistantFollowUpProjectionJobRequest | None = None
-
+    created_todo_public_id: str | None = None
+    granted_collaborator_user_ids: tuple[int, ...] = ()
+    outbound_notification_jobs: tuple[OutboundNotificationJobRequest, ...] = ()
 
 @dataclass(frozen=True)
 class CustomerActivityDeleteResult:
@@ -174,9 +181,9 @@ class CustomerActivityWriteService:
         operator_name: str | None = None,
         original_lead_id: int | None = None,
         owner_id: str | None = None,
+        source_task_id: int | None = None,
         before_commit: CustomerActivityBeforeCommit | None = None,
     ) -> CustomerActivityWriteResult:
-        """Save a form activity and its durable AI job without post-commit work."""
 
         submission_id = getattr(obj_in, "submission_id", None)
         submission_fingerprint = (
@@ -229,12 +236,13 @@ class CustomerActivityWriteService:
                 submission_source=CustomerActivitySubmissionSource.FORM.value,
                 submission_id=submission_id,
                 submission_fingerprint=submission_fingerprint,
+                source_task_id=source_task_id,
                 commit=False,
             )
             activity.processing_status = CustomerActivityProcessingStatus.PENDING.value
             activity.processing_error = None
             activity.processed_at = None
-            activity.effectiveness_status = CustomerActivityEffectivenessStatus.PENDING.value
+            activity.effectiveness_status = None
             activity.effectiveness_score = None
             activity.effectiveness_is_valid = None
             activity.effectiveness_reason = None
@@ -242,11 +250,22 @@ class CustomerActivityWriteService:
             activity.effectiveness_evaluated_time = None
             activity.effectiveness_error_message = None
             ai_job = self.ai_job_service.enqueue_in_transaction(db, activity=activity)
+            granted_ids, created_todo_public_id, notif_jobs = self._apply_form_inline_side_effects(
+                db,
+                activity=activity,
+                obj_in=obj_in,
+                customer_id=customer_id,
+                creator_id=creator_id,
+                team_id=team_id,
+            )
             result = CustomerActivityWriteResult(
                 activity=activity,
                 activity_revision=int(activity.activity_revision or 1),
                 post_commit_job=None,
                 ai_job=ai_job,
+                created_todo_public_id=created_todo_public_id,
+                granted_collaborator_user_ids=tuple(granted_ids),
+                outbound_notification_jobs=tuple(notif_jobs),
             )
             if before_commit is not None:
                 before_commit(result)
@@ -320,7 +339,7 @@ class CustomerActivityWriteService:
             activity.processing_status = CustomerActivityProcessingStatus.PENDING.value
             activity.processing_error = None
             activity.processed_at = None
-            activity.effectiveness_status = CustomerActivityEffectivenessStatus.PENDING.value
+            activity.effectiveness_status = None
             activity.effectiveness_score = None
             activity.effectiveness_is_valid = None
             activity.effectiveness_reason = None
@@ -361,8 +380,6 @@ class CustomerActivityWriteService:
     ) -> CustomerActivityWriteResult:
         """Write an Agent-finalized activity once, without creating an AI job."""
 
-        if finalization.effectiveness_score < 60 or not finalization.effectiveness_is_valid:
-            raise ValueError("Agent 最终评分未通过\uff0c不能写入客户活动")
 
         def mutate() -> CustomerActivity:
             activity = self.activity_crud.create(
@@ -424,8 +441,6 @@ class CustomerActivityWriteService:
             character not in "0123456789abcdef" for character in fingerprint
         ):
             raise CustomerActivitySubmissionConflictError("Assistant 2.0 提交缺少有效请求指纹")
-        if finalization.effectiveness_score < 60 or not finalization.effectiveness_is_valid:
-            raise ValueError("Assistant 2.0 最终评分未通过\uff0c不能写入客户活动")
         existing = self.activity_crud.get_by_submission_id(
             db, team_id=team_id, submission_id=submission_id
         )
@@ -588,7 +603,7 @@ class CustomerActivityWriteService:
                         activity_revision=int(current.activity_revision or 1),
                         post_commit_job=None,
                     )
-                raise ValueError("当前客户活动已完成整理，无需重新整理")
+                raise ValueError("当前客户活动已完成整理, 无需重新整理")
 
             self.ai_job_crud.mark_unfinished_skipped_for_activity(
                 db,
@@ -600,7 +615,7 @@ class CustomerActivityWriteService:
             current.activity_revision = int(current.activity_revision or 1) + 1
             current.processing_status = CustomerActivityProcessingStatus.PENDING.value
             current.processing_error = None
-            current.effectiveness_status = CustomerActivityEffectivenessStatus.PENDING.value
+            current.effectiveness_status = None
             current.effectiveness_error_message = None
             db.flush()
             ai_job = self.ai_job_service.enqueue_in_transaction(db, activity=current)
@@ -752,6 +767,322 @@ class CustomerActivityWriteService:
             self.post_commit_job_service.kick(result.post_commit_job)
         if result.follow_up_projection_job is not None:
             self.follow_up_projection_job_service.kick(result.follow_up_projection_job)
+        for notif_job in result.outbound_notification_jobs:
+            outbound_notification_job_service.kick(notif_job)
+
+    @staticmethod
+    def _map_business_type_to_member_role(
+        business_type: str | None,
+        explicit_role: str | None = None,
+    ) -> CustomerMemberRole:
+        from app.models.sales_commitment import FollowUpTaskBusinessType
+        from app.schemas.customer import CustomerMemberRole
+
+        if explicit_role:
+            try:
+                return CustomerMemberRole(explicit_role)
+            except ValueError:
+                pass
+        mapping = {
+            FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP: CustomerMemberRole.SALES,
+            FollowUpTaskBusinessType.PRESALES_SUPPORT: CustomerMemberRole.PRESALES,
+            FollowUpTaskBusinessType.DELIVERY_AFTERSALES: CustomerMemberRole.DELIVERY,
+            FollowUpTaskBusinessType.RENEWAL_CALLBACK: CustomerMemberRole.SUPPORT,
+        }
+        return mapping.get(str(business_type or ""), CustomerMemberRole.OTHER)
+
+    def _apply_form_inline_side_effects(
+        self,
+        db: Session,
+        *,
+        activity: CustomerActivity,
+        obj_in: CustomerActivityCreate,
+        customer_id: int,
+        creator_id: str,
+        team_id: int,
+    ) -> tuple[list[int], str | None, list[OutboundNotificationJobRequest]]:
+        """Atomically persist inline @ mentions, collaborator FOLLOW_UP grants, and attached derived todo."""
+        from uuid import uuid4
+
+        from app.core.deps import has_customer_right
+        from app.crud.customer_member import customer_member_crud
+        from app.crud.permission import permission_crud
+        from app.crud.sales_commitment import follow_up_task_crud, follow_up_task_event_crud
+        from app.models.customer import Customer
+        from app.models.deal_journey import CustomerDealJourney
+        from app.models.internal_discussion import (
+            DiscussionNotification,
+            DiscussionNotificationSourceKind,
+            DiscussionNotificationType,
+        )
+        from app.models.outbound_notification_job import OutboundNotificationEventType
+        from app.models.sales_commitment import (
+            DueAtGranularity,
+            FollowUpTaskBusinessType,
+            FollowUpTaskEventType,
+            FollowUpTaskKind,
+            FollowUpTaskLinkedEntityType,
+            FollowUpTaskSourceType,
+            FollowUpTaskStatus,
+        )
+        from app.models.team import UserTeam
+        from app.models.user import User, UserStatus
+        from app.schemas.customer import CustomerMemberAccessLevel
+        from app.schemas.sales_commitment import FollowUpTaskInternalCreate
+        from app.utils.time import business_now, normalize_due_at
+
+        mentioned_ids = list(getattr(activity, "mentioned_user_ids", None) or [])
+        requested_grant_ids = [
+            int(uid)
+            for uid in (getattr(obj_in, "grant_collaborator_user_ids", None) or [])
+            if int(uid) > 0
+        ]
+        attached_todo = getattr(obj_in, "attached_todo", None)
+        if not mentioned_ids and not requested_grant_ids and attached_todo is None:
+            return [], None, []
+
+        actor_uid = int(creator_id) if str(creator_id).isdigit() else 0
+        active_team_user_ids = {
+            int(row[0])
+            for row in db.query(User.id)
+            .join(UserTeam, (UserTeam.user_id == User.id) & (UserTeam.team_id == team_id))
+            .filter(User.status == UserStatus.ACTIVE)
+            .all()
+        }
+        customer = db.query(Customer).filter(Customer.id == customer_id, Customer.team_id == team_id).first()
+        notif_jobs: list[OutboundNotificationJobRequest] = []
+        granted_ids: list[int] = []
+
+        # 1. Validate & apply inline collaborator FOLLOW_UP grants
+        grant_targets: list[tuple[int, str | None, str | None]] = []
+        seen_grant_uids: set[int] = set()
+        for uid in requested_grant_ids:
+            if uid not in active_team_user_ids:
+                raise ValueError("只能将同团队活跃成员加为客户协作成员")
+            if uid not in seen_grant_uids:
+                seen_grant_uids.add(uid)
+                grant_targets.append((uid, None, None))
+        if attached_todo is not None and attached_todo.grant_collaborator:
+            raw_assignee = str(attached_todo.assignee_id or creator_id).strip()
+            if not raw_assignee.isdigit() or int(raw_assignee) not in active_team_user_ids:
+                raise ValueError("指派执行人必须是当前团队活跃成员")
+            assignee_uid = int(raw_assignee)
+            if assignee_uid not in seen_grant_uids:
+                seen_grant_uids.add(assignee_uid)
+                grant_targets.append((assignee_uid, attached_todo.business_type, attached_todo.member_role))
+
+        if grant_targets and customer is not None and actor_uid > 0:
+            perms = frozenset(p.code for p in permission_crud.get_user_permissions(db, actor_uid, team_id))
+            if not has_customer_right(db, customer, team_id, actor_uid, "member", perms):
+                raise PermissionError("你没有管理该客户成员的权限")
+            for target_uid, biz_type, explicit_role in grant_targets:
+                if customer.owner_id and str(customer.owner_id) == str(target_uid):
+                    continue
+                role = self._map_business_type_to_member_role(biz_type, explicit_role)
+                _, changed = customer_member_crud.ensure_at_least_access(
+                    db,
+                    team_id=team_id,
+                    customer_id=customer_id,
+                    user_id=str(target_uid),
+                    member_role=role,
+                    min_access_level=CustomerMemberAccessLevel.FOLLOW_UP,
+                    created_by=str(actor_uid),
+                    remark="客户动态协作一键授权",
+                    commit=False,
+                )
+                if changed:
+                    granted_ids.append(target_uid)
+
+        # 2. Create inline @ mention notifications on the formal activity
+        valid_mention_recipients: list[int] = []
+        for uid in mentioned_ids:
+            if uid not in active_team_user_ids:
+                raise ValueError("只能 @ 同团队活跃成员")
+            if uid != actor_uid and uid not in valid_mention_recipients:
+                valid_mention_recipients.append(uid)
+        if valid_mention_recipients and actor_uid > 0:
+            from app.services.collaboration_note_ai_context import redact_financial_amounts
+
+            actor = db.query(User).filter(User.id == actor_uid).first()
+            actor_name = str(actor.name) if actor and actor.name else "同事"
+            raw_content = (activity.source_content or "").strip()
+            snippet = raw_content[:120]
+            redacted_snippet = redact_financial_amounts(raw_content)[0][:120]
+            for recipient_uid in valid_mention_recipients:
+                notif = DiscussionNotification(
+                    team_id=team_id,
+                    discussion_id=None,
+                    root_discussion_id=None,
+                    source_activity_id=int(activity.id),
+                    source_kind=DiscussionNotificationSourceKind.ACTIVITY_MENTION,
+                    recipient_user_id=recipient_uid,
+                    actor_user_id=actor_uid,
+                    notification_type=DiscussionNotificationType.MENTION,
+                    is_read=False,
+                )
+                db.add(notif)
+                db.flush()
+                synth_disc_id = f"act_{int(activity.id)}"
+                can_view_customer = False
+                if customer is not None:
+                    recip_perms = {p.code for p in permission_crud.get_user_permissions(db, recipient_uid, team_id)}
+                    can_view_customer = (
+                        "customer:view:all" in recip_perms
+                        or ("customer:view:own" in recip_perms and customer.owner_id == str(recipient_uid))
+                        or customer_member_crud.has_access(
+                            db,
+                            team_id=team_id,
+                            customer_id=customer_id,
+                            user_id=str(recipient_uid),
+                            required_level="VIEW",
+                        )
+                    )
+                cust_name = customer.account_name if customer is not None else ""
+                if can_view_customer:
+                    notif_payload: dict[str, object] = {
+                        "mode": "authorized",
+                        "notification_type": DiscussionNotificationType.MENTION,
+                        "discussion_public_id": synth_disc_id,
+                        "author_name": actor_name,
+                        "author_role_label": "",
+                        "entity_type": "CUSTOMER_ACTIVITY",
+                        "entity_type_label": "客户跟进",
+                        "entity_display": cust_name,
+                        "customer_name": cust_name,
+                        "destination_label": "客户动态",
+                        "content_excerpt": snippet,
+                        "deep_link_path": f"/discussions/open/{synth_disc_id}",
+                    }
+                else:
+                    notif_payload = {
+                        "mode": "redacted",
+                        "notification_type": DiscussionNotificationType.MENTION,
+                        "discussion_public_id": synth_disc_id,
+                        "author_name": actor_name,
+                        "author_role_label": "",
+                        "entity_type": "CUSTOMER_ACTIVITY",
+                        "entity_type_label": "客户跟进",
+                        "customer_name": cust_name,
+                        "scope_text": "仅展示客户名称与本次跟进摘录, 不泄露客户详情",
+                        "content_excerpt": redacted_snippet,
+                        "deep_link_path": f"/discussions/open/{synth_disc_id}",
+                    }
+                job = outbound_notification_job_service.enqueue_business_event(
+                    db,
+                    team_id=team_id,
+                    event_type=OutboundNotificationEventType.DISCUSSION_NOTIFY,
+                    business_type="CUSTOMER_ACTIVITY",
+                    business_id=int(activity.id),
+                    recipient_user_ids=[recipient_uid],
+                    actor_id=str(actor_uid),
+                    payload_json=notif_payload,
+                    idempotency_key=f"{team_id}_activity_mention_{activity.id}_{recipient_uid}",
+                    commit=False,
+                )
+                if job is not None:
+                    notif_jobs.append(job)
+
+        # 3. Create optional inline attached derived todo
+        created_todo_public_id: str | None = None
+        if attached_todo is not None:
+            biz_type = str(attached_todo.business_type or FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP)
+            if biz_type not in FollowUpTaskBusinessType.ALL:
+                raise ValueError("未知待办业务类型")
+            raw_assignee = str(attached_todo.assignee_id or creator_id).strip()
+            if not raw_assignee.isdigit() or int(raw_assignee) not in active_team_user_ids:
+                raise ValueError("指派执行人必须是当前团队活跃成员")
+            assignee_uid = int(raw_assignee)
+            normalized_due = normalize_due_at(attached_todo.due_at, granularity=DueAtGranularity.DATETIME)
+            if normalized_due.due_at is None:
+                raise ValueError("待办截止时间不能为空")
+            linked_entity_type = FollowUpTaskLinkedEntityType.CUSTOMER
+            linked_entity_id = customer_id
+            linked_entity_public_id = customer.public_id if customer is not None else None
+            linked_entity_title = customer.account_name if customer is not None else None
+            if activity.deal_journey_id is not None:
+                journey = (
+                    db.query(CustomerDealJourney)
+                    .filter(
+                        CustomerDealJourney.id == activity.deal_journey_id,
+                        CustomerDealJourney.team_id == team_id,
+                    )
+                    .first()
+                )
+                if journey is not None:
+                    linked_entity_type = FollowUpTaskLinkedEntityType.DEAL_JOURNEY
+                    linked_entity_id = int(journey.id)
+                    linked_entity_public_id = journey.public_id
+                    linked_entity_title = journey.name
+            now = business_now()
+            is_other = assignee_uid != actor_uid
+            source_key = f"manual_{uuid4().hex}"
+            task_hash = hashlib.sha256(source_key.encode("utf-8")).hexdigest()
+            task = follow_up_task_crud.create(
+                db,
+                FollowUpTaskInternalCreate(
+                    team_id=team_id,
+                    customer_id=customer_id,
+                    deal_journey_id=activity.deal_journey_id,
+                    task_kind=FollowUpTaskKind.COLLABORATION,
+                    business_type=biz_type,
+                    linked_entity_type=linked_entity_type,
+                    linked_entity_id=linked_entity_id,
+                    linked_entity_public_id=linked_entity_public_id,
+                    linked_entity_title=linked_entity_title,
+                    owner_id=str(assignee_uid),
+                    creator_id=str(creator_id),
+                    title=attached_todo.title.strip(),
+                    status=FollowUpTaskStatus.OPEN,
+                    due_at=normalized_due.due_at,
+                    due_at_text=normalized_due.due_at.strftime("%Y-%m-%d %H:%M"),
+                    due_at_granularity=DueAtGranularity.DATETIME,
+                    due_at_timezone=normalized_due.due_at_timezone,
+                    source_type=FollowUpTaskSourceType.MANUAL,
+                    source_key=source_key,
+                    source_activity_id=int(activity.id),
+                    confidence=1.0,
+                    task_hash=task_hash,
+                    assigned_notified_at=now if is_other else None,
+                ),
+                commit=False,
+            )
+            follow_up_task_event_crud.record_status_change(
+                db,
+                task=task,
+                event_type=FollowUpTaskEventType.CREATED,
+                actor_id=str(creator_id),
+                previous_status=None,
+                payload_json={
+                    "business_type": biz_type,
+                    "source_activity_id": int(activity.id),
+                    "owner_id": task.owner_id,
+                    "due_at": task.due_at.isoformat() if task.due_at else None,
+                },
+                commit=False,
+            )
+            created_todo_public_id = task.public_id
+            if is_other and actor_uid > 0:
+                actor = db.query(User).filter(User.id == actor_uid).first()
+                actor_name = str(actor.name) if actor and actor.name else "同事"
+                todo_job = outbound_notification_job_service.enqueue_business_event(
+                    db,
+                    team_id=team_id,
+                    event_type=OutboundNotificationEventType.TODO_ASSIGNED,
+                    business_type="FOLLOW_UP_TASK",
+                    business_id=int(task.id),
+                    recipient_user_ids=[assignee_uid],
+                    actor_id=str(actor_uid),
+                    payload_json={
+                        "task_public_id": task.public_id,
+                        "actor_name": actor_name,
+                    },
+                    idempotency_key=f"{team_id}_todo_assigned_{task.id}_{assignee_uid}_inline",
+                    commit=False,
+                )
+                if todo_job is not None:
+                    notif_jobs.append(todo_job)
+
+        return granted_ids, created_todo_public_id, notif_jobs
 
     def _write(
         self,
@@ -783,14 +1114,13 @@ class CustomerActivityWriteService:
                 or activity_revision != previous_revision
             )
             post_commit_job = None
-            if should_enqueue:
-                if enqueue_post_commit:
-                    post_commit_job = self.post_commit_job_service.enqueue_in_transaction(
-                        db,
-                        activity=activity,
-                        trigger_type=post_commit_trigger_type,
-                        actor_id=actor_id,
-                    )
+            if should_enqueue and enqueue_post_commit:
+                post_commit_job = self.post_commit_job_service.enqueue_in_transaction(
+                    db,
+                    activity=activity,
+                    trigger_type=post_commit_trigger_type,
+                    actor_id=actor_id,
+                )
             result = CustomerActivityWriteResult(
                 activity=activity,
                 activity_revision=activity_revision,

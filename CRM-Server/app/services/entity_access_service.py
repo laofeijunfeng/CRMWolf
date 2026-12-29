@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import or_
 
 from app.constants.approval_phase import ApprovalPhase
@@ -601,6 +602,7 @@ class EntityAccessService:
         entity_type: str,
         entity_identifier: str | int,
         current_user_id: int,
+        business_type: str | None = None,
     ) -> dict[str, Any]:
         context = self.resolve_entity(
             db,
@@ -627,24 +629,34 @@ class EntityAccessService:
                 "entity_type": context.entity_type,
                 "entity_type_label": context.entity_type_full_label,
                 "entity_label": context.authorized_display_label,
+                "can_manage_customer_members": False,
+                "recommended": [],
+                "others": [],
                 "authorized": [],
                 "masked": [],
             }
 
-        # 2. Batch-load roles for all team members
+        from app.core.deps import has_customer_right
+        from app.models.sales_commitment import FollowUpTaskBusinessType
+        from app.permissions.catalog import DELIVERY, FINANCE, PRESALES, SALES, SALES_DIRECTOR
+
+        # 2. Batch-load roles (with template_key) for all team members
         role_rows = (
-            db.query(UserRole.user_id, Role.id, Role.name)
+            db.query(UserRole.user_id, Role.id, Role.name, Role.template_key)
             .join(Role, (Role.id == UserRole.role_id) & (Role.team_id == UserRole.team_id))
             .filter(UserRole.team_id == team_id, UserRole.user_id.in_(member_ids))
             .all()
         )
         roles_by_user: dict[int, list[str]] = {}
+        template_keys_by_user: dict[int, set[str]] = {}
         role_ids_by_user: dict[int, set[int]] = {}
         all_role_ids: set[int] = set()
-        for uid, rid, rname in role_rows:
+        for uid, rid, rname, tkey in role_rows:
             uid_int = int(uid)
             rid_int = int(rid)
             roles_by_user.setdefault(uid_int, []).append(str(rname))
+            if tkey:
+                template_keys_by_user.setdefault(uid_int, set()).add(str(tkey))
             role_ids_by_user.setdefault(uid_int, set()).add(rid_int)
             all_role_ids.add(rid_int)
 
@@ -663,11 +675,18 @@ class EntityAccessService:
             for rid, code in perm_rows:
                 perms_by_role.setdefault(int(rid), set()).add(str(code))
 
-        # 4. Batch-load customer collaborators for this customer
-        collaborator_ids: set[str] = set()
+        # 4. Batch-load customer collaborators & access levels + check whether current user can grant
+        collaborator_levels: dict[str, str] = {}
+        can_manage_members = False
+        customer_obj = None
         if context.customer_id is not None:
+            customer_obj = (
+                db.query(Customer)
+                .filter(Customer.team_id == team_id, Customer.id == context.customer_id)
+                .first()
+            )
             collaborator_rows = (
-                db.query(CustomerMember.user_id)
+                db.query(CustomerMember.user_id, CustomerMember.access_level)
                 .filter(
                     CustomerMember.team_id == team_id,
                     CustomerMember.customer_id == context.customer_id,
@@ -676,10 +695,52 @@ class EntityAccessService:
                 )
                 .all()
             )
-            collaborator_ids = {str(row[0]) for row in collaborator_rows}
+            collaborator_levels = {str(row[0]): str(row[1]) for row in collaborator_rows}
+            if customer_obj is not None:
+                cur_codes: set[str] = set()
+                for rid in role_ids_by_user.get(current_user_id, set()):
+                    cur_codes.update(perms_by_role.get(rid, set()))
+                can_manage_members = has_customer_right(
+                    db, customer_obj, team_id, current_user_id, "member", frozenset(cur_codes)
+                )
+        collaborator_ids = set(collaborator_levels)
+
+        biz_key = str(business_type or FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP).strip().upper()
+        biz_role_templates: dict[str, set[str]] = {
+            FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP: {SALES, SALES_DIRECTOR},
+            FollowUpTaskBusinessType.PRESALES_SUPPORT: {PRESALES},
+            FollowUpTaskBusinessType.DELIVERY_AFTERSALES: {DELIVERY},
+            FollowUpTaskBusinessType.RENEWAL_CALLBACK: {SALES, DELIVERY, SALES_DIRECTOR},
+            FollowUpTaskBusinessType.CONTRACT_LEGAL: {FINANCE, SALES_DIRECTOR},
+            FollowUpTaskBusinessType.FINANCE_PAYMENT: {FINANCE},
+            FollowUpTaskBusinessType.OTHER_COLLABORATION: set(),
+        }
+        biz_role_keywords: dict[str, tuple[str, ...]] = {
+            FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP: ("销售",),
+            FollowUpTaskBusinessType.PRESALES_SUPPORT: ("售前",),
+            FollowUpTaskBusinessType.DELIVERY_AFTERSALES: ("交付", "实施", "售后"),
+            FollowUpTaskBusinessType.RENEWAL_CALLBACK: ("客户成功", "售后", "续费", "销售"),
+            FollowUpTaskBusinessType.CONTRACT_LEGAL: ("法务", "商务", "合同", "财务"),
+            FollowUpTaskBusinessType.FINANCE_PAYMENT: ("财务", "出纳", "会计"),
+            FollowUpTaskBusinessType.OTHER_COLLABORATION: (),
+        }
+        biz_to_member_role: dict[str, str] = {
+            FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP: "SALES",
+            FollowUpTaskBusinessType.PRESALES_SUPPORT: "PRESALES",
+            FollowUpTaskBusinessType.DELIVERY_AFTERSALES: "DELIVERY",
+            FollowUpTaskBusinessType.RENEWAL_CALLBACK: "SUPPORT",
+            FollowUpTaskBusinessType.CONTRACT_LEGAL: "OTHER",
+            FollowUpTaskBusinessType.FINANCE_PAYMENT: "OTHER",
+            FollowUpTaskBusinessType.OTHER_COLLABORATION: "OTHER",
+        }
+        preferred_templates = biz_role_templates.get(biz_key, set())
+        preferred_keywords = biz_role_keywords.get(biz_key, ())
+        recommended_member_role = biz_to_member_role.get(biz_key, "OTHER")
 
         authorized: list[dict[str, Any]] = []
         masked: list[dict[str, Any]] = []
+        recommended: list[dict[str, Any]] = []
+        others: list[dict[str, Any]] = []
 
         for member in members:
             uid_int = int(member.id)
@@ -688,14 +749,40 @@ class EntityAccessService:
             for rid in role_ids_by_user.get(uid_int, set()):
                 user_codes.update(perms_by_role.get(rid, set()))
 
+            is_collab = uid_str in collaborator_ids
             can_view = _can_view_context(
                 context,
                 user_id=uid_int,
                 permission_codes=user_codes,
-                is_customer_collaborator=uid_str in collaborator_ids,
+                is_customer_collaborator=is_collab,
             )
             role_names = roles_by_user.get(uid_int, [])
+            user_templates = template_keys_by_user.get(uid_int, set())
             is_owner = context.owner_id == uid_str
+            is_cust_owner = context.customer_owner_id == uid_str
+            matches_role = bool(user_templates & preferred_templates) or any(
+                kw in rname for rname in role_names for kw in preferred_keywords
+            )
+            is_recommended = matches_role or is_owner or is_collab
+            if matches_role and (is_owner or is_collab):
+                rec_reason = "角色匹配 · 客户团队"
+            elif matches_role:
+                rec_reason = "岗位推荐"
+            elif is_owner:
+                rec_reason = "当前负责人"
+            elif is_collab:
+                rec_reason = "客户协作成员"
+            else:
+                rec_reason = None
+
+            existing_level = collaborator_levels.get(uid_str)
+            needs_follow_up_grant = existing_level not in {"FOLLOW_UP", "EDIT"}
+            can_grant_collab = bool(
+                can_manage_members
+                and customer_obj is not None
+                and not is_cust_owner
+                and needs_follow_up_grant
+            )
             item = {
                 "id": uid_str,
                 "name": str(member.name or ""),
@@ -704,27 +791,50 @@ class EntityAccessService:
                 "primary_role_name": role_names[0] if role_names else None,
                 "can_view_entity": can_view,
                 "is_owner": is_owner,
+                "is_customer_collaborator": is_collab,
+                "is_recommended": is_recommended,
+                "can_grant_collaborator": can_grant_collab,
+                "recommended_member_role": recommended_member_role,
+                "recommendation_reason": rec_reason,
                 "access_tag": None if can_view else MASKED_ACCESS_TAG,
             }
             if can_view:
                 authorized.append(item)
             else:
                 masked.append(item)
+            if is_recommended:
+                recommended.append(item)
+            else:
+                others.append(item)
 
-        # Sort authorized: owner first, then current user, then alphabetical
+        def _sort_recommended(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, str]:
+            return (
+                item["recommendation_reason"] != "角色匹配 · 客户团队",
+                item["recommendation_reason"] != "岗位推荐",
+                not item["is_owner"],
+                not item["is_customer_collaborator"],
+                item["name"],
+            )
+
+        recommended.sort(key=_sort_recommended)
+        others.sort(key=lambda item: (item["id"] != str(current_user_id), not item["can_view_entity"], item["name"]))
         authorized.sort(
             key=lambda item: (
+                not item["is_recommended"],
                 not item["is_owner"],
                 item["id"] != str(current_user_id),
                 item["name"],
             )
         )
-        masked.sort(key=lambda item: (item["id"] != str(current_user_id), item["name"]))
+        masked.sort(key=lambda item: (not item["is_recommended"], item["id"] != str(current_user_id), item["name"]))
 
         return {
             "entity_type": context.entity_type,
             "entity_type_label": context.entity_type_full_label,
             "entity_label": context.authorized_display_label,
+            "can_manage_customer_members": can_manage_members,
+            "recommended": recommended,
+            "others": others,
             "authorized": authorized,
             "masked": masked,
         }
@@ -813,10 +923,15 @@ class EntityAccessService:
         if not task_list:
             return {}
 
-        permission_codes = {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+        inspector = sa_inspect(db.connection())
+        permission_codes = (
+            {p.code for p in permission_crud.get_user_permissions(db, user_id, team_id)}
+            if inspector.has_table("permissions")
+            else set()
+        )
         customer_ids = {int(t.customer_id) for t in task_list if t.customer_id is not None}
         collaborator_customer_ids: set[int] = set()
-        if customer_ids:
+        if customer_ids and inspector.has_table("crm_customer_members"):
             rows = (
                 db.query(CustomerMember.customer_id)
                 .filter(

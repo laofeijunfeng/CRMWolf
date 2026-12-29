@@ -4,6 +4,7 @@ import { getActivePinia } from 'pinia'
 import { Search, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -15,8 +16,11 @@ import {
 import { DateField, InputField, SelectField, TextareaField } from '@/components/crmwolf'
 import {
   followUpTaskApi,
+  type FollowUpTaskBusinessType,
   type FollowUpTaskItem,
   type FollowUpTaskLinkedEntityType,
+  type TodoAssigneeCandidate,
+  type TodoAssigneeCandidatesResponse,
 } from '@/api/followUpTask'
 import { globalSearchApi } from '@/api/globalSearch'
 import customerApi from '@/api/customer'
@@ -27,7 +31,9 @@ import AssigneePicker from './AssigneePicker.vue'
 import {
   combineDueDateAndTime,
   defaultCollaborationDueParts,
+  getMemberRoleForBusinessType,
   splitIsoDueDateAndTime,
+  TODO_BUSINESS_TYPE_OPTIONS,
   TODO_ENTITY_SHORT_LABELS,
   TODO_TIME_SLOT_OPTIONS,
   type TodoEntityOption,
@@ -40,6 +46,11 @@ interface Props {
   lockedEntity?: TodoEntityOption | null
   entityOptions?: readonly TodoEntityOption[]
   elevated?: boolean
+  sourceQuote?: { kindLabel: string; snippet: string } | null
+  sourceActivityId?: number | null
+  sourceDiscussionPublicId?: string | null
+  defaultBusinessType?: FollowUpTaskBusinessType | null
+  defaultTitle?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -48,6 +59,11 @@ const props = withDefaults(defineProps<Props>(), {
   lockedEntity: null,
   entityOptions: () => [],
   elevated: false,
+  sourceQuote: null,
+  sourceActivityId: null,
+  sourceDiscussionPublicId: null,
+  defaultBusinessType: null,
+  defaultTitle: null,
 })
 
 const emit = defineEmits<{
@@ -61,11 +77,16 @@ const confirmationStore = hasPinia ? useFollowUpConfirmationStore() : null
 
 const title = ref('')
 const description = ref('')
+const businessType = ref<FollowUpTaskBusinessType>('CUSTOMER_FOLLOW_UP')
 const dueDate = ref<Date | null>(null)
 const dueTimeSlot = ref('18:00')
 const assigneeId = ref('')
 const submitting = ref(false)
 const formError = ref<string | null>(null)
+
+const canManageCustomerMembers = ref(false)
+const selectedCandidate = ref<TodoAssigneeCandidate | null>(null)
+const grantCollaborator = ref(true)
 
 // Entity selection state when creating from Todo Hub or DealJourney chain
 const selectedChainIndex = ref('0')
@@ -95,12 +116,42 @@ const activeEntity = computed<TodoEntityOption | null>(() => {
       }
     }
   }
+  const editCustomer = props.task?.customer
+  if (isEditMode.value && editCustomer !== undefined && editCustomer !== null && editCustomer.public_id !== '') {
+    return {
+      entityType: 'CUSTOMER',
+      entityId: editCustomer.public_id,
+      label: editCustomer.account_name || editCustomer.name,
+      typeLabel: '客户',
+    }
+  }
   if (props.lockedEntity) return props.lockedEntity
   if (hasChainSelector.value) {
     const idx = Number.parseInt(selectedChainIndex.value, 10) || 0
     return props.entityOptions[idx] ?? props.entityOptions[0] ?? null
   }
   return pickedEntity.value
+})
+
+const memberRoleInfo = computed(() => getMemberRoleForBusinessType(businessType.value))
+
+const isCustomerLinkedEntity = computed<boolean>(() => {
+  const entity = activeEntity.value
+  if (!entity) return false
+  return entity.entityType !== 'LEAD'
+})
+
+const shouldShowGrantCheckbox = computed<boolean>(() => {
+  if (!isCustomerLinkedEntity.value) return false
+  if (!canManageCustomerMembers.value) return false
+  if (selectedCandidate.value === null) return false
+  return !selectedCandidate.value.can_view_entity && selectedCandidate.value.can_grant_collaborator === true
+})
+
+watch(shouldShowGrantCheckbox, (visible) => {
+  if (visible) {
+    grantCollaborator.value = true
+  }
 })
 
 const chainSelectOptions = computed(() =>
@@ -115,6 +166,11 @@ const timeSlotOptions = computed(() => {
   if (exists || !dueTimeSlot.value) return [...TODO_TIME_SLOT_OPTIONS]
   return [{ value: dueTimeSlot.value, label: dueTimeSlot.value }, ...TODO_TIME_SLOT_OPTIONS]
 })
+
+function resolveBusinessTypeValue(raw: string | null | undefined): FollowUpTaskBusinessType {
+  const found = TODO_BUSINESS_TYPE_OPTIONS.find((item) => item.value === raw)
+  return found ? found.value : 'CUSTOMER_FOLLOW_UP'
+}
 
 function mapSearchTypeToEntityType(type: string): FollowUpTaskLinkedEntityType | null {
   switch (type) {
@@ -218,17 +274,22 @@ watch(
   (isOpen) => {
     if (!isOpen) return
     formError.value = null
+    canManageCustomerMembers.value = false
+    selectedCandidate.value = null
+    grantCollaborator.value = true
     if (isEditMode.value && props.task) {
       title.value = props.task.title
       description.value = props.task.description ?? ''
+      businessType.value = resolveBusinessTypeValue(props.task.business_type)
       const dueParts = splitIsoDueDateAndTime(props.task.due_at)
       dueDate.value = dueParts.date
       dueTimeSlot.value = dueParts.timeSlot
       assigneeId.value = props.task.owner_id
       pickedEntity.value = null
     } else {
-      title.value = ''
+      title.value = props.defaultTitle?.trim() ?? ''
       description.value = ''
+      businessType.value = resolveBusinessTypeValue(props.defaultBusinessType)
       const dueParts = defaultCollaborationDueParts()
       dueDate.value = dueParts.date
       dueTimeSlot.value = dueParts.timeSlot
@@ -243,6 +304,14 @@ watch(
   },
   { immediate: true },
 )
+
+function handleCandidatesLoaded(response: TodoAssigneeCandidatesResponse): void {
+  canManageCustomerMembers.value = response.can_manage_customer_members === true
+}
+
+function handleCandidateSelected(candidate: TodoAssigneeCandidate | null): void {
+  selectedCandidate.value = candidate
+}
 
 const canSubmit = computed(() => {
   if (submitting.value) return false
@@ -267,6 +336,7 @@ async function handleSubmit(): Promise<void> {
     return
   }
   const dueAtIso = combineDueDateAndTime(dueDate.value, dueTimeSlot.value)
+  const shouldGrant = shouldShowGrantCheckbox.value && grantCollaborator.value
 
   submitting.value = true
   try {
@@ -276,9 +346,16 @@ async function handleSubmit(): Promise<void> {
         title: cleanTitle,
         description: description.value.trim() || null,
         due_at: dueAtIso,
+        business_type: businessType.value,
         ...(assigneeId.value ? { assignee_id: assigneeId.value } : {}),
+        ...(shouldGrant
+          ? {
+              grant_collaborator: true,
+              member_role: memberRoleInfo.value.role,
+            }
+          : {}),
       })
-      toast.success('协作待办已更新')
+      toast.success('待办已更新')
     } else {
       const entity = activeEntity.value
       if (!entity) {
@@ -296,16 +373,27 @@ async function handleSubmit(): Promise<void> {
         assignee_id: assigneeId.value,
         linked_entity_type: entity.entityType,
         linked_entity_id: entity.entityId,
+        business_type: businessType.value,
+        ...(props.sourceActivityId !== null ? { source_activity_id: props.sourceActivityId } : {}),
+        ...(props.sourceDiscussionPublicId !== null && props.sourceDiscussionPublicId !== ''
+          ? { source_discussion_public_id: props.sourceDiscussionPublicId }
+          : {}),
+        ...(shouldGrant
+          ? {
+              grant_collaborator: true,
+              member_role: memberRoleInfo.value.role,
+            }
+          : {}),
       })
       const isSelf = userStore?.userInfo?.id !== undefined && String(userStore.userInfo.id) === assigneeId.value
-      toast.success(isSelf ? '协作待办已创建' : '协作待办已派发，将通过飞书通知同事')
+      toast.success(isSelf ? '待办已创建' : '待办已创建，将通过飞书通知同事')
     }
 
     if (confirmationStore) void confirmationStore.fetchUrgentSummary().catch(() => undefined)
     emit('saved', saved)
     emit('update:open', false)
   } catch (error: unknown) {
-    handleApiError(error, isEditMode.value ? '更新协作待办失败' : '创建协作待办失败')
+    handleApiError(error, isEditMode.value ? '更新待办失败' : '创建待办失败')
   } finally {
     submitting.value = false
   }
@@ -321,25 +409,71 @@ async function handleSubmit(): Promise<void> {
       data-testid="collaboration-todo-dialog"
     >
       <DialogHeader>
-        <DialogTitle>{{ isEditMode ? '编辑协作待办' : '新建协作待办' }}</DialogTitle>
+        <DialogTitle>{{ isEditMode ? '编辑待办' : '新建待办' }}</DialogTitle>
         <DialogDescription>
-          {{ isEditMode ? '调整任务内容、截止时间或改派执行人；改派后将通知新同事。' : '关联具体业务单据并指派同事，创建后将通过飞书通知执行人。' }}
+          {{
+            isEditMode
+              ? '支持编辑内容、业务类型、改期或改派同事；改派后将通知新执行人。'
+              : '选择业务类型后智能置顶匹配岗位同事，创建后自动发飞书卡片提醒。'
+          }}
         </DialogDescription>
       </DialogHeader>
 
-      <div class="flex flex-col gap-space-4 py-1">
+      <div class="flex min-w-0 flex-col gap-space-4 py-1">
+        <!-- 源自跟进 / 讨论 / 评论引用条 -->
+        <div
+          v-if="!isEditMode && sourceQuote"
+          class="rounded-lg bg-[var(--surface-inset)] px-3 py-2 text-caption text-muted-foreground"
+          data-testid="todo-source-quote"
+        >
+          <span class="font-medium text-foreground">源于{{ sourceQuote.kindLabel }}：</span>
+          <span>{{ sourceQuote.snippet }}</span>
+        </div>
+
+        <!-- 7 种中性黑白业务类型胶囊（严禁彩虹色） -->
+        <div class="flex flex-col gap-2">
+          <div class="flex flex-wrap items-baseline justify-between gap-1 text-caption">
+            <span class="font-medium text-foreground">业务类型</span>
+            <span class="text-muted-foreground">默认客户跟进，用于角色推荐与筛选</span>
+          </div>
+          <div
+            class="flex flex-wrap items-center gap-1.5"
+            role="radiogroup"
+            aria-label="待办业务类型"
+            data-testid="todo-business-type-pills"
+          >
+            <button
+              v-for="opt in TODO_BUSINESS_TYPE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              role="radio"
+              :aria-checked="businessType === opt.value"
+              class="inline-flex min-h-[30px] items-center rounded-pill border px-3 text-caption font-medium transition-colors max-md:min-h-[38px]"
+              :class="
+                businessType === opt.value
+                  ? 'border-foreground bg-foreground text-background'
+                  : 'border-transparent bg-muted text-foreground hover:bg-muted/80'
+              "
+              :data-testid="`todo-business-type-${opt.value}`"
+              @click="businessType = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+
         <!-- 关联单据区 -->
-        <div v-if="isEditMode && task?.linked_entity" class="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+        <div v-if="isEditMode && activeEntity" class="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           <span class="rounded bg-card px-1.5 py-0.5 font-medium text-foreground">
-            {{ task.linked_entity.entity_type_label }}
+            {{ activeEntity.typeLabel }}
           </span>
           <span class="min-w-0 truncate text-foreground">
-            {{ task.linked_entity.display_label }}
+            {{ activeEntity.label }}
           </span>
         </div>
 
         <div v-else-if="lockedEntity" class="flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-          <span class="shrink-0">关联单据</span>
+          <span class="shrink-0">关联对象</span>
           <span class="rounded bg-card px-1.5 py-0.5 font-medium text-foreground">
             {{ lockedEntity.typeLabel }}
           </span>
@@ -351,23 +485,23 @@ async function handleSubmit(): Promise<void> {
         <SelectField
           v-else-if="hasChainSelector"
           v-model="selectedChainIndex"
-          label="关联单据"
+          label="关联对象"
           :options="chainSelectOptions"
           required
         />
 
         <!-- 待办中心自由选择单据 -->
-        <div v-else class="flex flex-col gap-space-2">
+        <div v-else class="flex min-w-0 flex-col gap-space-2">
           <div class="text-sm font-medium text-foreground">
-            关联单据 <span class="text-tone-danger">*</span>
+            关联对象 <span class="text-tone-danger">*</span>
           </div>
 
           <div
             v-if="pickedEntity"
-            class="flex items-center justify-between gap-2 rounded-lg border border-brand/30 bg-brand/5 px-3 py-2"
+            class="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2"
           >
             <div class="flex min-w-0 items-center gap-2 text-sm">
-              <span class="shrink-0 rounded bg-card px-1.5 py-0.5 text-xs font-medium text-brand">
+              <span class="shrink-0 rounded bg-card px-1.5 py-0.5 text-xs font-medium text-foreground">
                 {{ pickedEntity.typeLabel }}
               </span>
               <span class="truncate font-medium text-foreground">{{ pickedEntity.label }}</span>
@@ -384,18 +518,19 @@ async function handleSubmit(): Promise<void> {
             </Button>
           </div>
 
-          <div v-else class="flex flex-col gap-space-2">
+          <div v-else class="flex min-w-0 flex-col gap-space-2">
             <InputField
               v-model="entitySearchQuery"
               placeholder="搜索客户、商机、合同或发票单号…"
               class="mb-0"
+              control-class="max-md:text-body-strong"
             >
               <template #prefix>
                 <Search class="size-4 text-muted-foreground" aria-hidden="true" />
               </template>
             </InputField>
 
-            <div class="max-h-40 overflow-y-auto rounded-lg border border-border bg-card p-1">
+            <div class="max-h-40 w-full min-w-0 overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-card p-1">
               <div v-if="entitySearchLoading" class="px-3 py-4 text-center text-xs text-muted-foreground">
                 正在搜索单据…
               </div>
@@ -406,16 +541,16 @@ async function handleSubmit(): Promise<void> {
                 v-for="item in entitySuggestions"
                 :key="`${item.entityType}:${item.entityId}`"
                 type="button"
-                class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent"
+                class="flex w-full min-w-0 items-center justify-between gap-2 overflow-hidden rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-accent max-md:min-h-touch-target"
                 @click="pickedEntity = item"
               >
-                <span class="flex min-w-0 items-center gap-2">
+                <span class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                   <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">
                     {{ item.typeLabel }}
                   </span>
-                  <span class="truncate text-foreground">{{ item.label }}</span>
+                  <span class="min-w-0 flex-1 truncate text-foreground">{{ item.label }}</span>
                 </span>
-                <span v-if="item.sublabel" class="shrink-0 truncate text-xs text-muted-foreground">
+                <span v-if="item.sublabel" class="max-w-28 shrink-0 truncate text-xs text-muted-foreground">
                   {{ item.sublabel }}
                 </span>
               </button>
@@ -427,8 +562,9 @@ async function handleSubmit(): Promise<void> {
         <InputField
           v-model="title"
           label="任务内容"
-          placeholder="例如：核对合同第 4 条违约金与验收里程碑条款"
+          placeholder="例如：联系成交客户 IT 负责人确认私有化部署排期"
           required
+          control-class="max-md:text-body-strong"
           data-testid="todo-title-input"
         />
 
@@ -438,9 +574,10 @@ async function handleSubmit(): Promise<void> {
           label="补充说明（可选）"
           placeholder="填写背景要求、交付标准或沟通要点"
           :rows="2"
+          control-class="max-md:text-body-strong"
         />
 
-        <!-- 执行人选人（按单据权限实时分两组） -->
+        <!-- 执行人选人（按业务类型智能推荐 + 全团队可达） -->
         <div class="flex flex-col gap-space-2">
           <div class="text-sm font-medium text-foreground">
             指派执行人 <span class="text-tone-danger">*</span>
@@ -450,10 +587,35 @@ async function handleSubmit(): Promise<void> {
             v-model="assigneeId"
             :entity-type="activeEntity.entityType"
             :entity-id="activeEntity.entityId"
+            :business-type="businessType"
             placeholder="选择执行同事"
+            @loaded="handleCandidatesLoaded"
+            @select-candidate="handleCandidateSelected"
           />
           <div v-else class="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-            请先选择关联单据，系统将自动核对团队同事的单据查看权限
+            请先选择关联对象，系统将按业务类型智能置顶匹配岗位同事
+          </div>
+
+          <!-- 条件显示：一键顺手加为客户协作成员 -->
+          <div
+            v-if="shouldShowGrantCheckbox && selectedCandidate"
+            class="flex items-start gap-2.5 rounded-xl border border-brand/25 bg-brand/5 px-3.5 py-2.5"
+            data-testid="todo-grant-collaborator-box"
+          >
+            <Checkbox
+              id="todo-grant-collaborator"
+              :checked="grantCollaborator"
+              class="mt-0.5"
+              @update:checked="grantCollaborator = $event"
+            />
+            <label for="todo-grant-collaborator" class="flex cursor-pointer flex-col gap-0.5 text-caption">
+              <span class="font-medium text-foreground">
+                同时加 {{ selectedCandidate.name }}（{{ memberRoleInfo.label }}）为客户协作成员
+              </span>
+              <span class="text-muted-foreground">
+                自动预选角色「{{ memberRoleInfo.label }}」・「可跟进」权限；不勾选则走脱敏摘要（不露金额）
+              </span>
+            </label>
           </div>
         </div>
 
@@ -478,18 +640,24 @@ async function handleSubmit(): Promise<void> {
         </p>
       </div>
 
-      <DialogFooter>
-        <Button type="button" variant="outline" :disabled="submitting" @click="emit('update:open', false)">
-          取消
-        </Button>
-        <Button
-          type="button"
-          :disabled="!canSubmit"
-          data-testid="todo-submit-btn"
-          @click="handleSubmit"
-        >
-          {{ submitting ? '提交中…' : isEditMode ? '保存修改' : '保存待办' }}
-        </Button>
+      <DialogFooter class="flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <span class="min-w-0 text-caption text-muted-foreground">
+          指派后自动发飞书卡片提醒接单与逾期 · 合同金额红线不变
+        </span>
+        <div class="flex shrink-0 items-center justify-end gap-2">
+          <Button type="button" variant="outline" :disabled="submitting" @click="emit('update:open', false)">
+            取消
+          </Button>
+          <Button
+            type="button"
+            :disabled="!canSubmit"
+            class="max-md:min-h-touch-target"
+            data-testid="todo-submit-btn"
+            @click="handleSubmit"
+          >
+            {{ submitting ? '提交中…' : isEditMode ? '保存修改' : '创建并通知飞书' }}
+          </Button>
+        </div>
       </DialogFooter>
     </DialogContent>
   </Dialog>

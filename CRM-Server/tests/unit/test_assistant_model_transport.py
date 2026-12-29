@@ -57,31 +57,29 @@ async def test_quality_technical_failure_is_not_a_content_gap(monkeypatch):
         )
 
 
-async def test_meeting_quality_uses_meeting_rubric_and_preserves_score_detail(monkeypatch):
+async def test_meeting_quality_uses_lightweight_factual_sufficiency_without_scoring(monkeypatch):
     _team_config(monkeypatch)
 
-    class ScoreMeeting:
+    class FactualSufficiencyCheck:
         async def ainvoke_structured(self, **kwargs):
-            assert "会议主题与背景原则" in kwargs["system_prompt"]
-            assert "客户反馈原则" not in kwargs["system_prompt"]
+            assert "会议纪要" in kwargs["system_prompt"]
+            assert "取消 0-100 评分" in kwargs["system_prompt"]
             assert '"activity_kind": "ONLINE_MEETING"' in kwargs["user_prompt"]
             assert '"content": "讨论预算"' in kwargs["user_prompt"]
             return {
-                "score": 52,
-                "reason": "参会角色不清楚",
-                "principle_scores": [{"name": "会议主题与背景", "score": 11, "max_score": 15, "comment": "主题明确"}],
-                "supplement_question": "请问客户方是谁参会？",
+                "sufficient": False,
+                "reason": "仅有空泛描述，缺少具体事实",
+                "supplement_question": "请问这次会议上客户明确反馈了什么结论？",
             }
 
-    result = await QualityGate(evaluator=ScoreMeeting()).evaluate(
+    result = await QualityGate(evaluator=FactualSufficiencyCheck()).evaluate(
         object(), team_id=1, user_text="开了Q4评审会", content="讨论预算", next_action="周三补方案",
         kind="ONLINE_MEETING", content_json={"meeting_subject": "Q4评审", "key_minutes": ["讨论预算"]},
     )
     assert not result.passed
-    assert result.score == 52
-    assert result.question == "请问客户方是谁参会？"
-    assert result.detail["principle_scores"]["会议主题与背景"]["max_score"] == 15
-
+    assert result.score is None
+    assert result.question == "请问这次会议上客户明确反馈了什么结论？"
+    assert result.detail["sufficient"] is False
 
 
 

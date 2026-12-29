@@ -95,6 +95,7 @@ class ListQueryCatalog:
     fields: Sequence[ListQueryField]
     default_sorts: Sequence[SortCondition] = ()
     search_predicate: SearchPredicate | None = None
+    ignored_legacy_fields: frozenset[str] = frozenset()
     _index: dict[str, ListQueryField] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:

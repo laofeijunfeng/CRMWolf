@@ -60,10 +60,14 @@ const LOGIC_OPTIONS: { value: DashboardFilterLogic; label: string }[] = [
   { value: 'and', label: '且' },
   { value: 'or', label: '或' },
 ]
-const filterableFields = computed<DashboardFieldMeta[]>(() =>
-  props.fields.filter((f) => f.filterable),
-)
+const RETIRED_FILTER_FIELDS: Record<string, true> = {
+  effectiveness_is_valid: true,
+  effectiveness_score: true,
+}
 
+const filterableFields = computed<DashboardFieldMeta[]>(() =>
+  props.fields.filter((f) => f.filterable && RETIRED_FILTER_FIELDS[f.key] !== true),
+)
 function fieldByKey(key: string): DashboardFieldMeta | undefined {
   return props.fields.find((f) => f.key === key)
 }

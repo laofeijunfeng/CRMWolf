@@ -1,9 +1,9 @@
 import type {
+  FollowUpTaskBusinessType,
   FollowUpTaskItem,
   FollowUpTaskLinkedEntityType,
   TodoAssigneeCandidatesResponse,
 } from '@/api/followUpTask'
-
 export type TodoDueTone = 'overdue' | 'today' | 'soon' | 'future' | 'closed' | 'empty'
 
 export interface TodoEntityOption {
@@ -12,6 +12,27 @@ export interface TodoEntityOption {
   label: string
   typeLabel: string
   sublabel?: string
+}
+
+export interface TodoCompleteTaskInput {
+  public_id: string
+  title: string
+  business_type?: string | null
+  business_type_label?: string | null
+  due_at?: string | null
+  status?: string
+  customer?: { public_id: string; name?: string; account_name?: string } | null
+  creator_info?: { id: string; name: string } | null
+  linked_entity?: {
+    entity_type: string
+    entity_id?: string | null
+    public_id?: string | null
+    customer_public_id?: string | null
+    customer_name?: string | null
+    display_label?: string
+  } | null
+  is_external_business_type?: boolean
+  can_create_activity_on_customer?: boolean
 }
 
 export const TODO_ENTITY_SHORT_LABELS: Record<FollowUpTaskLinkedEntityType, string> = {
@@ -33,6 +54,62 @@ export const TODO_ENTITY_FULL_LABELS: Record<FollowUpTaskLinkedEntityType, strin
   INVOICE: '发票',
   DEAL_JOURNEY: '业务旅程',
 }
+export interface TodoBusinessTypeOption {
+  value: FollowUpTaskBusinessType
+  label: string
+  isExternal: boolean
+  defaultMemberRole: 'SALES' | 'PRESALES' | 'DELIVERY' | 'SUPPORT' | 'OTHER'
+  memberRoleLabel: string
+}
+
+export const TODO_BUSINESS_TYPE_OPTIONS: readonly TodoBusinessTypeOption[] = [
+  { value: 'CUSTOMER_FOLLOW_UP', label: '客户跟进', isExternal: true, defaultMemberRole: 'SALES', memberRoleLabel: '销售' },
+  { value: 'PRESALES_SUPPORT', label: '售前支持', isExternal: false, defaultMemberRole: 'PRESALES', memberRoleLabel: '售前' },
+  { value: 'DELIVERY_AFTERSALES', label: '交付与售后', isExternal: true, defaultMemberRole: 'DELIVERY', memberRoleLabel: '交付' },
+  { value: 'RENEWAL_CALLBACK', label: '续费回访', isExternal: true, defaultMemberRole: 'SUPPORT', memberRoleLabel: '客户成功' },
+  { value: 'CONTRACT_LEGAL', label: '合同法务', isExternal: false, defaultMemberRole: 'OTHER', memberRoleLabel: '协作' },
+  { value: 'FINANCE_PAYMENT', label: '财务回款', isExternal: false, defaultMemberRole: 'OTHER', memberRoleLabel: '协作' },
+  { value: 'OTHER_COLLABORATION', label: '其他协作', isExternal: false, defaultMemberRole: 'OTHER', memberRoleLabel: '协作' },
+]
+
+export const TODO_BUSINESS_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  TODO_BUSINESS_TYPE_OPTIONS.map((item) => [item.value, item.label]),
+)
+
+export const EXTERNAL_TODO_BUSINESS_TYPES: Record<string, true> = {
+  CUSTOMER_FOLLOW_UP: true,
+  DELIVERY_AFTERSALES: true,
+  RENEWAL_CALLBACK: true,
+}
+
+export function getTodoBusinessTypeLabel(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '客户跟进'
+  return TODO_BUSINESS_TYPE_LABELS[value] ?? '其他协作'
+}
+
+export function isExternalTodoBusinessType(value: string | null | undefined): boolean {
+  if (value === null || value === undefined || value === '') return true
+  return EXTERNAL_TODO_BUSINESS_TYPES[value] === true
+}
+
+export function getMemberRoleForBusinessType(
+  value: string | null | undefined,
+): { role: 'SALES' | 'PRESALES' | 'DELIVERY' | 'SUPPORT' | 'OTHER'; label: string } {
+  const found = TODO_BUSINESS_TYPE_OPTIONS.find((item) => item.value === value)
+  if (found !== undefined) {
+    return { role: found.defaultMemberRole, label: found.memberRoleLabel }
+  }
+  return { role: 'OTHER', label: '协作' }
+}
+
+export function shouldDefaultToActivityCompletion(
+  task: Pick<FollowUpTaskItem, 'business_type' | 'is_external_business_type' | 'can_create_activity_on_customer'> | null | undefined,
+): boolean {
+  if (task === null || task === undefined) return false
+  const isExternal = task.is_external_business_type ?? isExternalTodoBusinessType(task.business_type)
+  return isExternal && task.can_create_activity_on_customer === true
+}
+
 
 export const TODO_TIME_SLOT_OPTIONS: readonly { value: string; label: string }[] = [
   { value: '09:00', label: '09:00' },
@@ -131,6 +208,10 @@ export function formatRelativeTodoDue(
 
 export function isCollaborationTodo(task: Pick<FollowUpTaskItem, 'task_kind'> | null | undefined): boolean {
   return task?.task_kind === 'COLLABORATION'
+}
+
+export function isTaskEditable(task: Pick<FollowUpTaskItem, 'status' | 'can_operate'> | null | undefined): boolean {
+  return task?.status === 'OPEN' && task.can_operate !== false
 }
 
 export function buildAuthorizedCandidatesTitle(candidates: TodoAssigneeCandidatesResponse): string {

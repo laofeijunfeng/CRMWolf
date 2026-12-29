@@ -41,6 +41,17 @@ export const DealJourneySchema = z.object({
 })
 
 export const DealJourneyListSchema = z.array(DealJourneySchema)
+export const CustomerDealJourneyRecommendationResponseSchema = z.object({
+  recommended_journey_public_id: z.string().nullable().default(null),
+  recommended_journey_name: z.string().nullable().default(null),
+  reason: z.string().default('no_active'),
+  active_journeys: DealJourneyListSchema.default([])
+})
+
+export type CustomerDealJourneyRecommendationResponse = z.infer<
+  typeof CustomerDealJourneyRecommendationResponseSchema
+>
+
 
 export const BusinessJourneyContractSummarySchema = z.object({
   count: z.number().int().nonnegative(),

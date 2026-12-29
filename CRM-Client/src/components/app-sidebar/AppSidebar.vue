@@ -21,24 +21,21 @@
       </SidebarMenu>
       <SidebarMenu class="mt-space-2">
         <SidebarMenuItem>
-          <div class="flex items-center gap-1.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
-            <SidebarMenuButton
-              :tooltip="`全站搜索 ${searchShortcutLabel}`"
-              class="sidebar-search-btn h-control flex-1 min-w-0 border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:!size-control group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0"
-              aria-label="全站快捷搜索"
-              data-testid="sidebar-global-search-trigger"
-              @click="openGlobalSearch"
-            >
-              <Search class="size-4 shrink-0" aria-hidden="true" />
-              <span class="flex-1 truncate text-left text-control-sm group-data-[collapsible=icon]:hidden">
-                搜索…
-              </span>
-              <Kbd class="sidebar-search-kbd group-data-[collapsible=icon]:hidden">
-                {{ searchShortcutLabel }}
-              </Kbd>
-            </SidebarMenuButton>
-            <DiscussionInboxTrigger variant="sidebar" />
-          </div>
+          <SidebarMenuButton
+            :tooltip="`全站搜索 ${searchShortcutLabel}`"
+            class="sidebar-search-btn h-control w-full border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground group-data-[collapsible=icon]:!size-control group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0"
+            aria-label="全站快捷搜索"
+            data-testid="sidebar-global-search-trigger"
+            @click="openGlobalSearch"
+          >
+            <Search class="size-4 shrink-0" aria-hidden="true" />
+            <span class="flex-1 truncate text-left text-control-sm group-data-[collapsible=icon]:hidden">
+              搜索…
+            </span>
+            <Kbd class="sidebar-search-kbd group-data-[collapsible=icon]:hidden">
+              {{ searchShortcutLabel }}
+            </Kbd>
+          </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
     </SidebarHeader>
@@ -83,8 +80,7 @@ import { useApprovalStore } from '@/stores/approval'
 import { useAssistantPendingStore } from '@/stores/assistantPending'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { useGlobalSearchStore } from '@/stores/globalSearch'
-import { useInternalDiscussionInboxStore } from '@/stores/internalDiscussionInbox'
-import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import { useTeamStore } from '@/stores/team'
 import { logger } from '@/utils/logger'
 import NavMain, { type NavMainGroup } from './NavMain.vue'
 import NavUser from './NavUser.vue'
@@ -111,7 +107,7 @@ const { fetchUrgentSummary } = confirmationStore
 const assistantPendingStore = useAssistantPendingStore()
 const { pendingTotal: pendingAssistantTotal } = storeToRefs(assistantPendingStore)
 const { fetchSummary: fetchAssistantPendingSummary } = assistantPendingStore
-const discussionInboxStore = useInternalDiscussionInboxStore()
+const teamStore = useTeamStore()
 
 const urgentTodoBadge = computed<number | string | undefined>(() => {
   if (urgentTodoCount.value <= 0) return undefined
@@ -147,7 +143,6 @@ async function refreshPendingConfirmationCount(): Promise<void> {
       }),
       // 助手待处理汇总自己吞错，角标三处（侧栏、底栏、助手页）同源。
       fetchAssistantPendingSummary(),
-      discussionInboxStore.fetchUnreadCount(),
     ]
     if (canAccessApprovalCenter.value) {
       tasks.push(approvalStore.fetchPendingCount())
@@ -162,6 +157,10 @@ watch(canAccessApprovalCenter, (canAccess) => {
   if (canAccess) {
     void approvalStore.fetchPendingCount()
   }
+})
+
+watch(() => teamStore.switchRevision, () => {
+  void refreshPendingConfirmationCount()
 })
 
 function handleWindowFocus(): void {

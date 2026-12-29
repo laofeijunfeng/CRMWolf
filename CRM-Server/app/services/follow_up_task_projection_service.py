@@ -404,6 +404,25 @@ class FollowUpTaskProjectionService:
         source_key = _activity_source_key(activity)
         input_snapshot = _activity_snapshot(activity)
         input_snapshot_hash = _stable_hash(input_snapshot)
+        has_inline_manual_todo = (
+            db.query(FollowUpTask.id)
+            .filter(
+                FollowUpTask.team_id == activity.team_id,
+                FollowUpTask.source_activity_id == activity.id,
+                FollowUpTask.source_type == FollowUpTaskSourceType.MANUAL,
+            )
+            .first()
+            is not None
+        )
+        if has_inline_manual_todo:
+            return FollowUpTaskProjectionResult(
+                trigger_type=trigger_type,
+                source_type=FollowUpTaskSourceType.CUSTOMER_ACTIVITY,
+                source_key=source_key,
+                input_snapshot_hash=input_snapshot_hash,
+                projection_hash=_stable_hash({"skip_reason": FollowUpTaskProjectionSkipReason.DUPLICATE_EXISTING_TASK}),
+                skip_reason=FollowUpTaskProjectionSkipReason.DUPLICATE_EXISTING_TASK,
+            )
 
         next_action = _clean_text(activity.next_action)
         due_at_text = _next_follow_time_text(activity)

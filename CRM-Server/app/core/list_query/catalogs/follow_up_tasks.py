@@ -23,6 +23,11 @@ FOLLOW_UP_TASKS_LIST_QUERY_CATALOG = ListQueryCatalog(
             expression=FollowUpTask.task_kind,
         ),
         ListQueryField(
+            key="business_type",
+            type="enum",
+            expression=FollowUpTask.business_type,
+        ),
+        ListQueryField(
             key="customer_name",
             type="text",
             expression=follow_up_customer_name_expression(),

@@ -133,8 +133,13 @@ class ActivityPreview(BaseModel):
     summary: str | None = None
     content_json: dict[str, object]
     source_content: str
-    score: int
-    score_reason: str
+    score: int | None = None
+    score_reason: str | None = None
+    deal_journey_public_id: str | None = None
+    deal_journey_name: str | None = None
+    deal_journey_binding_mode: Literal["auto", "explicit", "customer_only"] | None = None
+    deal_journey_status_label: str | None = Field(default=None, max_length=40)
+    deal_journey_options: list[dict[str, str]] = Field(default_factory=list, max_length=10)
     next_action: str | None = None
     next_follow_time: str | None = None
     next_follow_time_text: str | None = None

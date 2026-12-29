@@ -10,13 +10,29 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import ColumnElement, Select, String, and_, exists, false, func, literal, or_, select, union_all
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    String,
+    and_,
+    exists,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    union_all,
+)
+from sqlalchemy import (
+    inspect as sa_inspect,
+)
 from sqlalchemy.orm import aliased
 
 from app.core.list_query.catalogs.common import escape_like_wildcards
 from app.models.customer_activity import CustomerActivity
 from app.models.deal_journey import CustomerDealJourneyEvent, DealJourneyEventType
 from app.models.internal_discussion import InternalDiscussion, InternalDiscussionEntityType
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskCompletionMode, FollowUpTaskStatus
 from app.models.team import UserTeam
 from app.models.user import User
 from app.services.customer_activity_meeting_markdown import clean_str_list
@@ -26,7 +42,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-TimelineKind = Literal["activity", "discussion", "journey_event"]
+TimelineKind = Literal["activity", "discussion", "journey_event", "todo_completion"]
 TIMELINE_JOURNEY_EVENT_TYPES = frozenset(
     {
         DealJourneyEventType.OPPORTUNITY_CREATED,
@@ -170,6 +186,34 @@ class CustomerTimelineCRUD:
             )
         return filters
 
+    @staticmethod
+    def _has_todo_completion_table(db: Session) -> bool:
+        return sa_inspect(db.connection()).has_table("crm_follow_up_tasks")
+
+    @staticmethod
+    def _todo_completion_filters(
+        team_id: int, customer_id: int, journey_id: int | None, keyword: TimelineKeyword | None
+    ) -> list[ColumnElement[bool]]:
+        filters: list[ColumnElement[bool]] = [
+            FollowUpTask.team_id == team_id,
+            FollowUpTask.customer_id == customer_id,
+            FollowUpTask.status == FollowUpTaskStatus.COMPLETED,
+            FollowUpTask.completion_mode == FollowUpTaskCompletionMode.INTERNAL_NOTE,
+            FollowUpTask.completed_at.is_not(None),
+        ]
+        if journey_id is not None:
+            filters.append(FollowUpTask.deal_journey_id == journey_id)
+        if keyword is not None:
+            filters.append(
+                or_(
+                    FollowUpTask.title.ilike(keyword.like, escape="\\"),
+                    FollowUpTask.completion_note.ilike(keyword.like, escape="\\"),
+                    FollowUpTask.completed_by.in_(keyword.author_ids),
+                    FollowUpTask.owner_id.in_(keyword.author_ids),
+                )
+            )
+        return filters
+
 
     @staticmethod
     def _discussion_filters(
@@ -275,10 +319,19 @@ class CustomerTimelineCRUD:
                 *self._event_filters(team_id, customer_id, journey_id, keyword)
             )
         )
+        todo_completions = (
+            db.scalar(
+                select(func.count(FollowUpTask.id)).where(
+                    *self._todo_completion_filters(team_id, customer_id, journey_id, keyword)
+                )
+            )
+            if self._has_todo_completion_table(db)
+            else 0
+        )
         return TimelineCounts(
             activity=int(activity or 0),
             discussion=int(discussion or 0),
-            journey=int(journey or 0),
+            journey=int(journey or 0) + int(todo_completions or 0),
         )
 
     def page(
@@ -320,6 +373,14 @@ class CustomerTimelineCRUD:
                     CustomerDealJourneyEvent.id.label("id"),
                     CustomerDealJourneyEvent.event_time.label("occurred_at"),
                 ).where(*self._event_filters(team_id, customer_id, journey_id, keyword))
+            )
+        if include_events and self._has_todo_completion_table(db):
+            parts.append(
+                select(
+                    literal("todo_completion", type_=String).label("kind"),
+                    FollowUpTask.id.label("id"),
+                    FollowUpTask.completed_at.label("occurred_at"),
+                ).where(*self._todo_completion_filters(team_id, customer_id, journey_id, keyword))
             )
         if not parts:
             return []
@@ -366,6 +427,19 @@ class CustomerTimelineCRUD:
                 )
                 .where(*self._event_filters(team_id, customer_id, None, keyword))
                 .group_by(CustomerDealJourneyEvent.deal_journey_id)
+            )
+        if include_events and self._has_todo_completion_table(db):
+            queries.append(
+                select(
+                    FollowUpTask.deal_journey_id,
+                    func.count(FollowUpTask.id),
+                    func.max(FollowUpTask.completed_at),
+                )
+                .where(
+                    *self._todo_completion_filters(team_id, customer_id, None, keyword),
+                    FollowUpTask.deal_journey_id.is_not(None),
+                )
+                .group_by(FollowUpTask.deal_journey_id)
             )
         for query in queries:
             for journey_id, count, latest_at in db.execute(query).all():
@@ -425,11 +499,10 @@ class CustomerTimelineCRUD:
     def status_source(
         db: Session, *, team_id: int, customer_id: int, journey_id: int | None = None
     ) -> TimelineStatusSource | None:
-        """Latest valid activity carrying a next step or risks; risks live in JSON text, so scan newest-first."""
+        """Latest activity carrying a next step or risks; risks live in JSON text, so scan newest-first."""
         filters: list[ColumnElement[bool]] = [
             CustomerActivity.team_id == team_id,
             CustomerActivity.customer_id == customer_id,
-            CustomerActivity.effectiveness_is_valid.is_(True),
         ]
         if journey_id is not None:
             filters.append(CustomerActivity.deal_journey_id == journey_id)
@@ -478,6 +551,16 @@ class CustomerTimelineCRUD:
         rows = db.query(InternalDiscussion).filter(
             InternalDiscussion.team_id == team_id,
             InternalDiscussion.id.in_(ids),
+        )
+        return {int(row.id): row for row in rows}
+
+    @staticmethod
+    def todo_completions_by_ids(db: Session, *, team_id: int, ids: list[int]) -> dict[int, FollowUpTask]:
+        if not ids:
+            return {}
+        rows = db.query(FollowUpTask).filter(
+            FollowUpTask.team_id == team_id,
+            FollowUpTask.id.in_(ids),
         )
         return {int(row.id): row for row in rows}
 

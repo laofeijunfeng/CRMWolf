@@ -104,6 +104,32 @@ describe('AssigneePicker permission grouping', () => {
       entity_id: '101',
       entity_type_label: '合同',
       entity_label: 'HT-2026-001',
+      recommended: [
+        {
+          id: 'u_owner',
+          name: '陈明',
+          avatar_url: null,
+          role_names: ['法务专员'],
+          primary_role_name: '法务专员',
+          is_owner: true,
+          can_view_entity: true,
+          is_recommended: true,
+          access_tag: null,
+        },
+      ],
+      others: [
+        {
+          id: 'u_masked',
+          name: '王琳',
+          avatar_url: null,
+          role_names: ['商务运营'],
+          primary_role_name: '商务运营',
+          is_owner: false,
+          can_view_entity: false,
+          is_recommended: false,
+          access_tag: '脱敏摘要 · 不露金额',
+        },
+      ],
       authorized: [
         {
           id: 'u_owner',
@@ -113,6 +139,7 @@ describe('AssigneePicker permission grouping', () => {
           primary_role_name: '法务专员',
           is_owner: true,
           can_view_entity: true,
+          is_recommended: true,
           access_tag: null,
         },
       ],
@@ -125,6 +152,7 @@ describe('AssigneePicker permission grouping', () => {
           primary_role_name: '商务运营',
           is_owner: false,
           can_view_entity: false,
+          is_recommended: false,
           access_tag: '脱敏摘要 · 不露金额',
         },
       ],
@@ -149,11 +177,9 @@ describe('AssigneePicker permission grouping', () => {
     await flushPromises()
 
     expect(followUpTaskApiMocks.listAssigneeCandidates).toHaveBeenCalledWith('CONTRACT', '101')
-    expect(wrapper.get('[data-testid="assignee-group-authorized"]').text()).toContain('有权查看「合同 HT-2026-001」（可直达原单据）')
-    expect(wrapper.get('[data-testid="assignee-group-authorized"]').text()).toContain('陈明')
-    expect(wrapper.get('[data-testid="assignee-group-masked"]').text()).toContain('无权查看此合同（指派后仅看任务与客户摘要）')
-    expect(wrapper.get('[data-testid="assignee-group-masked"]').text()).toContain('王琳')
-    expect(wrapper.get('[data-testid="assignee-group-masked"]').text()).toContain('脱敏摘要 · 不露金额')
+    expect(wrapper.get('[data-testid="assignee-group-recommended"]').text()).toContain('陈明')
+    expect(wrapper.get('[data-testid="assignee-group-others"]').text()).toContain('王琳')
+    expect(wrapper.get('[data-testid="assignee-group-others"]').text()).toContain('脱敏摘要')
 
     await wrapper.get('[data-testid="assignee-option-u_masked"]').trigger('click')
     expect(wrapper.emitted('update:modelValue')).toEqual([['u_masked']])

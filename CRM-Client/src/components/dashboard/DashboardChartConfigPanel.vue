@@ -39,6 +39,16 @@ const emit = defineEmits<{
 
 const displaySectionOpen = ref(true)
 
+const RETIRED_ACTIVITY_SCORE_KEYS: Record<string, true> = {
+  activity_valid_rate: true,
+  activity_avg_score: true,
+  effectiveness_is_valid: true,
+  effectiveness_score: true,
+}
+
+function isRetiredActivityMetric(objectKey: DashboardObjectKey | undefined, key: string): boolean {
+  return objectKey === 'customer_activity' && RETIRED_ACTIVITY_SCORE_KEYS[key] === true
+}
 const viewableObjects = computed<DashboardObjectMeta[]>(() =>
   props.metadata.objects.filter((o) => o.can_view),
 )
@@ -50,17 +60,31 @@ const currentObject = computed<DashboardObjectMeta | undefined>(
 )
 
 const aggregableFields = computed<DashboardFieldMeta[]>(() =>
-  (currentObject.value?.fields ?? []).filter((f) => f.aggregable),
+  (currentObject.value?.fields ?? []).filter(
+    (f) => f.aggregable && !isRetiredActivityMetric(currentObject.value?.key, f.key),
+  ),
 )
 
-const standardMetrics = computed<DashboardStandardMetricMeta[]>(
-  () => currentObject.value?.standard_metrics ?? [],
+
+const standardMetrics = computed<DashboardStandardMetricMeta[]>(() =>
+  (currentObject.value?.standard_metrics ?? []).filter(
+    (m) => !isRetiredActivityMetric(currentObject.value?.key, m.key),
+  ),
 )
 
-const primaryDimensions = computed<DashboardFieldMeta[]>(
-  () => currentObject.value?.dimensions ?? [],
+
+const primaryDimensions = computed<DashboardFieldMeta[]>(() =>
+  (currentObject.value?.dimensions ?? []).filter(
+    (d) => !isRetiredActivityMetric(currentObject.value?.key, d.key),
+  ),
 )
 
+
+const filterFields = computed<DashboardFieldMeta[]>(() =>
+  (currentObject.value?.fields ?? []).filter(
+    (f) => !isRetiredActivityMetric(currentObject.value?.key, f.key),
+  ),
+)
 const secondaryDimensions = computed<DashboardFieldMeta[]>(() => {
   const prim = props.modelValue.primary_dimension
   const obj = currentObject.value
@@ -302,8 +326,9 @@ function buildModeDefaults(
   obj: DashboardObjectMeta | undefined,
 ): Partial<DashboardWidgetConfig> {
   const firstTrack = obj?.stage_tracks[0]
-  const defaultAggField = obj?.fields.find((f) => f.aggregable)
-
+  const defaultAggField = obj?.fields.find(
+    (f) => f.aggregable && !isRetiredActivityMetric(obj.key, f.key),
+  )
   if (mode === 'conversion_funnel') {
     return {
       analysis_mode: 'conversion_funnel',
@@ -391,8 +416,8 @@ function buildModeDefaults(
   }
 
   // current_distribution
-  const defaultStd = obj?.standard_metrics[0]
-  const defaultDim = obj?.dimensions[0]
+  const defaultStd = obj?.standard_metrics.find((m) => !isRetiredActivityMetric(obj.key, m.key))
+  const defaultDim = obj?.dimensions.find((d) => !isRetiredActivityMetric(obj.key, d.key))
   return {
     analysis_mode: 'current_distribution',
     chart_type: props.modelValue.chart_type === 'funnel' ? 'bar' : props.modelValue.chart_type,
@@ -919,7 +944,7 @@ function handleFiltersUpdate(next: DashboardFilterGroup): void {
     <section class="border-t border-hairline pt-space-4">
       <DashboardFilterBuilder
         :model-value="modelValue.filters"
-        :fields="currentObject?.fields ?? []"
+        :fields="filterFields"
         :members="metadata.members"
         :products="metadata.products"
         :date-presets="metadata.date_presets"

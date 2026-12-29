@@ -328,7 +328,7 @@ def _evaluate_conditions(
                     .first()
                 )
                 if recent is not None:
-                    return False, "进入当前阶段后已有新的有效客户动态"
+                    return False, "进入当前阶段后已有新的客户动态"
 
     return True, "全部条件已满足"
 

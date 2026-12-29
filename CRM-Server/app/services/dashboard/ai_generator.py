@@ -99,7 +99,6 @@ _CONCRETE_METRIC_KEYWORDS: tuple[str, ...] = (
     "线索数",
     "跟进次数",
     "跟进数",
-    "有效跟进",
     "客户数",
     "转化漏斗",
     "漏斗",
@@ -323,6 +322,16 @@ def _precheck_registered_ambiguity(prompt: str) -> DashboardAIGenerateResponse |
             suggestions=["按月看今年各产品已签署合同额，加 400 万目标线", "查看商机阶段转化漏斗"],
         )
     has_concrete_metric = any(kw in cleaned for kw in _CONCRETE_METRIC_KEYWORDS)
+    if any(term in cleaned for term in ("跟进评分", "活动均分", "有效跟进率", "有效跟进")):
+        return DashboardAIGenerateResponse(
+            status="unsupported",
+            reason="跟进评分与有效率指标已下线，系统不再对跟进记录打分；可以改看下面这些跟进统计图表：",
+            suggestions=[
+                "按活动类型统计本月跟进数",
+                "按周看近30天团队跟进趋势",
+                "按负责人统计本月跟进数排行",
+            ],
+        )
     if "健康度" in cleaned and not has_concrete_metric:
         entry = AMBIGUITY_REGISTRY.get("health")
         term = entry.term if entry else "健康度"

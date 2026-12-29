@@ -71,6 +71,9 @@ def customer_activity_response_fields(
         "effectiveness_status": activity.effectiveness_status,
         "effectiveness_evaluated_time": activity.effectiveness_evaluated_time,
         "effectiveness_error_message": activity.effectiveness_error_message,
+        "source_task_id": getattr(activity, "source_task_id", None),
+        "mentioned_user_ids": list(getattr(activity, "mentioned_user_ids", None) or []),
+        # end fields
     }
 
 
@@ -83,6 +86,8 @@ def present_customer_activity(
     original_lead_public_id: str | None,
     post_commit: dict[str, Any] | None = None,
     durable_work: dict[str, Any] | None = None,
+    created_todo_public_id: str | None = None,
+    granted_collaborator_user_ids: list[int] | None = None,
 ) -> CustomerActivityResponse:
     return CustomerActivityResponse(
         **customer_activity_response_fields(
@@ -94,4 +99,6 @@ def present_customer_activity(
         ),
         post_commit=post_commit,
         durable_work=durable_work,
+        created_todo_public_id=created_todo_public_id,
+        granted_collaborator_user_ids=list(granted_collaborator_user_ids or []),
     )

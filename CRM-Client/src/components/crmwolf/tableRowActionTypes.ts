@@ -42,6 +42,13 @@ export type TableRowActionId =
   | 'issue-invoice'
   | 'delete'
   | 'add-follow-up'
+  | 'complete-with-activity'
+  | 'complete-only'
+  | 'complete-internal'
+  | 'reply-mention'
+  | 'redacted-reply'
+  | 'convert-to-todo'
+  | 'mark-handled'
 
 export type TableRowActionRisk = 'normal' | 'state-transition' | 'destructive' | 'approval'
 

@@ -352,7 +352,7 @@ def test_confirmation_uses_frozen_preview_not_the_later_draft() -> None:
     assert values["summary"] == "原会议讨论"
     assert values["participants"] == "我方：虚构同事甲；客户方：虚构客户乙"
     assert values["next_action"] == "原行动"
-    assert values["score"] == "88 / 100"
+    assert "score" not in values
     assert "新客户" not in " ".join(values.values())
     assert [option.value for option in interaction.options] == ["confirm", "cancel"]
 
@@ -1483,8 +1483,8 @@ def test_verified_comparison_keeps_both_sources_and_score_with_full_details() ->
     assert facts["comparison_previous"].value == "评审定于11月12日"
     assert facts["comparison_previous"].source == "电话跟进 · 2026-11-10"
     assert facts["opportunity"].value == "续费项目 · 方案评审"
-    assert facts["score"].value == "88 / 100"
-    assert facts["score_reason"].value == "原评分"
+    assert "score" not in facts
+    assert "score_reason" not in facts
     assert "change_signal" not in facts
 
 

@@ -706,7 +706,8 @@ def test_urgent_summary_deduplication_and_dual_track_isolation(env):
         f"/v1/follow-up-tasks/customer-arrangements/{env.seeded.customer.public_id}",
     )
     assert arr_resp.status_code == 200
-    assert arr_resp.json()["items"] == []
+    # CRM-332: Customer Detail merges all open todos across single-track Todo Hub
+    assert len(arr_resp.json()["items"]) == 3
 
 
 @pytest.mark.asyncio

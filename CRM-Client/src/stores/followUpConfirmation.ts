@@ -13,6 +13,7 @@ const EMPTY_URGENT_SUMMARY: TodoUrgentSummary = {
   pending_confirmation_count: 0,
   overdue_count: 0,
   due_today_count: 0,
+  unhandled_mention_count: 0,
   open_total: 0,
   open_follow_up_count: 0,
   open_collaboration_count: 0,
@@ -29,6 +30,7 @@ export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', 
   const urgentCount = computed<number>(() =>
     urgentSummaryLoaded.value ? urgentSummary.value.urgent_count : pendingCount.value,
   )
+  const unhandledMentionCount = computed<number>(() => urgentSummary.value.unhandled_mention_count)
 
   const fetchPendingCount = async (): Promise<void> => {
     pendingCount.value = await followUpConfirmationApi.getPendingCount()
@@ -78,6 +80,7 @@ export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', 
     urgentSummary,
     urgentSummaryLoaded,
     urgentCount,
+    unhandledMentionCount,
     resolvingCaseId,
     postResolveRefreshError,
     fetchPendingCount,

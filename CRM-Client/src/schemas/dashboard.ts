@@ -437,6 +437,8 @@ export const DashboardQueryResponseSchema = z.object({
   scope_clipped: z.boolean().default(false),
   scope_clip_reason: z.string().nullable().optional().default(null),
   permission_message: z.string().nullable().optional().default(null),
+  deprecated_notice: z.string().nullable().optional().default(null),
+  deprecation_notice: z.string().nullable().optional().default(null),
   product_filter_note: z.string().nullable().optional().default(null),
   total_records: z.number().default(0),
   fingerprint: z.string().nullable().optional().default(null),

@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -30,9 +31,17 @@ class InternalDiscussionEntityType:
     OPPORTUNITY = "OPPORTUNITY"
     DEAL_JOURNEY = "DEAL_JOURNEY"
     CONTRACT = "CONTRACT"
+    CUSTOMER_ACTIVITY = "CUSTOMER_ACTIVITY"
 
-    ALL = frozenset({CUSTOMER, OPPORTUNITY, DEAL_JOURNEY, CONTRACT})
+    ALL = frozenset({CUSTOMER, OPPORTUNITY, DEAL_JOURNEY, CONTRACT, CUSTOMER_ACTIVITY})
 
+
+class DiscussionNotificationSourceKind:
+    DISCUSSION = "DISCUSSION"
+    ACTIVITY_COMMENT = "ACTIVITY_COMMENT"
+    ACTIVITY_MENTION = "ACTIVITY_MENTION"
+
+    ALL = frozenset({DISCUSSION, ACTIVITY_COMMENT, ACTIVITY_MENTION})
 
 class DiscussionNotificationType:
     MENTION = "MENTION"
@@ -71,9 +80,15 @@ class InternalDiscussion(Base):
     entity_type: Mapped[str] = mapped_column(
         String(24),
         nullable=False,
-        comment="挂靠单据类型：CUSTOMER/OPPORTUNITY/DEAL_JOURNEY/CONTRACT",
+        comment="挂靠单据类型：CUSTOMER/OPPORTUNITY/DEAL_JOURNEY/CONTRACT/CUSTOMER_ACTIVITY",
     )
     entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="挂靠单据主键ID")
+    source_activity_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("crm_customer_activities.id", ondelete="CASCADE"),
+        nullable=True,
+        comment="挂载来源客户活动ID（正式跟进单层内部评论）",
+    )
     parent_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("crm_internal_discussions.id", ondelete="CASCADE"),
@@ -111,13 +126,14 @@ class InternalDiscussion(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "entity_type IN ('CUSTOMER', 'OPPORTUNITY', 'DEAL_JOURNEY', 'CONTRACT')",
+            "entity_type IN ('CUSTOMER', 'OPPORTUNITY', 'DEAL_JOURNEY', 'CONTRACT', 'CUSTOMER_ACTIVITY')",
             name="ck_internal_discussion_entity_type",
         ),
         Index("idx_internal_disc_team_entity_time", "team_id", "entity_type", "entity_id", "created_time"),
         Index("idx_internal_disc_team_journey_time", "team_id", "deal_journey_id", "created_time"),
         Index("idx_internal_disc_team_customer_time", "team_id", "customer_id", "created_time"),
         Index("idx_internal_disc_parent_time", "parent_id", "created_time"),
+        Index("idx_internal_disc_source_activity", "team_id", "source_activity_id", "created_time"),
         {"comment": "单据内部讨论表"},
     )
 
@@ -137,17 +153,30 @@ class DiscussionNotification(Base):
         comment="对外通知ID",
     )
     team_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True, comment="团队ID")
-    discussion_id: Mapped[int] = mapped_column(
+    discussion_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("crm_internal_discussions.id", ondelete="CASCADE"),
-        nullable=False,
-        comment="触发提醒的讨论ID",
+        nullable=True,
+        comment="触发提醒的讨论ID（正式跟进内联 @ 提醒时为空）",
     )
-    root_discussion_id: Mapped[int] = mapped_column(
+    root_discussion_id: Mapped[int | None] = mapped_column(
         BigInteger,
         ForeignKey("crm_internal_discussions.id", ondelete="CASCADE"),
+        nullable=True,
+        comment="所属主讨论ID（正式跟进内联 @ 提醒时为空）",
+    )
+    source_activity_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("crm_customer_activities.id", ondelete="CASCADE"),
+        nullable=True,
+        comment="触发提醒的客户活动ID（正式跟进内联 @ 提醒）",
+    )
+    source_kind: Mapped[str] = mapped_column(
+        String(24),
         nullable=False,
-        comment="所属主讨论ID",
+        default=DiscussionNotificationSourceKind.DISCUSSION,
+        server_default=text("'DISCUSSION'"),
+        comment="提醒来源类型：DISCUSSION / ACTIVITY_COMMENT / ACTIVITY_MENTION",
     )
     recipient_user_id: Mapped[int] = mapped_column(
         Integer,
@@ -183,5 +212,6 @@ class DiscussionNotification(Base):
         ),
         Index("idx_disc_notif_team_recipient_read_time", "team_id", "recipient_user_id", "is_read", "created_time"),
         Index("idx_disc_notif_root_recipient", "root_discussion_id", "recipient_user_id"),
+        Index("idx_disc_notif_source_activity_recipient", "source_activity_id", "recipient_user_id"),
         {"comment": "单据内部讨论站内提醒表"},
     )

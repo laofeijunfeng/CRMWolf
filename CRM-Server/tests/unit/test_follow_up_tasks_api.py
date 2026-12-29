@@ -22,8 +22,8 @@ from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
-from app.models.product import Product
 from app.models.customer_vector_document import CustomerVectorDocument
+from app.models.product import Product
 from app.models.sales_commitment import (
     DueAtGranularity,
     FollowUpTask,
@@ -53,7 +53,7 @@ from app.services.follow_up_task_query_service import follow_up_task_query_servi
 
 
 @compiles(BigInteger, "sqlite")
-def _bigint_to_sqlite_int(element, compiler, **kw):  # noqa: ARG001
+def _bigint_to_sqlite_int(element, compiler, **kw):
     return "INTEGER"
 
 
@@ -66,7 +66,7 @@ def db_session():
     )
 
     @event.listens_for(engine, "before_cursor_execute", retval=True)
-    def _skip_sqlite_indexes(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
+    def _skip_sqlite_indexes(conn, cursor, statement, parameters, context, executemany):
         if statement.startswith("CREATE INDEX"):
             return "SELECT 1", ()
         return statement, parameters
@@ -111,7 +111,7 @@ def db_session():
 def permission_codes(monkeypatch):
     codes: list[str] = ["customer:view:own"]
 
-    def _fake_get_user_permissions(db, user_id, team_id=None):  # noqa: ARG001
+    def _fake_get_user_permissions(db, user_id, team_id=None):
         return [SimpleNamespace(code=code) for code in codes]
 
     monkeypatch.setattr(follow_up_tasks.permission_crud, "get_user_permissions", _fake_get_user_permissions)
@@ -124,7 +124,7 @@ def permission_codes(monkeypatch):
 
 
 @pytest.fixture
-def client(db_session, permission_codes):  # noqa: ARG001
+def client(db_session, permission_codes):
     app = FastAPI()
     app.include_router(follow_up_tasks.router)
     app.include_router(follow_up_tasks.projection_router)
@@ -404,7 +404,7 @@ def test_list_follow_up_tasks_combines_semantic_candidates_with_module_search(cl
     other_task.title = "语义候选"
     db_session.commit()
 
-    def _recall(db, *, team_id, query_text, limit=50):  # noqa: ARG001
+    def _recall(db, *, team_id, query_text, limit=50):
         return SimpleNamespace(
             task_public_ids=[task.public_id, other_task.public_id],
             evidence_by_task_public_id={task.public_id: []},
@@ -466,7 +466,9 @@ def test_pending_confirmation_is_hidden_when_task_is_already_completed(client, d
     confirmation_response = client.get("/v1/follow-up-tasks/confirmation-cases")
 
     assert task_response.status_code == 200
-    completed_item = next(item for item in task_response.json()["items"] if item["public_id"] == completed_task.public_id)
+    completed_item = next(
+        item for item in task_response.json()["items"] if item["public_id"] == completed_task.public_id
+    )
     assert completed_item["pending_confirmations"] == []
     assert confirmation_response.status_code == 200
     assert confirmation_response.json()["total"] == 0
@@ -795,8 +797,8 @@ def test_transition_follow_up_task_blocks_non_owner(client, db_session):
         json={"action": "complete"},
     )
 
-    assert response.status_code == 400
-    assert response.json()["detail"] == "TASK_OWNER_MISMATCH"
+    assert response.status_code == 403
+    assert response.json()["detail"] == "无权操作该待办"
     db_session.refresh(task)
     assert task.status == FollowUpTaskStatus.OPEN
 

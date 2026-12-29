@@ -105,7 +105,7 @@ export const isActivityProcessing = (activity: ActivityStatusSource): boolean =>
 }
 
 export const isActivityFailed = (activity: ActivityStatusSource): boolean => {
-  return activity.processing_status === 'FAILED' || activity.effectiveness_status === 'FAILED'
+  return activity.processing_status === 'FAILED'
 }
 
 const METHOD_ICONS: Record<string, Component> = {

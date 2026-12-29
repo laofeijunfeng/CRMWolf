@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -36,6 +38,53 @@ class FollowUpTaskKind:
     FOLLOW_UP = "FOLLOW_UP"
     COLLABORATION = "COLLABORATION"
 
+
+
+class FollowUpTaskBusinessType:
+    CUSTOMER_FOLLOW_UP = "CUSTOMER_FOLLOW_UP"
+    PRESALES_SUPPORT = "PRESALES_SUPPORT"
+    DELIVERY_AFTERSALES = "DELIVERY_AFTERSALES"
+    RENEWAL_CALLBACK = "RENEWAL_CALLBACK"
+    CONTRACT_LEGAL = "CONTRACT_LEGAL"
+    FINANCE_PAYMENT = "FINANCE_PAYMENT"
+    OTHER_COLLABORATION = "OTHER_COLLABORATION"
+
+    ALL = frozenset(
+        {
+            CUSTOMER_FOLLOW_UP,
+            PRESALES_SUPPORT,
+            DELIVERY_AFTERSALES,
+            RENEWAL_CALLBACK,
+            CONTRACT_LEGAL,
+            FINANCE_PAYMENT,
+            OTHER_COLLABORATION,
+        }
+    )
+
+    EXTERNAL_TYPES = frozenset(
+        {
+            CUSTOMER_FOLLOW_UP,
+            DELIVERY_AFTERSALES,
+            RENEWAL_CALLBACK,
+        }
+    )
+
+    LABELS: ClassVar[dict[str, str]] = {
+        CUSTOMER_FOLLOW_UP: "客户跟进",
+        PRESALES_SUPPORT: "售前支持",
+        DELIVERY_AFTERSALES: "交付与售后",
+        RENEWAL_CALLBACK: "续费回访",
+        CONTRACT_LEGAL: "合同法务",
+        FINANCE_PAYMENT: "财务回款",
+        OTHER_COLLABORATION: "其他协作",
+    }
+
+
+class FollowUpTaskCompletionMode:
+    ACTIVITY = "ACTIVITY"
+    INTERNAL_NOTE = "INTERNAL_NOTE"
+
+    ALL = frozenset({ACTIVITY, INTERNAL_NOTE})
 
 class FollowUpTaskLinkedEntityType:
     LEAD = "LEAD"
@@ -282,6 +331,14 @@ class FollowUpTask(Base):
         index=True,
         comment="任务双轨类型: FOLLOW_UP/COLLABORATION",
     )
+    business_type = Column(
+        String(32),
+        nullable=False,
+        default=FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP,
+        server_default=text("'CUSTOMER_FOLLOW_UP'"),
+        index=True,
+        comment="中性业务类型",
+    )
     linked_entity_type = Column(String(30), nullable=True, index=True, comment="关联单据类型")
     linked_entity_id = Column(BigInteger, nullable=True, index=True, comment="关联单据内部ID")
     linked_entity_public_id = Column(String(64), nullable=True, comment="关联单据对外ID")
@@ -305,11 +362,30 @@ class FollowUpTask(Base):
         index=True,
         comment="来源客户活动ID",
     )
+    source_discussion_id = Column(
+        BigInteger,
+        nullable=True,
+        index=True,
+        comment="来源内部讨论ID",
+    )
     source_public_id = Column(String(64), nullable=True, comment="来源对象对外ID")
     confidence = Column(Float, nullable=False, default=1.0, comment="抽取置信度")
     evidence_json = Column(JSON, nullable=True, comment="抽取证据和上下文")
     task_hash = Column(String(64), nullable=False, index=True, comment="任务幂等哈希")
     completed_at = Column(DateTime, nullable=True, comment="完成时间")
+    completion_mode = Column(
+        String(24),
+        nullable=True,
+        comment="完成沉淀路径: ACTIVITY / INTERNAL_NOTE",
+    )
+    completion_note = Column(Text, nullable=True, comment="仅标记完成时的一句话备注")
+    completed_by = Column(String(100), nullable=True, comment="完成操作人")
+    completed_activity_id = Column(
+        BigInteger,
+        nullable=True,
+        index=True,
+        comment="完成并记跟进生成的客户活动ID",
+    )
     cancelled_at = Column(DateTime, nullable=True, comment="取消时间")
     assigned_notified_at = Column(DateTime, nullable=True, comment="新派发飞书通知已入队时间")
     overdue_reminded_at = Column(DateTime, nullable=True, comment="本轮截止时间逾期飞书提醒时间")
@@ -333,6 +409,8 @@ class FollowUpTask(Base):
         Index("idx_follow_up_task_entity", "team_id", "linked_entity_type", "linked_entity_id", "status"),
         Index("idx_follow_up_task_kind_status_due", "team_id", "task_kind", "status", "due_at"),
         Index("idx_follow_up_task_journey_kind_status", "team_id", "deal_journey_id", "task_kind", "status"),
+        Index("idx_follow_up_task_team_biz_status", "team_id", "business_type", "status", "due_at"),
+        Index("idx_follow_up_task_team_customer_comp", "team_id", "customer_id", "completion_mode", "completed_at"),
         {"comment": "客户跟进任务表"},
     )
 

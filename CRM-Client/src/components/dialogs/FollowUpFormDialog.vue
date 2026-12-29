@@ -21,7 +21,6 @@ import FormErrorSummary from '@/components/crmwolf/FormErrorSummary.vue'
 import customerActivityApi from '@/api/customerActivity'
 import { formatLocalDate } from '@/utils/format'
 import { useDialogCloseGuard } from '@/composables/useDialogCloseGuard'
-import FollowUpPrinciplesHint from './FollowUpPrinciplesHint.vue'
 import {
   FOLLOW_UP_FORM_EMPTY_VALUES,
   FOLLOW_UP_METHOD_OPTIONS,
@@ -38,6 +37,7 @@ interface Props {
   open: boolean
   sourceTaskPublicId?: string | null
   dealJourneyPublicId?: string | null
+  dealJourneyBindingMode?: 'auto' | 'explicit' | 'customer_only' | null
 }
 
 interface Emits {
@@ -47,7 +47,12 @@ interface Emits {
 
 type SubmitMode = 'activity' | 'activity_and_complete_tracking'
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  elevated: false,
+  sourceTaskPublicId: null,
+  dealJourneyPublicId: null,
+  dealJourneyBindingMode: null,
+})
 const emit = defineEmits<Emits>()
 
 // VeeValidate form setup
@@ -126,6 +131,9 @@ async function submitActivity(
     ...(props.dealJourneyPublicId !== undefined && props.dealJourneyPublicId !== null && props.dealJourneyPublicId !== ''
       ? { deal_journey_public_id: props.dealJourneyPublicId }
       : {}),
+    ...(props.dealJourneyBindingMode !== undefined && props.dealJourneyBindingMode !== null
+      ? { deal_journey_binding_mode: props.dealJourneyBindingMode }
+      : {}),
   }
   submittingMode.value = mode
   try {
@@ -178,10 +186,7 @@ function handleOpenChange(open: boolean): void {
   <Dialog :open="props.open" @update:open="handleOpenChange">
     <DialogContent v-bind="elevated ? { elevated: true } : {}" class="follow-up-form-dialog flex flex-col">
       <DialogHeader class="shrink-0">
-        <div class="follow-up-form-dialog__title">
-          <DialogTitle>添加客户跟进</DialogTitle>
-          <FollowUpPrinciplesHint />
-        </div>
+        <DialogTitle>添加客户跟进</DialogTitle>
         <DialogDescription class="sr-only">记录本次客户活动的详细信息</DialogDescription>
       </DialogHeader>
 
@@ -310,12 +315,5 @@ function handleOpenChange(open: boolean): void {
   gap: $space-2;
   padding-top: $space-4;
   border-top: 1px solid hsl(var(--border));
-}
-
-.follow-up-form-dialog__title {
-  display: inline-flex;
-  align-items: center;
-  gap: $space-1;
-  min-width: 0;
 }
 </style>

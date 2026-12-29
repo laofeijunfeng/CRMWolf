@@ -254,12 +254,31 @@ class CustomerActivityCRUD:
         submission_source: str | None = None,
         submission_id: str | None = None,
         submission_fingerprint: str | None = None,
+        source_task_id: int | None = None,
         commit: bool = True,
     ) -> CustomerActivity:
         from app.services.deal_journey_service import deal_journey_service
         from app.services.operation_log_service import operation_log_service
 
         data = obj_in.model_dump()
+        binding_mode = data.pop("deal_journey_binding_mode", "auto")
+        data.pop("grant_collaborator_user_ids", None)
+        data.pop("attached_todo", None)
+        raw_mentions = data.pop("mentioned_user_ids", None)
+        normalized_mentions: list[int] = []
+        if isinstance(raw_mentions, list):
+            seen_mentions: set[int] = set()
+            for uid in raw_mentions:
+                try:
+                    int_uid = int(uid)
+                except (TypeError, ValueError):
+                    continue
+                if int_uid > 0 and int_uid not in seen_mentions:
+                    seen_mentions.add(int_uid)
+                    normalized_mentions.append(int_uid)
+        data["mentioned_user_ids"] = normalized_mentions or None
+        if source_task_id is not None:
+            data["source_task_id"] = source_task_id
         effectiveness_detail = data.get("effectiveness_detail_json")
         if isinstance(effectiveness_detail, (dict, list)):
             data["effectiveness_detail_json"] = _json_dumps(effectiveness_detail)
@@ -295,12 +314,20 @@ class CustomerActivityCRUD:
             data["title"] = self.build_title(data["activity_kind"], content_json)
 
         journey_public_id = data.pop("deal_journey_public_id", None)
-        if journey_public_id is None:
-            journey = deal_journey_service.infer_for_customer(db, customer_id, team_id)
-        else:
+        journey = None
+        if binding_mode == "customer_only":
+            journey = None
+        elif journey_public_id is not None:
             journey = deal_journey_crud.get_by_public_id(db, journey_public_id, team_id, customer_id=customer_id)
             if journey is None:
                 raise CustomerActivityJourneyNotFoundError("业务旅程不存在或不属于当前客户")
+        else:
+            try:
+                journey = deal_journey_service.infer_for_customer(
+                    db, customer_id, team_id, operator_user_id=creator_id
+                )
+            except TypeError:
+                journey = deal_journey_service.infer_for_customer(db, customer_id, team_id)
         if journey:
             data["deal_journey_id"] = journey.id
         db_obj = CustomerActivity(**data)
@@ -326,7 +353,8 @@ class CustomerActivityCRUD:
             enqueue_customer_intelligence=not is_assistant2,
         )
         if (
-            db_obj.deal_journey_id is None
+            db_obj.id is not None
+            and db_obj.deal_journey_id is None
             and db_obj.submission_source != CustomerActivitySubmissionSource.AUTOMATION.value
         ):
             from app.services.automation.events import enqueue_deal_journey_event
@@ -398,7 +426,7 @@ class CustomerActivityCRUD:
                 processing_status="PENDING",
                 processing_error=None,
                 processed_at=None,
-                effectiveness_status="PENDING",
+                effectiveness_status=None,
                 effectiveness_error_message=None,
                 next_follow_time=lead_follow_up.next_follow_time,
                 next_follow_time_source="MIGRATED" if lead_follow_up.next_follow_time else None,
@@ -453,10 +481,10 @@ class CustomerActivityCRUD:
         next_action_source: str | None,
         next_follow_time: datetime | None,
         next_follow_time_source: str | None,
-        effectiveness_score: int,
-        effectiveness_is_valid: bool,
-        effectiveness_reason: str,
-        effectiveness_detail_json: str | None,
+        effectiveness_score: int | None = None,
+        effectiveness_is_valid: bool | None = None,
+        effectiveness_reason: str | None = None,
+        effectiveness_detail_json: str | None = None,
         increment_revision: bool,
         commit: bool = True,
     ) -> CustomerActivity:
@@ -519,8 +547,12 @@ class CustomerActivityCRUD:
         activity.effectiveness_is_valid = effectiveness_is_valid
         activity.effectiveness_reason = effectiveness_reason
         activity.effectiveness_detail_json = effectiveness_detail_json
-        activity.effectiveness_status = "COMPLETED"
-        activity.effectiveness_evaluated_time = now
+        if effectiveness_score is not None:
+            activity.effectiveness_status = "COMPLETED"
+            activity.effectiveness_evaluated_time = now
+        else:
+            activity.effectiveness_status = None
+            activity.effectiveness_evaluated_time = None
         activity.effectiveness_error_message = None
         _upsert_customer_activity_evidence(db, activity, commit=False)
         if commit:
@@ -645,6 +677,38 @@ class CustomerActivityCRUD:
             db.flush()
         return activity
 
+    def get_delete_impact(self, db: Session, *, activity_id: int, team_id: int) -> tuple[int, int]:
+        """Return (comment_count, derived_todo_count) attached to one customer activity."""
+        from sqlalchemy import inspect as sa_inspect
+
+        from app.models.internal_discussion import InternalDiscussion
+        from app.models.sales_commitment import FollowUpTask, FollowUpTaskSourceType
+
+        inspector = sa_inspect(db.connection())
+        comment_count = 0
+        if inspector.has_table("crm_internal_discussions"):
+            comment_count = (
+                db.query(InternalDiscussion.id)
+                .filter(
+                    InternalDiscussion.team_id == team_id,
+                    InternalDiscussion.source_activity_id == activity_id,
+                    InternalDiscussion.deleted_at.is_(None),
+                )
+                .count()
+            )
+        derived_todo_count = 0
+        if inspector.has_table("crm_follow_up_tasks"):
+            derived_todo_count = (
+                db.query(FollowUpTask.id)
+                .filter(
+                    FollowUpTask.team_id == team_id,
+                    FollowUpTask.source_activity_id == activity_id,
+                    FollowUpTask.source_type == FollowUpTaskSourceType.MANUAL,
+                )
+                .count()
+            )
+        return comment_count, derived_todo_count
+
     def delete(
         self,
         db: Session,
@@ -653,13 +717,55 @@ class CustomerActivityCRUD:
         commit: bool = True,
         deleted_by: str | None = None,
     ) -> CustomerActivity:
+        from sqlalchemy import inspect as sa_inspect
+
+        from app.models.internal_discussion import DiscussionNotification, InternalDiscussion
+        from app.models.sales_commitment import FollowUpTask
+
         db_obj = self._lock_current_activity(db, db_obj)
         _mark_customer_activity_evidence_deleted(db, db_obj)
-        # The operational activity row is hard-deleted, so keep a durable
-        # source-side tombstone in the same transaction.  Its monotonically
-        # increasing ID is included in the customer context watermark; if the
-        # async profile enqueue is lost after commit, reconciliation still
-        # observes this deletion and rebuilds the profile without the row.
+        inspector = sa_inspect(db.connection())
+        # Q2=A: Cascade-delete attached internal comments & unhandled @me notifications;
+        # unlink derived todos (SET NULL) so they remain alive in Todo Hub & customer todo bar.
+        if inspector.has_table("crm_internal_discussions"):
+            comment_ids = [
+                int(row[0])
+                for row in db.query(InternalDiscussion.id)
+                .filter(
+                    InternalDiscussion.team_id == db_obj.team_id,
+                    InternalDiscussion.source_activity_id == db_obj.id,
+                )
+                .all()
+            ]
+            if inspector.has_table("crm_discussion_notifications"):
+                if comment_ids:
+                    db.query(DiscussionNotification).filter(
+                        DiscussionNotification.team_id == db_obj.team_id,
+                        DiscussionNotification.discussion_id.in_(comment_ids),
+                    ).delete(synchronize_session=False)
+                db.query(DiscussionNotification).filter(
+                    DiscussionNotification.team_id == db_obj.team_id,
+                    DiscussionNotification.source_activity_id == db_obj.id,
+                ).delete(synchronize_session=False)
+            if comment_ids:
+                db.query(InternalDiscussion).filter(
+                    InternalDiscussion.team_id == db_obj.team_id,
+                    InternalDiscussion.id.in_(comment_ids),
+                ).delete(synchronize_session=False)
+        elif inspector.has_table("crm_discussion_notifications"):
+            db.query(DiscussionNotification).filter(
+                DiscussionNotification.team_id == db_obj.team_id,
+                DiscussionNotification.source_activity_id == db_obj.id,
+            ).delete(synchronize_session=False)
+        if inspector.has_table("crm_follow_up_tasks"):
+            db.query(FollowUpTask).filter(
+                FollowUpTask.team_id == db_obj.team_id,
+                FollowUpTask.source_activity_id == db_obj.id,
+            ).update({FollowUpTask.source_activity_id: None}, synchronize_session=False)
+            db.query(FollowUpTask).filter(
+                FollowUpTask.team_id == db_obj.team_id,
+                FollowUpTask.completed_activity_id == db_obj.id,
+            ).update({FollowUpTask.completed_activity_id: None}, synchronize_session=False)
         if db_obj.customer_id is not None:
             db.add(
                 CustomerActivityDeletionTombstone(

@@ -35,6 +35,12 @@ export function resolveInteractionCommand(block: InteractionBlock, source: TaskW
     if (formRevision == null) return null
     return send({ kind: 'revise_confirmation_metadata', choice: values['revise_activity_kind'], form_revision: formRevision })
   }
+  if (typeof values['revise_deal_journey'] === 'string') {
+    // 行内改选绑定旅程只换元数据：回带确认卡的 form_revision，服务端据此拒绝过期的卡。
+    const formRevision = block.form_revision
+    if (formRevision == null) return null
+    return send({ kind: 'revise_confirmation_metadata', choice: values['revise_deal_journey'], form_revision: formRevision })
+  }
   if (block.interaction_type === 'confirmation') {
     if (choice === 'confirm') return send({ kind: 'confirm', choice: 'confirm' })
     if (choice !== 'cancel') return null

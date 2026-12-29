@@ -1439,6 +1439,29 @@ def _activity_facts(
     facts: list[InteractionConfirmationFact] = []
     kind_label = _KIND_LABELS.get(preview.activity_kind or "", "") or "请选择本次活动的主渠道"
     _add_fact(facts, "customer", "客户", preview.customer_name, group="write")
+    deal_journey_name = getattr(preview, "deal_journey_name", None)
+    deal_journey_binding_mode = getattr(preview, "deal_journey_binding_mode", None)
+    deal_journey_public_id = getattr(preview, "deal_journey_public_id", None)
+    deal_journey_status_label = getattr(preview, "deal_journey_status_label", None)
+    raw_journey_options = getattr(preview, "deal_journey_options", None) or []
+    if deal_journey_name or deal_journey_binding_mode:
+        journey_options = [
+            InteractionOption(value=str(opt["value"]), label=str(opt["label"]))
+            for opt in raw_journey_options
+            if revisable and isinstance(opt, dict) and opt.get("value") and opt.get("label")
+        ]
+        _add_fact(
+            facts,
+            "deal_journey",
+            "绑定旅程",
+            deal_journey_name or "不关联旅程（仅客户级）",
+            group="write",
+            status_label=(
+                "历史" if not editable and deal_journey_public_id else deal_journey_status_label
+            ),
+            options=journey_options,
+            previous=previous("deal_journey"),
+        )
     if preview.title and preview.title != kind_label:
         _add_fact(facts, "title", "标题", preview.title, group="write")
     from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
@@ -1538,8 +1561,6 @@ def _activity_facts(
     ))
     _add_fact(facts, "context_status", "参考说明", "；".join(notices), group="context")
     _add_fact(facts, "ignored_noise", "已忽略", preview.ignored_noise_summary, group="context")
-    _add_fact(facts, "score", "内容质量", f"{preview.score} / 100", group="score")
-    _add_fact(facts, "score_reason", "评分依据", preview.score_reason, group="score")
     # The sentence the record was organized from, when the summary is not already that sentence.
     raw_source = getattr(preview, "source_content", None)
     source_quote = _plain(raw_source if isinstance(raw_source, str) else None)

@@ -74,7 +74,7 @@ class WorkflowHarness(CustomerActivityAIWorkflow):
         return {"context": self.context, "events": [{"event": "activity_context_loaded"}]}
 
 @pytest.mark.asyncio
-async def test_workflow_structures_then_evaluates_meeting_with_meeting_rubric():
+async def test_workflow_structures_meeting_without_retired_scoring_evaluation():
     structuring_agent = FakeStructuringAgent()
     evaluation_agent = FakeEvaluationAgent()
     workflow = WorkflowHarness(structuring_agent=structuring_agent, evaluation_agent=evaluation_agent)
@@ -82,15 +82,13 @@ async def test_workflow_structures_then_evaluates_meeting_with_meeting_rubric():
     state = await workflow.run(activity_id=1, team_id=2, run_id="test-process")
 
     assert len(structuring_agent.calls) == 1
-    assert len(evaluation_agent.calls) == 1
-    assert evaluation_agent.calls[0]["rubric"].score_rule == "meeting"
+    assert len(evaluation_agent.calls) == 0
     assert state["structure_result"]["content_json"]["meeting_subject"] == "方案沟通会"
-    assert state["evaluation_result"]["is_valid"] is True
-    assert evaluation_agent.calls[0]["context"]["current_activity"]["summary"] == "客户关注预算和交付周期。"
+    assert state.get("evaluation_result") is None
 
 
 @pytest.mark.asyncio
-async def test_workflow_always_structures_before_evaluating():
+async def test_workflow_persists_structured_summary_without_calling_evaluator():
     structuring_agent = FakeStructuringAgent()
     evaluation_agent = FakeEvaluationAgent()
     workflow = WorkflowHarness(structuring_agent=structuring_agent, evaluation_agent=evaluation_agent)
@@ -98,11 +96,9 @@ async def test_workflow_always_structures_before_evaluating():
     state = await workflow.run(activity_id=1, team_id=2, run_id="test-finalization")
 
     assert len(structuring_agent.calls) == 1
-    assert len(evaluation_agent.calls) == 1
+    assert len(evaluation_agent.calls) == 0
     assert state["structure_result"]["summary"] == "客户关注预算和交付周期。"
-    assert state["evaluation_result"]["score"] == 80
-    assert evaluation_agent.calls[0]["context"]["current_activity"]["content_json"]["meeting_subject"] == "方案沟通会"
-
+    assert state.get("evaluation_result") is None
 
 def test_ai_structured_next_follow_time_overrides_ui_default_only():
     workflow = WorkflowHarness(

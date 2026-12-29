@@ -20,7 +20,6 @@ from app.models.customer_activity_post_commit_job import CustomerActivityPostCom
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.services.customer_activity_contracts import (
     CustomerActivityAIJobStatus,
-    CustomerActivityEffectivenessStatus,
     CustomerActivityProcessingStatus,
     CustomerActivitySubmissionSource,
 )
@@ -127,7 +126,7 @@ def test_page_form_submission_returns_pending_activity_and_durable_ai_job(form_s
     payload = response.json()
     assert payload["submission_source"] == CustomerActivitySubmissionSource.FORM.value
     assert payload["processing_status"] == CustomerActivityProcessingStatus.PENDING.value
-    assert payload["effectiveness_status"] == CustomerActivityEffectivenessStatus.PENDING.value
+    assert payload["effectiveness_status"] is None
     assert payload["effectiveness_score"] is None
     assert payload["durable_work"] == {
         "activity_revision": 1,
@@ -197,26 +196,20 @@ def test_page_form_submission_rejects_same_submission_with_changed_payload(form_
     assert session.query(CustomerActivityAIJob).count() == 1
 
 
-def test_agent_finalized_endpoint_rejects_low_or_invalid_final_score(form_submission_context):
+def test_agent_finalized_endpoint_accepts_activity_without_score_gate(form_submission_context):
     client, session = form_submission_context
     endpoint = "/api/v1/customer-activities/cus_11111111111111111111111111111111/agent-finalized"
     base_payload = {
         "activity_kind": "PHONE_FOLLOW_UP",
         "source_content": "客户确认下周安排产品测试。",
-        "effectiveness_score": 59,
-        "effectiveness_is_valid": True,
-        "effectiveness_reason": "信息不足",
     }
 
-    low_score_response = client.post(endpoint, json=base_payload)
-    assert low_score_response.status_code == 422
-    assert "Agent 最终评分未通过" in low_score_response.text
-
-    invalid_score_payload = {**base_payload, "effectiveness_score": 80, "effectiveness_is_valid": False}
-    invalid_score_response = client.post(endpoint, json=invalid_score_payload)
-    assert invalid_score_response.status_code == 422
-    assert "Agent 最终评分未通过" in invalid_score_response.text
-    assert session.query(CustomerActivity).count() == 0
+    response = client.post(endpoint, json=base_payload)
+    assert response.status_code == 201
+    data = response.json()
+    assert data["effectiveness_score"] is None
+    assert data["effectiveness_is_valid"] is None
+    assert session.query(CustomerActivity).count() == 1
 
 
 def test_legacy_activity_mutation_and_processing_routes_are_not_registered():

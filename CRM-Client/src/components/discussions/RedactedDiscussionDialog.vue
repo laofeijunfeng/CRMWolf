@@ -47,8 +47,10 @@ async function handleReplySubmit(payload: DiscussionComposerSubmitPayload): Prom
       mentioned_user_ids: payload.mentionedUserIds,
     })
     inboxStore.updateRedactedThread(resp.thread)
+    void inboxStore.fetchInbox().catch(() => undefined)
     composerRef.value?.reset()
-    toast.success('回复已同步回原单据讨论区')
+    toast.success('已回复并自动消项')
+    inboxStore.closeRedactedDialog()
   } catch (err: unknown) {
     logger.warn('[RedactedDiscussionDialog]', '脱敏回复提交失败', { error: err })
     toast.error('回复失败，请稍后重试')
@@ -61,7 +63,7 @@ async function handleReplySubmit(payload: DiscussionComposerSubmitPayload): Prom
 <template>
   <Dialog v-model:open="isOpen">
     <DialogContent
-      size="md"
+      size="sm"
       elevated
       data-testid="redacted-discussion-dialog"
     >
@@ -193,8 +195,8 @@ async function handleReplySubmit(payload: DiscussionComposerSubmitPayload): Prom
           :customer-name="redactedThread.customer_name"
           mode="redacted"
           :redacted-candidates="redactedThread.mention_candidates"
-          placeholder="输入回复内容，将实时同步回原单据讨论区..."
-          submit-label="发送回复"
+          placeholder="输入回复内容，将实时同步回原单据并自动消项..."
+          submit-label="发送回复并消项"
           :submitting="submitting"
           @submit="handleReplySubmit"
         />

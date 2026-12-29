@@ -7,7 +7,12 @@ from app.models.role import Role
 from app.models.team import UserTeam
 from app.models.user import User
 from app.models.user_role import UserRole
-from app.schemas.customer import CustomerMemberCreate, CustomerMemberUpdate
+from app.schemas.customer import (
+    CustomerMemberAccessLevel,
+    CustomerMemberCreate,
+    CustomerMemberRole,
+    CustomerMemberUpdate,
+)
 
 ACCESS_LEVEL_RANK = {
     "VIEW": 1,
@@ -135,6 +140,41 @@ class CustomerMemberCRUD:
         else:
             db.flush()
         return db_obj
+
+    def ensure_at_least_access(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer_id: int,
+        user_id: str,
+        member_role: CustomerMemberRole,
+        min_access_level: CustomerMemberAccessLevel,
+        created_by: str,
+        remark: str,
+        commit: bool = False,
+    ) -> tuple[CustomerMember, bool]:
+        """Grant or upgrade customer collaborator access without ever downgrading existing higher access."""
+        existing = self.get_active_member(db, team_id, customer_id, str(user_id))
+        if existing is not None:
+            current_rank = ACCESS_LEVEL_RANK.get(existing.access_level, 0)
+            target_rank = ACCESS_LEVEL_RANK.get(min_access_level.value, 0)
+            if current_rank >= target_rank:
+                return existing, False
+        member = self.create_or_restore(
+            db,
+            team_id=team_id,
+            customer_id=customer_id,
+            obj_in=CustomerMemberCreate(
+                user_id=str(user_id),
+                member_role=member_role,
+                access_level=min_access_level,
+                remark=remark,
+            ),
+            created_by=str(created_by),
+            commit=commit,
+        )
+        return member, True
 
     def update(self, db: Session, db_obj: CustomerMember, obj_in: CustomerMemberUpdate) -> CustomerMember:
         update_data = obj_in.model_dump(exclude_unset=True)

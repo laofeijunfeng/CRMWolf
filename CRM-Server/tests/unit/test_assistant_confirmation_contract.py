@@ -179,7 +179,7 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
     assert frozen["customer_public_id"] == customer.public_id
     assert frozen["content_json"] == {**draft.content_json, "markdown_format_version": 4}
     assert frozen["source_content"] == draft.source_segments[0]
-    assert frozen["score"] == 85
+    assert frozen["score"] is None
     assert frozen["submission_id"] and len(frozen["fingerprint"]) == 64
     assert waiting.fingerprint == frozen["fingerprint"]
     assert waiting.confirmation_payload.preview.content_json == {
@@ -204,7 +204,7 @@ async def test_confirmation_freezes_exact_canonical_payload_then_writes_one_comm
         assert activity.submission_fingerprint == frozen["fingerprint"]
         assert json.loads(activity.content_json) == {**draft.content_json, "markdown_format_version": 4}
         assert activity.source_content == draft.source_segments[0]
-        assert (activity.effectiveness_score, activity.effectiveness_reason) == (85, draft.score_reason)
+        assert (activity.effectiveness_score, activity.effectiveness_reason) == (None, None)
         assert confirmed.task.committed_json == [
             {
                 "kind": "customer_activity",
@@ -876,9 +876,7 @@ async def test_kind_selection_prepares_frozen_confirmation_without_chooser(db):
 @pytest.mark.asyncio
 async def test_explicit_absence_preserves_user_reason_without_inventing_next_action(db):
     from app.services.assistant.contracts import TaskWaiting
-    from app.services.assistant.task_state import TaskUpdate, apply_task_update
-
-    from app.services.assistant.task_state import load_waiting
+    from app.services.assistant.task_state import TaskUpdate, apply_task_update, load_waiting
 
     session, _, permissions = db
     task, _, draft = prepared(db)
@@ -1235,7 +1233,7 @@ async def test_a_typed_answer_to_the_time_question_is_rescored_before_the_card(d
     frozen = gap.task.authority_json["frozen_activity_command"]
     assert frozen["next_follow_time_text"] == "2026-10-09 10:30"
     assert frozen["next_follow_time"] == "2026-10-09T10:30:00"
-    assert frozen["score"] == 78
+    assert frozen["score"] is None
     # A typed date is taken as it is: nothing was read or organized again.
     assert structurer.calls == [] and structurer.read_texts == []
 
@@ -1248,7 +1246,6 @@ async def test_meeting_explicit_none_survives_rescore_freeze_and_real_activity_w
     from app.services.assistant.llm_contracts import StructureDraftResult
     from app.services.assistant.proposals import offer_next_proposal
     from app.services.assistant.task_state import TaskUpdate, apply_task_update
-    from app.services.assistant.turns import accept_submit
 
     session, factory, permissions = db
     task, _, draft = prepared(db)
@@ -1445,7 +1442,7 @@ async def test_follow_up_accepted_date_survives_cross_night_supplement_and_real_
     frozen = await prepare_activity_confirmation(session, task)
     command = frozen.task.authority_json["frozen_activity_command"]
     assert command["source_segments"] == [original, supplement]
-    assert command["score"] == 78
+    assert command["score"] is None
     preview = frozen.waiting.confirmation_payload.preview.model_dump()
     assert preview["next_follow_time_granularity"] == granularity
     session.commit()
@@ -1553,7 +1550,7 @@ async def test_relative_year_real_response_reaches_confirmation_without_writing_
     with factory() as independent:
         activity = independent.query(CustomerActivity).one()
         assert activity.next_follow_time == datetime(2027, 1, 15, 9, 0)
-        assert activity.effectiveness_score == 85
+        assert activity.effectiveness_score is None
     assert gate.calls == 1
 
 
@@ -1562,7 +1559,6 @@ async def test_a_vague_year_asks_once_and_the_date_answer_fills_it_without_reorg
 
     from app.services.assistant.llm_contracts import StructureDraftResult
     from app.services.assistant.quality_gate import QualityGateOutcome
-
     from app.services.assistant.task_state import load_waiting
 
     session, _, permissions = db
@@ -1790,7 +1786,7 @@ async def test_signed_confirmation_date_correction_replays_once_and_retires_old_
         assert activity.next_follow_time == datetime(2026, 12, 6, 9)
         assert activity.source_content == original
         assert activity.submission_fingerprint == command["fingerprint"]
-        assert activity.effectiveness_score == 78
+        assert activity.effectiveness_score is None
 
 
 @pytest.mark.asyncio

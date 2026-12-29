@@ -45,6 +45,7 @@ export interface CustomerTimelineState {
   unfilteredTotal: Ref<number>
   /** Latest valid next step / risks; filter-independent, null when nothing qualifies. */
   statusBand: Ref<CustomerTimelineStatusBand | null>
+  recommendedJourney: Ref<{ publicId: string | null; name: string | null; reason: string | null }>
   /** Item count under the current filter. */
   total: Ref<number>
   filter: Ref<CustomerTimelineFilter>
@@ -78,6 +79,11 @@ export function useCustomerTimeline(): CustomerTimelineState {
   const journeyOptions = ref<CustomerTimelineJourneyOption[]>([])
   const unfilteredTotal = ref(0)
   const statusBand = ref<CustomerTimelineStatusBand | null>(null)
+  const recommendedJourney = ref<{ publicId: string | null; name: string | null; reason: string | null }>({
+    publicId: null,
+    name: null,
+    reason: null
+  })
   const total = ref(0)
   const filter = ref<CustomerTimelineFilter>({ ...DEFAULT_FILTER })
   const loadingMore = ref(false)
@@ -86,11 +92,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
 
   const hasMore = computed(() => items.value.length < total.value)
   const hasPendingActivity = computed(() => items.value.some((item) =>
-    item.kind === 'activity' && (
-      isActivityProcessing(item.activity) ||
-      item.activity.effectiveness_status === 'PENDING' ||
-      item.activity.effectiveness_status === 'GENERATING'
-    )
+    item.kind === 'activity' && isActivityProcessing(item.activity)
   ))
 
   const restart = (): void => {
@@ -105,6 +107,11 @@ export function useCustomerTimeline(): CustomerTimelineState {
     unfilteredTotal.value = page.unfiltered_total
     statusBand.value = page.status_band
     total.value = page.total
+    recommendedJourney.value = {
+      publicId: page.recommended_journey_public_id ?? null,
+      name: page.recommended_journey_name ?? null,
+      reason: page.recommended_journey_reason ?? null
+    }
   }
 
   const fetchPageForTarget = (
@@ -194,7 +201,18 @@ export function useCustomerTimeline(): CustomerTimelineState {
   const patchActivity = (updated: CustomerActivityResponse): void => {
     items.value = items.value.map((item) => (
       item.kind === 'activity' && item.activity.id === updated.id
-        ? { ...item, activity: { ...updated, display_summary: item.activity.display_summary } }
+        ? {
+            ...item,
+            activity: {
+              ...item.activity,
+              ...updated,
+              display_summary: item.activity.display_summary,
+              comments: item.activity.comments,
+              derived_todos: item.activity.derived_todos,
+              source_task: item.activity.source_task,
+              mentions: item.activity.mentions
+            }
+          }
         : item
     ))
   }
@@ -239,6 +257,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     journeyOptions.value = []
     unfilteredTotal.value = 0
     statusBand.value = null
+    recommendedJourney.value = { publicId: null, name: null, reason: null }
     total.value = 0
     filter.value = { ...DEFAULT_FILTER }
   }
@@ -249,6 +268,7 @@ export function useCustomerTimeline(): CustomerTimelineState {
     journeyOptions,
     unfilteredTotal,
     statusBand,
+    recommendedJourney,
     total,
     filter,
     loadingMore,

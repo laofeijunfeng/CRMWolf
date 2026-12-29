@@ -534,6 +534,120 @@ async def attach_follow_up_context(
     return context_authority or {}, card.as_command(), cleared
 
 
+def _resolve_assistant_deal_journey(
+    db: Session,
+    *,
+    customer: object,
+    team_id: int,
+    operator_user_id: int,
+    source_text: str,
+    opportunity_public_id: str | None = None,
+) -> dict[str, object] | None:
+    """Resolve co-sourced smart DealJourney binding + candidate list for Sales Assistant confirmation cards."""
+    from sqlalchemy import inspect as sa_inspect
+
+    from app.models.opportunity import Opportunity
+    from app.models.product import Product
+    from app.services.deal_journey_service import deal_journey_service
+
+    customer_id = getattr(customer, "id", None)
+    if not isinstance(customer_id, int) or isinstance(customer_id, bool):
+        return None
+    try:
+        if not sa_inspect(db.connection()).has_table("crm_customer_deal_journeys"):
+            return None
+    except Exception:
+        return None
+
+    recommendation = deal_journey_service.recommend_for_customer(
+        db,
+        customer_id=customer_id,
+        team_id=team_id,
+        operator_user_id=str(operator_user_id),
+    )
+    active_journeys = list(recommendation.active_journeys)
+    if not active_journeys:
+        return {
+            "deal_journey_public_id": None,
+            "deal_journey_name": "不关联旅程（仅客户级）",
+            "deal_journey_binding_mode": "customer_only",
+            "deal_journey_status_label": "无进行中旅程",
+            "deal_journey_options": [],
+        }
+
+    selected = recommendation.journey or active_journeys[0]
+    status_label = "自动推荐"
+
+    if len(active_journeys) >= 2:
+        opp_matched = None
+        if opportunity_public_id:
+            opp_row = (
+                db.query(Opportunity.deal_journey_id)
+                .filter(
+                    Opportunity.team_id == team_id,
+                    Opportunity.customer_id == customer_id,
+                    Opportunity.public_id == opportunity_public_id,
+                )
+                .first()
+            )
+            if opp_row and opp_row[0] is not None:
+                opp_matched = next((j for j in active_journeys if int(j.id) == int(opp_row[0])), None)
+        if opp_matched is not None:
+            selected = opp_matched
+        else:
+            lower_source = (source_text or "").lower()
+            if lower_source.strip():
+                primary_opp_ids = [
+                    int(j.primary_opportunity_id)
+                    for j in active_journeys
+                    if j.primary_opportunity_id is not None
+                ]
+                opp_names: dict[int, tuple[str, int | None]] = {}
+                prod_names: dict[int, str] = {}
+                if primary_opp_ids:
+                    for oid, oname, pid in (
+                        db.query(Opportunity.id, Opportunity.opportunity_name, Opportunity.product_id)
+                        .filter(Opportunity.team_id == team_id, Opportunity.id.in_(primary_opp_ids))
+                        .all()
+                    ):
+                        opp_names[int(oid)] = (str(oname or ""), int(pid) if pid is not None else None)
+                    pids = {pid for _, pid in opp_names.values() if pid is not None}
+                    if pids:
+                        for pid, pname in (
+                            db.query(Product.id, Product.name)
+                            .filter(Product.team_id == team_id, Product.id.in_(pids))
+                            .all()
+                        ):
+                            if pname:
+                                prod_names[int(pid)] = str(pname)
+                matched_journeys = []
+                for journey in active_journeys:
+                    tokens = [str(journey.name or "").strip()]
+                    if journey.primary_opportunity_id is not None:
+                        oname, pid = opp_names.get(int(journey.primary_opportunity_id), ("", None))
+                        if oname.strip():
+                            tokens.append(oname.strip())
+                        if pid is not None and pid in prod_names:
+                            tokens.append(prod_names[pid].strip())
+                    if any(len(tok) >= 2 and tok.lower() in lower_source for tok in tokens):
+                        matched_journeys.append(journey)
+                if len(matched_journeys) == 1:
+                    selected = matched_journeys[0]
+
+    options = [
+        {"value": f"journey:{j.public_id}", "label": str(j.name or j.public_id)}
+        for j in active_journeys[:9]
+    ]
+    options.append({"value": "journey:__CUSTOMER_ONLY__", "label": "不关联旅程（仅客户级）"})
+    return {
+        "deal_journey_public_id": selected.public_id,
+        "deal_journey_name": str(selected.name or selected.public_id),
+        "deal_journey_binding_mode": "auto",
+        "deal_journey_status_label": status_label,
+        "deal_journey_options": options,
+    }
+
+
 async def prepare_activity_confirmation(
     db: Session,
     task: AssistantTask,
@@ -689,6 +803,19 @@ async def prepare_activity_confirmation(
             return attached
         scoped_authority, context_card, context_cleared_opportunity = attached
 
+    matched_opp_public_id = (
+        str(scoped_authority["opportunity_public_id"])
+        if isinstance(scoped_authority, dict) and scoped_authority.get("opportunity_public_id")
+        else load_authority(task).opportunity_public_id
+    )
+    deal_journey_binding = _resolve_assistant_deal_journey(
+        db,
+        customer=customer,
+        team_id=task.team_id,
+        operator_user_id=task.user_id,
+        source_text="\n".join(draft.source_segments),
+        opportunity_public_id=matched_opp_public_id,
+    )
     command, waiting = build_activity_confirmation(
         task,
         draft=draft,
@@ -696,6 +823,7 @@ async def prepare_activity_confirmation(
         next_follow_time=next_follow_time,
         next_follow_time_granularity=next_follow_time_granularity,
         context_card=context_card,
+        deal_journey_binding=deal_journey_binding,
     )
     updated, waiting = persist_activity_confirmation(
         db,

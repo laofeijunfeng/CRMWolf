@@ -79,11 +79,19 @@ class RealActivityWriter:
             raise AssistantActivityCommitUnknownError()
         next_action = command.get("next_action")
         content_json = command["content_json"]
-        score = int(command["score"])
+        raw_score = command.get("score")
+        score = int(raw_score) if isinstance(raw_score, int) and not isinstance(raw_score, bool) else None
         communication_time = (
             persisted_communication_time(content_json)
             if isinstance(content_json, dict)
             else None
+        )
+        raw_journey_id = command.get("deal_journey_public_id")
+        raw_binding_mode = command.get("deal_journey_binding_mode")
+        binding_mode = (
+            str(raw_binding_mode)
+            if raw_binding_mode in {"auto", "explicit", "customer_only"}
+            else "auto"
         )
         obj_in = CustomerActivityCreate(
             activity_kind=str(command["activity_kind"]),
@@ -95,6 +103,8 @@ class RealActivityWriter:
             next_action_source="USER" if next_action else None,
             submission_source="ASSISTANT_2", submission_id=str(command["submission_id"]),
             submission_fingerprint=str(command["fingerprint"]),
+            deal_journey_public_id=str(raw_journey_id) if isinstance(raw_journey_id, str) and raw_journey_id else None,
+            deal_journey_binding_mode=binding_mode,  # type: ignore[arg-type]
         )
         finalization = CustomerActivityFinalization(
             title=obj_in.title, summary=obj_in.summary, content_json=content_json,
@@ -103,9 +113,16 @@ class RealActivityWriter:
                 datetime.fromisoformat(str(command["next_follow_time"])) if command.get("next_follow_time") else None
             ),
             next_follow_time_source="USER" if command.get("next_follow_time") else None,
-            effectiveness_score=score, effectiveness_is_valid=score >= 60,
-            effectiveness_reason=str(command["score_reason"]),
-            effectiveness_detail_json=json.dumps(command["score_detail"], ensure_ascii=False),
+            effectiveness_score=score,
+            effectiveness_is_valid=(score >= 60) if score is not None else None,
+            effectiveness_reason=(
+                str(command["score_reason"]) if score is not None and command.get("score_reason") else None
+            ),
+            effectiveness_detail_json=(
+                json.dumps(command["score_detail"], ensure_ascii=False)
+                if score is not None and command.get("score_detail")
+                else None
+            ),
             brief_summary=str(command.get("brief_summary") or "") or None,
         )
         try:

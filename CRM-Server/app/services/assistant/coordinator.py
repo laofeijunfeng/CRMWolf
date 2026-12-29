@@ -27,6 +27,7 @@ from app.services.assistant.confirmation import (
     execute_confirmation,
     restore_activity_confirmation,
     revise_frozen_activity_kind,
+    revise_frozen_deal_journey,
 )
 from app.services.assistant.contracts import TaskAuthority, TaskWaiting
 from app.services.assistant.events import NullProgressReporter, ProgressReporter, stage
@@ -546,11 +547,13 @@ class AssistantCoordinator:
             draft.quality_score.status != "CANDIDATE"
             and self._structurer is None
             and self._quality_gate is None
-            and draft.score_detail.get("is_valid") is True
-            and isinstance(draft.score_detail.get("score"), int)
+            and (
+                draft.score_detail.get("sufficient") is True
+                or (draft.score_detail.get("is_valid") is True and isinstance(draft.score_detail.get("score"), int))
+            )
         ):
-            apply_quality_score(draft, int(draft.score_detail["score"]))
-
+            raw_score = draft.score_detail.get("score")
+            apply_quality_score(draft, int(raw_score) if isinstance(raw_score, int) else None)
         updated = apply_task_update(
             db,
             task,
@@ -663,8 +666,11 @@ class AssistantCoordinator:
 
             raise AssistantConfigurationError("confirmation submitted but no activity writer is configured")
         if user_input.kind in {"revise_activity_kind", "revise_confirmation_metadata"}:
+            raw_choice = user_input.choice or ""
+            if user_input.kind == "revise_confirmation_metadata" and raw_choice.startswith("journey:"):
+                return self._revise_deal_journey(db, task, raw_choice)
             return self._revise_activity_kind(
-                db, task, user_input.choice or "", metadata_only=user_input.kind == "revise_confirmation_metadata"
+                db, task, raw_choice, metadata_only=user_input.kind == "revise_confirmation_metadata"
             )
         if choice == "confirm":
             command = load_authority(task).frozen_activity_command
@@ -727,6 +733,24 @@ class AssistantCoordinator:
                     task_public_id=task.public_id,
                     status=task.status,
                     message="这个活动类型不在可修改范围内。",
+                    waiting=load_waiting(task),
+                    reply_category="cannot_handle",
+                ),
+                task,
+            )
+        return self._waiting_outcome(updated, waiting.prompt)
+
+    def _revise_deal_journey(
+        self, db: Session, task: AssistantTask, choice: str
+    ) -> CoordinatorOutcome:
+        try:
+            updated, waiting = revise_frozen_deal_journey(db, task, choice)
+        except ValueError:
+            return CoordinatorOutcome(
+                CoordinatorReply(
+                    task_public_id=task.public_id,
+                    status=task.status,
+                    message="该业务旅程不在可修改范围内。",
                     waiting=load_waiting(task),
                     reply_category="cannot_handle",
                 ),

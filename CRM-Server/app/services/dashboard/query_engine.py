@@ -228,14 +228,6 @@ ENUM_VALUE_LABELS: dict[tuple[str, str], dict[str, str]] = {
         "rejected": "已驳回",
     },
     ("customer_activity", "activity_kind"): dict(_ACTIVITY_KIND_OPTIONS),
-    ("customer_activity", "effectiveness_is_valid"): {
-        "True": "有效跟进",
-        "true": "有效跟进",
-        "1": "有效跟进",
-        "False": "待提升",
-        "false": "待提升",
-        "0": "待提升",
-    },
     ("customer_activity", "submission_source"): {
         "ASSISTANT_2": "销售助手",
         "FORM": "页面录入",
@@ -296,7 +288,6 @@ FILTER_ENUM_OPTIONS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ),
     ("invoice", "invoice_type"): (("VAT_SPECIAL", "增值税专用发票"), ("VAT_NORMAL", "普通发票")),
     ("customer_activity", "activity_kind"): _ACTIVITY_KIND_OPTIONS,
-    ("customer_activity", "effectiveness_is_valid"): (("true", "有效跟进"), ("false", "待提升")),
     ("customer_activity", "submission_source"): (
         ("ASSISTANT_2", "销售助手"),
         ("FORM", "页面录入"),
@@ -319,14 +310,6 @@ EXTRA_STANDARD_METRICS: dict[DashboardObjectKey, tuple[DashboardStandardMetricMe
             key="lead_conversion_rate",
             label="线索转化率",
             definition="已转化线索数 / 全部可见线索数",
-            value_format="ratio",
-        ),
-    ),
-    "customer_activity": (
-        DashboardStandardMetricMeta(
-            key="activity_valid_rate",
-            label="有效跟进率",
-            definition="AI 评估有效跟进数 / 全部可见客户活动数",
             value_format="ratio",
         ),
     ),
@@ -736,6 +719,28 @@ class DashboardQueryEngine:
                 metric_label=self._resolve_metric_label(theme, config),
                 permission_message=permission_err,
             )
+
+        if config.object_key == "customer_activity" and (
+            config.standard_metric in {"activity_valid_rate", "activity_avg_score"}
+            or config.metric_field == "effectiveness_score"
+            or config.primary_dimension in {"effectiveness_is_valid", "effectiveness_score"}
+        ):
+            return DashboardQueryResponse(
+                status="empty",
+                object_key=config.object_key,
+                object_label=theme.label,
+                chart_type=config.chart_type,
+                analysis_mode=config.analysis_mode,
+                value_format="number",
+                metric_label="跟进数",
+                deprecated_notice="跟进评分指标已下线，请编辑替换为跟进数",
+            )
+
+        if config.object_key == "customer_activity" and config.secondary_dimension in {
+            "effectiveness_is_valid",
+            "effectiveness_score",
+        }:
+            config = config.model_copy(update={"secondary_dimension": None})
 
         value_format = self._resolve_value_format(theme, config)
         metric_label = self._resolve_metric_label(theme, config)
@@ -1413,6 +1418,8 @@ class DashboardQueryEngine:
         widget_clauses: list[ColumnElement[bool]] = []
         for cond in config.filters.conditions:
             if replace_time_field and cond.field == replace_time_field:
+                continue
+            if theme.key == "customer_activity" and cond.field in {"effectiveness_is_valid", "effectiveness_score"}:
                 continue
             clause = self._compile_filter(
                 db=db,
@@ -2601,28 +2608,25 @@ class DashboardQueryEngine:
         elif theme.key == "customer_activity":
             stmt = (
                 select(
-                    func.sum(case((CustomerActivity.effectiveness_is_valid.is_(True), 1), else_=0)),
-                    func.avg(CustomerActivity.effectiveness_score),
+                    func.count(CustomerActivity.id),
                     func.count(func.distinct(CustomerActivity.customer_id)),
+                    func.count(func.distinct(CustomerActivity.owner_id)),
                 )
                 .select_from(env.from_clause)
                 .where(*where_clauses)
             )
             row = run_readonly_statement(conn, stmt, budget_ms=DEFAULT_QUERY_BUDGET_MS, conn=conn)[0]
-            valid_cnt = int(row[0] or 0)
-            avg_sc = Decimal(str(row[1])) if row[1] is not None else None
-            cust_cnt = int(row[2] or 0)
+            total_cnt = int(row[0] or 0)
+            cust_cnt = int(row[1] or 0)
+            owner_cnt = int(row[2] or 0)
             cells.extend(
                 [
-                    DashboardDrilldownKpiCell(key="valid", label="有效跟进", value=f"{valid_cnt:,} 条", tone="success"),
-                    DashboardDrilldownKpiCell(
-                        key="avg_score",
-                        label="平均评分",
-                        value=format_dashboard_value(avg_sc, "decimal"),
-                        tone="brand",
-                    ),
+                    DashboardDrilldownKpiCell(key="count", label="跟进总数", value=f"{total_cnt:,} 条", tone="brand"),
                     DashboardDrilldownKpiCell(
                         key="customers", label="覆盖客户", value=f"{cust_cnt:,} 家", tone="default"
+                    ),
+                    DashboardDrilldownKpiCell(
+                        key="owners", label="参与成员", value=f"{owner_cnt:,} 人", tone="default"
                     ),
                 ]
             )
@@ -3100,7 +3104,6 @@ class DashboardQueryEngine:
         cols = [
             DashboardDrilldownColumn(key="title", label="活动内容 / 客户", width="minmax(200px, 2fr)"),
             DashboardDrilldownColumn(key="kind", label="活动类型", width="minmax(92px, 0.85fr)"),
-            DashboardDrilldownColumn(key="valid", label="有效性", width="minmax(84px, 0.8fr)"),
             DashboardDrilldownColumn(key="date", label="发生时间", width="minmax(104px, 0.9fr)"),
             DashboardDrilldownColumn(key="owner", label="负责人", width="minmax(76px, 0.75fr)"),
         ]
@@ -3111,7 +3114,6 @@ class DashboardQueryEngine:
                 CustomerActivity.brief_summary,
                 CustomerActivity.customer_id,
                 CustomerActivity.activity_kind,
-                CustomerActivity.effectiveness_is_valid,
                 CustomerActivity.occurred_at,
                 CustomerActivity.owner_id,
             )
@@ -3133,9 +3135,8 @@ class DashboardQueryEngine:
                 subtitle=custs.get(int(r[3]), ("", "—"))[1] if r[3] else "—",
                 cells={
                     "kind": ENUM_VALUE_LABELS[("customer_activity", "activity_kind")].get(str(r[4]), str(r[4])),
-                    "valid": "有效跟进" if r[5] is True else ("待提升" if r[5] is False else EMPTY_BUCKET_LABEL),
-                    "date": str(r[6])[:10] if r[6] else "—",
-                    "owner": member_map.get(str(r[7]), "—"),
+                    "date": str(r[5])[:10] if r[5] else "—",
+                    "owner": member_map.get(str(r[6]), "—"),
                 },
             )
             for r in raw

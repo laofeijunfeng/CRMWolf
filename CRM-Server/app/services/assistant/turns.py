@@ -342,14 +342,25 @@ def accept_submit(
         elif revising:
             payload = waiting.confirmation_payload
             preview = payload.preview if payload is not None and payload.kind == "activity_write" else None
-            offered = set(preview.channel_options) if preview is not None else set()
-            if not isinstance(choice, str) or choice not in offered or text is not None:
-                raise AssistantStateConflict("请选择当前签发的活动类型")
-            if kind == "revise_confirmation_metadata":
+            if kind == "revise_confirmation_metadata" and isinstance(choice, str) and choice.startswith("journey:"):
                 if waiting.form_revision is None or input_data.get("form_revision") != waiting.form_revision:
                     raise AssistantStateConflict("确认卡已变化，请读取最新任务")
-                if preview is not None and crosses_activity_family(preview.activity_kind, choice):
-                    raise AssistantStateConflict("会议和跟进之间不能在这里换类型；要换请取消后重新说一次")
+                offered_journeys = {
+                    str(opt.get("value"))
+                    for opt in (preview.deal_journey_options if preview is not None else [])
+                    if isinstance(opt, dict) and opt.get("value")
+                }
+                if choice not in offered_journeys or text is not None:
+                    raise AssistantStateConflict("请选择当前签发的业务旅程")
+            else:
+                offered = set(preview.channel_options) if preview is not None else set()
+                if not isinstance(choice, str) or choice not in offered or text is not None:
+                    raise AssistantStateConflict("请选择当前签发的活动类型")
+                if kind == "revise_confirmation_metadata":
+                    if waiting.form_revision is None or input_data.get("form_revision") != waiting.form_revision:
+                        raise AssistantStateConflict("确认卡已变化，请读取最新任务")
+                    if preview is not None and crosses_activity_family(preview.activity_kind, choice):
+                        raise AssistantStateConflict("会议和跟进之间不能在这里换类型；要换请取消后重新说一次")
         elif choice not in {"confirm", "reject"} or text is not None:
             raise AssistantStateConflict("请选择确认或拒绝当前动作")
     elif waiting is None and kind == "reopen_confirmation":

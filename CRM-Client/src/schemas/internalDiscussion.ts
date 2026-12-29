@@ -5,6 +5,7 @@ export const DiscussionEntityTypeSchema = z.enum([
   'OPPORTUNITY',
   'DEAL_JOURNEY',
   'CONTRACT',
+  'CUSTOMER_ACTIVITY',
 ])
 export type DiscussionEntityType = z.infer<typeof DiscussionEntityTypeSchema>
 
@@ -53,6 +54,7 @@ export const DiscussionOpenTargetSchema = z.object({
   opportunity_public_id: z.string().nullable().optional(),
   journey_public_id: z.string().nullable().optional(),
   contract_id: z.number().int().nullable().optional(),
+  activity_id: z.number().int().nullable().optional(),
 })
 export type DiscussionOpenTarget = z.infer<typeof DiscussionOpenTargetSchema>
 
@@ -63,6 +65,7 @@ export interface DiscussionItem {
   entity_id: string
   customer_public_id: string
   deal_journey_public_id: string | null
+  source_activity_id?: number | null
   source_badge: DiscussionSourceBadge | null
   author: DiscussionUserSummary
   content: string
@@ -84,6 +87,7 @@ export const DiscussionItemSchema: z.ZodType<DiscussionItem, z.ZodTypeDef, unkno
     entity_id: z.string(),
     customer_public_id: z.string(),
     deal_journey_public_id: z.string().nullable().default(null),
+    source_activity_id: z.number().int().nullable().optional().default(null),
     source_badge: DiscussionSourceBadgeSchema.nullable().default(null),
     author: DiscussionUserSummarySchema,
     content: z.string(),
@@ -171,6 +175,8 @@ export const DiscussionInboxItemSchema = z.object({
   notification_public_id: z.string(),
   discussion_public_id: z.string(),
   root_discussion_public_id: z.string(),
+  source_kind: z.enum(['DISCUSSION', 'ACTIVITY_COMMENT', 'ACTIVITY_MENTION']).optional().default('DISCUSSION'),
+  source_activity_id: z.number().int().nullable().optional().default(null),
   notification_type: DiscussionNotificationTypeSchema,
   access_mode: DiscussionAccessModeSchema,
   actor: DiscussionUserSummarySchema,

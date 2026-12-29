@@ -1,6 +1,5 @@
 """Contract tests for the canonical customer-activity workflow vocabulary."""
 
-import pytest
 from sqlalchemy import CheckConstraint
 
 from app.models.customer_activity import CustomerActivity
@@ -14,27 +13,17 @@ from app.services.customer_activity_contracts import (
 )
 
 
-def test_agent_finalized_activity_contract_rejects_non_passing_evaluation() -> None:
-    from pydantic import ValidationError
-
+def test_agent_finalized_activity_contract_allows_score_free_submission() -> None:
     from app.schemas.customer_activity import CustomerActivityAgentFinalizedCreate
 
-    payload = {
-        "activity_kind": "PHONE_FOLLOW_UP",
-        "source_content": "客户还在评估",
-        "effectiveness_score": 59,
-        "effectiveness_is_valid": True,
-        "effectiveness_reason": "信息不足",
-    }
+    payload = CustomerActivityAgentFinalizedCreate(
+        activity_kind="PHONE_FOLLOW_UP",
+        source_content="客户反馈下周安排技术评审",
+    )
 
-    with pytest.raises(ValidationError, match="Agent 最终评分未通过"):
-        CustomerActivityAgentFinalizedCreate(**payload)
-
-    payload["effectiveness_score"] = 80
-    payload["effectiveness_is_valid"] = False
-    with pytest.raises(ValidationError, match="Agent 最终评分未通过"):
-        CustomerActivityAgentFinalizedCreate(**payload)
-
+    assert payload.effectiveness_score is None
+    assert payload.effectiveness_is_valid is None
+    assert payload.effectiveness_reason is None
 
 def test_activity_submission_sources_are_canonical_and_complete():
     assert {item.value for item in CustomerActivitySubmissionSource} == {

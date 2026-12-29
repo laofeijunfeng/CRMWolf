@@ -301,8 +301,8 @@ class AssistantModelCapabilities:
             timeout_seconds=min(120, max(0.001, deadline - monotonic())),
             stream=True, retry_timeouts=False, output_mode=mode, disable_thinking=disable_thinking,
         )
-        # Includes non-empty dimensions and duplicate-name rejection used by production quality scoring.
-        AssistantQualityResponse.model_validate(result).to_activity_score()
+        # Validates lightweight factual-sufficiency schema used by production quality gate (CRM-332).
+        AssistantQualityResponse.model_validate(result)
 
     @staticmethod
     def _config_changed(output_mode: StructuredOutputMode = "json_object") -> AssistantCapabilityResponse:

@@ -7,6 +7,7 @@ import {
   type RedactedDiscussionThreadResponse,
 } from '@/api/internalDiscussion'
 import { useGlobalSearchStore } from '@/stores/globalSearch'
+import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { useTeamStore } from '@/stores/team'
 import { logger } from '@/utils/logger'
 import { toast } from 'vue-sonner'
@@ -28,6 +29,13 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
 
   const teamStore = useTeamStore()
   const globalSearchStore = useGlobalSearchStore()
+  const followUpConfirmationStore = useFollowUpConfirmationStore()
+
+  const syncMergedTodoBadge = (): void => {
+    void followUpConfirmationStore.fetchUrgentSummary().catch((err: unknown) => {
+      logger.warn('[InternalDiscussionInbox]', '同步待办中心角标失败', { error: err })
+    })
+  }
 
   watch(
     () => teamStore.switchRevision,
@@ -80,8 +88,9 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
       if (filterMode.value === 'unread') {
         items.value = items.value.filter(item => item.notification_public_id !== notificationPublicId)
       }
+      syncMergedTodoBadge()
     } catch (err: unknown) {
-      logger.warn('[InternalDiscussionInbox]', '标记讨论通知已读失败', { error: err })
+      logger.warn('[InternalDiscussionInbox]', '标记讨论通知已处理失败', { error: err })
     }
   }
 
@@ -96,9 +105,10 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
       } else {
         items.value = items.value.map(item => ({ ...item, is_read: true }))
       }
-      toast.success('已全部标为已读')
+      syncMergedTodoBadge()
+      toast.success('已全部标为已处理')
     } catch (err: unknown) {
-      logger.warn('[InternalDiscussionInbox]', '全部标为已读失败', { error: err })
+      logger.warn('[InternalDiscussionInbox]', '全部标为已处理失败', { error: err })
       toast.error('操作失败，请稍后重试')
     } finally {
       markingAll.value = false
@@ -111,47 +121,25 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
   ): void => {
     const customerId = target.customer_public_id ?? ''
     const journeyId = target.journey_public_id ?? ''
-    if (journeyId !== '' && customerId !== '') {
-      globalSearchStore.openDealJourneySheet(
-        customerId,
-        journeyId,
-        undefined,
-        {
-          targetTab: 'timeline',
-          targetDiscussionId: discussionPublicId,
-        },
-      )
-      return
-    }
+    const activityId = target.activity_id ?? null
     if (customerId !== '') {
       globalSearchStore.openCustomerSheet(customerId, {
         targetPanel: 'followup',
-        targetDiscussionId: discussionPublicId,
+        targetJourneyId: journeyId !== '' ? journeyId : null,
+        targetActivityId: activityId,
+        targetDiscussionId: discussionPublicId.startsWith('act_') ? null : discussionPublicId,
       })
     }
   }
 
   const openDiscussionByPublicId = async (
     discussionPublicId: string,
-    options?: { notificationPublicId?: string },
+    _options?: { notificationPublicId?: string },
   ): Promise<boolean> => {
     redactedError.value = null
     try {
-      const resolved = await internalDiscussionApi.resolve(discussionPublicId, true)
-      if (options?.notificationPublicId !== undefined && options.notificationPublicId !== '') {
-        const target = items.value.find(
-          item => item.notification_public_id === options.notificationPublicId,
-        )
-        if (target && !target.is_read) {
-          target.is_read = true
-          if (filterMode.value === 'unread') {
-            items.value = items.value.filter(
-              item => item.notification_public_id !== options.notificationPublicId,
-            )
-          }
-        }
-      }
-      void fetchUnreadCount()
+      // CRM-332: 打开不扣减红点，仅回复或手动点「已处理」才扣减
+      const resolved = await internalDiscussionApi.resolve(discussionPublicId, false)
 
       if (resolved.access_mode === 'full' && resolved.open_target) {
         redactedDialogOpen.value = false
@@ -187,6 +175,8 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
 
   const updateRedactedThread = (thread: RedactedDiscussionThreadResponse): void => {
     redactedThread.value = thread
+    void fetchUnreadCount()
+    syncMergedTodoBadge()
   }
 
   return {

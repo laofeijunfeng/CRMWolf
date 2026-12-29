@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-DiscussionEntityType = Literal["CUSTOMER", "OPPORTUNITY", "DEAL_JOURNEY", "CONTRACT"]
+DiscussionEntityType = Literal["CUSTOMER", "OPPORTUNITY", "DEAL_JOURNEY", "CONTRACT", "CUSTOMER_ACTIVITY"]
 DiscussionScopeFilter = Literal["all", "journey", "opportunity", "contract"]
 DiscussionNotificationTypeLiteral = Literal["MENTION", "REPLY"]
 DiscussionAccessMode = Literal["full", "redacted"]
@@ -39,6 +39,7 @@ class DiscussionOpenTarget(BaseModel):
     opportunity_public_id: str | None = None
     journey_public_id: str | None = None
     contract_id: int | None = None
+    activity_id: int | None = None
 
 
 class DiscussionItem(BaseModel):
@@ -50,6 +51,7 @@ class DiscussionItem(BaseModel):
     entity_id: str
     customer_public_id: str
     deal_journey_public_id: str | None = None
+    source_activity_id: int | None = None
     source_badge: DiscussionSourceBadge | None = None
     author: DiscussionUserSummary
     content: str
@@ -159,6 +161,8 @@ class DiscussionInboxItem(BaseModel):
     notification_public_id: str
     discussion_public_id: str
     root_discussion_public_id: str
+    source_kind: Literal["DISCUSSION", "ACTIVITY_COMMENT", "ACTIVITY_MENTION"] = "DISCUSSION"
+    source_activity_id: int | None = None
     notification_type: DiscussionNotificationTypeLiteral
     access_mode: DiscussionAccessMode
     actor: DiscussionUserSummary

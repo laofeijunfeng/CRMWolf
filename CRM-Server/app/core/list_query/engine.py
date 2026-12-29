@@ -56,6 +56,8 @@ def apply_filters(
     ctx = context or ListQueryContext()
     joined_keys = joined if joined is not None else set()
     for condition in parse_filters(list(filters)):
+        if condition.field in catalog.ignored_legacy_fields:
+            continue
         field = _require_field(catalog, condition.field, kind="筛选")
         if condition.op not in field.ops():
             raise ListQueryError(f"字段 {field.key} 不支持操作符 {condition.op}")
@@ -94,7 +96,7 @@ def apply_sorts(
 ) -> Query[_RowT]:
     ctx = context or ListQueryContext()
     joined_keys = joined if joined is not None else set()
-    parsed = parse_sorts(list(sorts))
+    parsed = [item for item in parse_sorts(list(sorts)) if item.field not in catalog.ignored_legacy_fields]
     effective = parsed or list(catalog.default_sorts)
     for sort in effective:
         field = _require_field(catalog, sort.field, kind="排序")

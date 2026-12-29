@@ -176,7 +176,7 @@ export const internalDiscussionApi = {
     )
   },
 
-  resolve: async (publicId: string, markRead = true): Promise<DiscussionResolveResponse> => {
+  resolve: async (publicId: string, markRead = false): Promise<DiscussionResolveResponse> => {
     return DiscussionResolveResponseSchema.parse(
       await request.get(`/v1/discussions/${encodeURIComponent(publicId)}/resolve`, {
         params: { mark_read: markRead },

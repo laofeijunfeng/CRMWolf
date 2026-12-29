@@ -106,6 +106,11 @@ _ACTIVITY_PREVIEW_KEYS = (
     "channel_source_text",
     "channel_options",
     "ignored_noise_summary",
+    "deal_journey_public_id",
+    "deal_journey_name",
+    "deal_journey_binding_mode",
+    "deal_journey_status_label",
+    "deal_journey_options",
 )
 
 
@@ -170,6 +175,7 @@ def build_activity_confirmation(
     next_follow_time: datetime | None = None,
     next_follow_time_granularity: str = "UNKNOWN",
     context_card: dict[str, object] | None = None,
+    deal_journey_binding: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], TaskWaiting]:
     """Build the frozen command and its signed card without touching the task row."""
 
@@ -179,10 +185,7 @@ def build_activity_confirmation(
     from app.services.assistant.noise import ignored_noise_summary
     from app.services.customer_activity_meeting_markdown import strip_internal_action_ids
 
-    if draft.quality_score.status != "CANDIDATE" or not draft.score_reason:
-        raise ValueError("activity cannot be confirmed without a final quality score")
-    score = int(draft.quality_score.value or 0)
-    if score < 60 or not draft.source_segments or not draft.content_json:
+    if draft.quality_score.status != "CANDIDATE" or not draft.source_segments or not draft.content_json:
         raise ValueError("activity cannot be confirmed without a passing, complete draft")
     kind = draft.channel_kind if draft.channel_kind in CANONICAL_KINDS else None
     channel_status = draft.channel_status or ("recognized" if kind is not None else "required")
@@ -235,8 +238,8 @@ def build_activity_confirmation(
         "next_follow_time_text": next_follow_time_text,
         "next_follow_time": next_follow_time.isoformat() if next_follow_time is not None else None,
         "next_follow_time_granularity": next_follow_time_granularity,
-        "score": score,
-        "score_reason": draft.score_reason,
+        "score": None,
+        "score_reason": None,
         "score_detail": draft.score_detail,
         "model_metadata": {
             "model_name": draft.score_detail.get("model_name"),
@@ -254,6 +257,16 @@ def build_activity_confirmation(
         for key in CONTEXT_COMMAND_KEYS:
             if key in context_card:
                 command[key] = context_card[key]
+    if deal_journey_binding:
+        for key in (
+            "deal_journey_public_id",
+            "deal_journey_name",
+            "deal_journey_binding_mode",
+            "deal_journey_status_label",
+            "deal_journey_options",
+        ):
+            if key in deal_journey_binding:
+                command[key] = deal_journey_binding[key]
     command["fingerprint"] = command_fingerprint(command)
     command["execution_status"] = "PENDING"
     waiting = build_confirmation_waiting_from_command(task, command)
@@ -650,6 +663,83 @@ def revise_frozen_activity_kind(
             },
             event_type="user_choice",
             event_key=f"kind:{updated['fingerprint'][:24]}",
+            correlation_id=waiting.action_id,
+        ),
+    )
+    return result.task, TaskWaiting.model_validate(
+        {
+            **waiting.model_dump(),
+            "action_id": result.task.waiting_json["action_id"],
+            "expected_version": result.task.version,
+        }
+    )
+
+
+def revise_frozen_deal_journey(
+    db: Session, task: AssistantTask, choice: str
+) -> tuple[AssistantTask, TaskWaiting]:
+    """Replace only the frozen deal-journey binding before write without re-calling LLM."""
+    command = load_authority(task).frozen_activity_command
+    if not isinstance(command, dict) or command.get("execution_status") != "PENDING":
+        raise ValueError("deal journey can only be revised before writing")
+    options = command.get("deal_journey_options")
+    if not isinstance(options, list):
+        raise ValueError("deal journey options are not available on this confirmation card")
+    matched = next(
+        (opt for opt in options if isinstance(opt, dict) and opt.get("value") == choice),
+        None,
+    )
+    if matched is None:
+        raise ValueError("deal journey choice is not one of the issued options")
+
+    target = choice.removeprefix("journey:")
+    updated = dict(command)
+    if target == "__CUSTOMER_ONLY__":
+        updated["deal_journey_public_id"] = None
+        updated["deal_journey_name"] = "不关联旅程（仅客户级）"
+        updated["deal_journey_binding_mode"] = "customer_only"
+        updated["deal_journey_status_label"] = "仅客户级"
+    else:
+        updated["deal_journey_public_id"] = target
+        updated["deal_journey_name"] = str(matched.get("label") or target)
+        updated["deal_journey_binding_mode"] = "explicit"
+        updated["deal_journey_status_label"] = "已手动改选"
+    updated.pop("fingerprint", None)
+    updated["fingerprint"] = command_fingerprint(updated)
+    waiting = TaskWaiting(
+        type=AssistantWaitingType.CONFIRMATION,
+        field="activity_write",
+        question_id=f"q_confirm_{task.public_id}_{task.version}",
+        prompt=confirm_prompt_for(updated),
+        fingerprint=str(updated["fingerprint"]),
+        form_revision=task.version,
+        confirmation_payload={
+            "kind": "activity_write",
+            "preview": _activity_preview(updated),
+        },
+    )
+    authority = load_authority(task).model_copy(update={"frozen_activity_command": updated})
+    result = apply_task_update(
+        db,
+        task,
+        TaskUpdate(
+            authority=authority,
+            waiting=waiting,
+            action_actor="USER",
+            action_name="revise_confirmation_metadata",
+            action_input={
+                "deal_journey": choice,
+                "deal_journey_label": updated["deal_journey_name"],
+            },
+            action_result={
+                "accepted": True,
+                "deal_journey_public_id": updated["deal_journey_public_id"],
+                "deal_journey_binding_mode": updated["deal_journey_binding_mode"],
+                "fingerprint": updated["fingerprint"],
+                "metadata_only": True,
+            },
+            event_type="user_choice",
+            event_key=f"journey:{str(updated['fingerprint'])[:24]}",
             correlation_id=waiting.action_id,
         ),
     )

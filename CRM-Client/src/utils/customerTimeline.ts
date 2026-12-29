@@ -16,9 +16,11 @@ import {
 } from 'lucide-vue-next'
 import type { CustomerActivityResponse } from '@/api/customerActivity'
 import type { CustomerTimelineItem } from '@/api/customerTimeline'
-import { getActivityPrimaryContent, getText, isActivityFailed, isActivityProcessing } from '@/utils/activityPrimaryContent'
+import { getActivityPrimaryContent, isActivityFailed, isActivityProcessing } from '@/utils/activityPrimaryContent'
 
 /** `neutral` matches no tone rule, so `[data-tone]` falls back to the neutral status color. */
+export type QuickInputMode = 'activity' | 'discussion' | 'todo'
+
 export type TimelineTone = 'neutral' | 'brand' | 'info' | 'success' | 'warning' | 'danger'
 
 export interface TimelinePill {
@@ -110,28 +112,18 @@ export const getActivityTypePill = (activity: CustomerActivityResponse): Timelin
   return { label: activity.activity_category === 'MEETING' ? '会议纪要' : '客户跟进', tone: 'neutral' }
 }
 
-/** Effectiveness badge; `null` while not evaluated, failed, or unscored. */
-export const getActivityScoreBadge = (activity: CustomerActivityResponse): TimelineScoreBadge | null => {
-  if (activity.effectiveness_status === 'GENERATING') {
-    return { tone: 'neutral', label: '评估中', hint: '正在评估客户跟进有效性' }
-  }
-  const score = activity.effectiveness_score
-  if (activity.effectiveness_status !== 'COMPLETED' || typeof score !== 'number') return null
-  if (activity.effectiveness_is_valid === true) {
-    return { tone: 'success', label: String(score), hint: `有效客户跟进：${score} 分` }
-  }
-  // Invalid keeps the word, so the verdict does not rest on color alone.
-  const reason = getText(activity.effectiveness_reason)
-  return { tone: 'danger', label: `无效 ${score}`, hint: reason !== '' ? reason : `无效客户跟进：${score} 分` }
+/** Effectiveness scoring is retired in CRM-332; always returns null. */
+export const getActivityScoreBadge = (_activity: CustomerActivityResponse): TimelineScoreBadge | null => {
+  return null
 }
 
-/** AI processing notice shown above an activity body; `null` once processing and scoring succeeded. */
+/** AI processing notice shown above an activity body; `null` once structuring succeeded. */
 export const getActivityStatusNotice = (activity: CustomerActivityResponse): TimelineStatusNotice | null => {
-  if (isActivityProcessing(activity)) return { state: 'pending', text: 'AI 正在整理与评分…' }
+  if (isActivityProcessing(activity)) return { state: 'pending', text: 'AI 正在整理摘要…' }
   if (!isActivityFailed(activity)) return null
   return {
     state: 'failed',
-    text: activity.processing_status === 'FAILED' ? '整理失败，已保留原文' : 'AI 评分失败，可重新整理'
+    text: '整理失败，已保留原文'
   }
 }
 

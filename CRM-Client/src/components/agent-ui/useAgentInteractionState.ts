@@ -148,6 +148,12 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     { immediate: true }
   )
   // A retried submission reuses the same card; only its outcome marker changes.
+  watch(
+    () => [props.block.interaction_id, props.block.state, props.block.submit_action_id, props.block.form_revision] as const,
+    () => {
+      journeyEditorOpen.value = false
+    }
+  )
   watch(() => [submittedChoiceValue.value, props.notice?.kind ?? null] as const, resetSelection)
   // A re-issued form revision carries the submitted (or chat-corrected) values as its new defaults.
   watch(() => props.block.fields, resetFieldValues)
@@ -293,10 +299,12 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   }
 
   const kindEditorOpen = ref(false)
+  const journeyEditorOpen = ref(false)
   const activityHistoryHeadingRef = ref<HTMLElement | null>(null)
   const isActivityConfirmation = computed(() => descriptor.value.body === 'activity-confirmation')
   const activityFact = (key: string): InteractionBlock['facts'][number] | undefined => props.block.facts.find(fact => fact.key === key)
   const activityKindFact = computed(() => activityFact('activity_kind'))
+  const activityDealJourneyFact = computed(() => activityFact('deal_journey'))
   const activityScoreFact = computed(() => activityFact('score'))
   const activityScoreReason = computed(() => activityFact('score_reason'))
   const activityChangeSummary = computed(() => activityFact('change_summary'))
@@ -310,7 +318,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   const activityEvidenceQuote = computed(() => activityFact('evidence_quote'))
   // CRM-296 Q2: a row the owner's last edit moved leaves its slot and is listed below with its old value.
   // The type row keeps its box, where its options live, and only takes the badge there.
-  const activityChangedFacts = computed(() => props.block.facts.filter(fact => fact.previous_value != null && fact.key !== 'activity_kind'))
+  const activityChangedFacts = computed(() => props.block.facts.filter(fact => fact.previous_value != null && fact.key !== 'activity_kind' && fact.key !== 'deal_journey'))
   const activityChangedKeys = computed(() => new Set(props.block.facts.filter(fact => fact.previous_value != null).map(fact => fact.key)))
   const activityFactUnchanged = (key: string): InteractionBlock['facts'][number] | undefined => {
     const fact = activityFact(key)
@@ -328,8 +336,7 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     return fact.source
   })
   const showActivityOrganizingBasis = computed(() => Boolean(
-    activityScoreFact.value || activityScoreReason.value || activitySourceFolded.value
-    || (activityTimeFact.value?.source ?? '') !== '' || activityIgnoredNoise.value
+    (activityTimeFact.value?.source ?? '') !== '' || activityIgnoredNoise.value
   ))
   const showActivityHistory = computed(() => Boolean(
     activityChangeSummary.value || activityComparisonCurrent.value || activityComparisonPrevious.value
@@ -491,6 +498,19 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
   const kindTileValue = (fact: InteractionBlock['facts'][number]): string => (
     (fact.options ?? []).find(option => option.value === fact.value || option.label === fact.value)?.value ?? ''
   )
+  const journeyTileOptions = computed<TileOption[]>(() => (
+    (activityDealJourneyFact.value?.options ?? []).map((option) => tileOption(option))
+  ))
+  const journeyTileValue = computed<string>(() => {
+    const fact = activityDealJourneyFact.value
+    if (fact === undefined) return ''
+    return (fact.options ?? []).find(option => option.value === fact.value || option.label === fact.value)?.value ?? ''
+  })
+  const journeyOptionsVisible = computed<boolean>(() => {
+    const fact = activityDealJourneyFact.value
+    if (fact === undefined || (fact.options?.length ?? 0) === 0 || !isActive.value) return false
+    return journeyEditorOpen.value
+  })
 
   const retryNoticeChoice = (): void => {
     const notice = props.notice
@@ -513,6 +533,13 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     if (controlsDisabled.value || actionId === null) return
     submitting.value = true
     emit('submit', actionId, { revise_activity_kind: value })
+  }
+
+  const reviseDealJourney = (value: string): void => {
+    const actionId = props.block.submit_action_id
+    if (controlsDisabled.value || actionId === null) return
+    submitting.value = true
+    emit('submit', actionId, { revise_deal_journey: value })
   }
 
   const submitConfirmationCancel = (reason?: string): void => {
@@ -813,10 +840,12 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     submitManualDate,
     submitManualCustomer,
     kindEditorOpen,
+    journeyEditorOpen,
     activityHistoryHeadingRef,
     isActivityConfirmation,
     activityFact,
     activityKindFact,
+    activityDealJourneyFact,
     activityScoreFact,
     activityScoreReason,
     activityChangeSummary,
@@ -870,9 +899,13 @@ export function useAgentInteractionState(props: Readonly<AgentInteractionProps>,
     entityCustomerTileOptions,
     kindTileOptions,
     kindTileValue,
+    journeyTileOptions,
+    journeyTileValue,
+    journeyOptionsVisible,
     retryNoticeChoice,
     kindOptionsVisible,
     reviseActivityKind,
+    reviseDealJourney,
     submitConfirmationCancel,
     handleOptionClick,
     submitDisposition,

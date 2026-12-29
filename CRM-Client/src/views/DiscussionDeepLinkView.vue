@@ -51,8 +51,8 @@ onMounted(() => {
       class="flex w-full max-w-[var(--dialog-w-sm)] flex-col items-center gap-2 rounded-xl border border-border bg-card px-6 py-8 text-center shadow-1"
     >
       <Loader2 class="size-icon-lg animate-spin text-brand" aria-hidden="true" />
-      <p class="m-0 text-body-strong font-semibold text-foreground">正在打开内部讨论…</p>
-      <p class="m-0 text-caption text-muted-foreground">正在校验当前单据权限并定位到对应讨论</p>
+      <p class="m-0 text-body-strong font-semibold text-foreground">正在打开协作讨论…</p>
+      <p class="m-0 text-caption text-muted-foreground">正在校验查看权限：有权者直达客户动态，受限角色将打开脱敏回复浮层</p>
     </div>
 
     <div

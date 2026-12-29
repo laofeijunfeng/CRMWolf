@@ -111,10 +111,10 @@ class CustomerActivityAIFinalResult(BaseModel):
     next_action_source: str | None = None
     next_follow_time: datetime | None = None
     next_follow_time_source: str | None = None
-    effectiveness_score: int = Field(ge=0, le=100)
-    effectiveness_is_valid: bool
-    effectiveness_reason: str
-    effectiveness_detail: dict[str, Any] = Field(default_factory=dict)
+    effectiveness_score: int | None = Field(default=None, ge=0, le=100)
+    effectiveness_is_valid: bool | None = None
+    effectiveness_reason: str | None = None
+    effectiveness_detail: dict[str, Any] | None = None
 
 
 class CustomerActivityAIState(TypedDict, total=False):

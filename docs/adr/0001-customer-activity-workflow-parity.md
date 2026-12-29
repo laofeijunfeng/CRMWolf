@@ -83,3 +83,17 @@
 - 商机建议不影响活动，已有商机高置信度匹配时静默去重；
 - 旧入口和旧 service 在生产运行时代码中清零；
 - Alembic 结构迁移与一次性历史迁移可实跑、可重跑并输出证据。
+
+---
+
+## 2026-12-29 修订（CRM-332：去跟进评分与大一统动态待办融合）
+
+经产品确认并实施以下变更，修订上文第 1、6、7 节中的评分与待办确认条款：
+
+1. **全站退场 0–100 评分与 60 分门槛**：
+   - 页面表单 `CustomerActivityAIJob` 改为纯结构化整理与摘要（`load_context → structure_activity → END`），不再调用评分模型，也不再写入 `effectiveness_score` / `effectiveness_is_valid` / `effectiveness_status`。
+   - 销售助手 `/assistant` 改用轻量「事实完整性」核对，只要包含具体沟通事实即直接放行（`score=None`），仅对无事实空话温和追问一句；确认卡移除评分与评分依据区，新增智能绑定旅程展示与写入前改选。
+   - 历史已存 `effectiveness_*` 列与数据保留不删表，仅新写入留空。
+2. **下线后台 AI 猜履约比对与「需确认」页签**：
+   - `CustomerActivityPostCommitWorkflow` 跳过历史待办自动猜履约比对与确认单生成，仅在未内联创建衍生待办时执行 `project_next_step`（防重复生成）。
+   - 迁移 `205_timeline_todo_hub_fusion.py` 将存量 `PENDING` 确认单统一置 `CANCELLED`；销售助手写完跟进后的「历史待办汇总勾选卡」保留并放开 `task_kind` 限制以适配大一统单轨待办。

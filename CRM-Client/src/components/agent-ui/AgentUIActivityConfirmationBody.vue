@@ -19,6 +19,7 @@ const {
   activityComparisonDate,
   activityComparisonPrevious,
   activityContextStatus,
+  activityDealJourneyFact,
   activityEvidenceLines,
   activityEvidenceQuote,
   activityFactUnchanged,
@@ -29,20 +30,23 @@ const {
   activityLegacyContext,
   activityNotices,
   activityOpportunity,
-  activityScoreFact,
-  activityScoreReason,
   activitySourceFolded,
   activityTimeFact,
   basisOpen,
   block,
   controlsDisabled,
   isActive,
+  journeyEditorOpen,
+  journeyOptionsVisible,
+  journeyTileOptions,
+  journeyTileValue,
   kindEditorOpen,
   kindOptionsVisible,
   kindTileOptions,
   kindTileValue,
   openActivityComparison,
   reviseActivityKind,
+  reviseDealJourney,
   showActivityBasis,
   showActivityHistory,
   showActivityOrganizingBasis
@@ -64,6 +68,8 @@ const peopleVisible = computed(() => Boolean(communicationTimeFact.value || part
 const kindChanged = computed(() => activityChangedKeys.value.has('activity_kind'))
 // 改动集中的行排在未改行下方；类型行改动时整块下移，选项编辑器跟着走。
 const kindSectionClass = computed(() => (kindChanged.value ? 'order-10' : ''))
+const dealJourneyChanged = computed(() => activityChangedKeys.value.has('deal_journey'))
+const dealJourneySectionClass = computed(() => (dealJourneyChanged.value ? 'order-10' : ''))
 // 「和上次跟进相比」只展示服务端核对过的那一条变化；旧卡只有说明文字时照旧显示说明。
 const showActivityComparison = computed(() => Boolean(activityComparisonChange.value || activityChangeSummary.value))
 const evidenceParts = computed(() => {
@@ -177,6 +183,73 @@ const evidenceParts = computed(() => {
           </dd>
         </div>
       </dl>
+    </section>
+
+    <section
+      v-if="activityDealJourneyFact"
+      class="grid min-w-0 gap-space-2 rounded-md bg-muted p-space-3"
+      :class="dealJourneySectionClass"
+      data-activity-group="deal_journey"
+    >
+      <dl class="m-0">
+        <div
+          class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
+          data-activity-prop="deal_journey"
+        >
+          <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">绑定旅程</dt>
+          <dd class="m-0 min-w-0">
+            <div class="flex flex-wrap items-center gap-space-2">
+              <span
+                v-if="dealJourneyChanged"
+                class="text-body text-muted-foreground line-through"
+                data-activity-previous-value="deal_journey"
+              >{{ activityDealJourneyFact.previous_value }}</span>
+              <span class="text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ activityDealJourneyFact.value }}</span>
+              <StatusBadge
+                v-if="dealJourneyChanged"
+                status="已改"
+                type="agentFact"
+                size="small"
+              />
+              <StatusBadge
+                v-else-if="activityDealJourneyFact.status_label"
+                :status="activityDealJourneyFact.status_label"
+                type="agentFact"
+                size="small"
+              />
+              <Button
+                v-if="isActive && (activityDealJourneyFact.options?.length ?? 0) > 0"
+                type="button"
+                variant="link"
+                size="sm"
+                class="justify-start px-0 max-[767px]:min-h-touch-target"
+                :disabled="controlsDisabled"
+                data-activity-journey-toggle
+                @click="journeyEditorOpen = !journeyEditorOpen"
+              >
+                {{ journeyEditorOpen ? '收起' : '改选 ▾' }}
+              </Button>
+            </div>
+          </dd>
+        </div>
+      </dl>
+      <div
+        v-if="journeyOptionsVisible"
+        class="grid gap-space-2"
+        data-activity-journey-editor
+      >
+        <span :id="`${block.id}-journey-editor`" class="text-caption font-medium text-foreground">选择绑定旅程</span>
+        <SegmentedChoiceControl
+          :model-value="journeyTileValue"
+          :options="journeyTileOptions"
+          :disabled="controlsDisabled"
+          :labelled-by="`${block.id}-journey-editor`"
+          :id-prefix="`${block.id}-journey`"
+          wrap
+          class="[--segmented-choice-columns:1] sm:[--segmented-choice-columns:2]"
+          @update:model-value="reviseDealJourney"
+        />
+      </div>
     </section>
 
     <section
@@ -356,7 +429,7 @@ const evidenceParts = computed(() => {
             v-if="showActivityOrganizingBasis"
             v-slot="{ open }"
             class="grid gap-0 border-t border-hairline pt-space-1"
-            data-activity-score
+            data-activity-organizing-basis
           >
             <CollapsibleTrigger as-child>
               <button
@@ -368,15 +441,11 @@ const evidenceParts = computed(() => {
                   :class="open ? 'rotate-90' : ''"
                   aria-hidden="true"
                 />
-                内容评分与整理依据
+                整理依据
               </button>
             </CollapsibleTrigger>
             <CollapsibleContent :inert="!open">
               <div class="grid gap-space-2 pb-space-1">
-                <div v-if="activityScoreFact || activityScoreReason" class="grid gap-space-1">
-                  <h4 v-if="activityScoreFact" class="m-0 text-caption font-medium text-foreground">内容评分：{{ activityScoreFact.value }}</h4>
-                  <p v-if="activityScoreReason" class="m-0 text-body text-foreground">{{ activityScoreReason.value }}</p>
-                </div>
                 <div v-if="activityTimeFact?.source" class="grid gap-space-1">
                   <h4 class="m-0 text-caption font-medium text-foreground">日期原话</h4>
                   <p class="m-0 text-body text-foreground">{{ activityTimeFact.source }}</p>

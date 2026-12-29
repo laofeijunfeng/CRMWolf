@@ -708,9 +708,7 @@ class FeishuNotificationService:
                 ("关联单据", entity_display or customer_name or "-"),
                 ("所属客户", customer_name or "-"),
             ]
-            target_surface = destination_label or (
-                "所属旅程动态" if entity_type_label == "业务旅程" else "客户动态"
-            )
+            target_surface = destination_label or "客户动态"
             footer_note = f"点开直接落到{target_surface}并高亮"
             button_text = "前往 CRMWolf 回复"
         else:

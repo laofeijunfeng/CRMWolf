@@ -157,7 +157,7 @@ V2_OWNER_FIELDS: dict[str, dict[str, str]] = {
 V2_EXTRA_FIELDS: dict[str, dict[str, dict[str, Any]]] = {
     "opportunity": {
         "last_effective_activity_at": {
-            "label": "最近有效活动",
+            "label": "最近客户动态",
             "operators": ["is_empty", "older_than_days"],
         },
     },

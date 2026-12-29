@@ -125,24 +125,12 @@ def _load_batch(
     today = now.date()
 
     # 1a. 客户活动聚合
-    activity_agg: dict[int, tuple[datetime | None, int, float | None]] = {}
+    activity_agg: dict[int, tuple[datetime | None, int]] = {}
     act_rows = db.execute(
         select(
             CustomerActivity.customer_id,
             func.max(CustomerActivity.occurred_at),
             func.sum(case((CustomerActivity.occurred_at >= window_start, 1), else_=0)),
-            func.avg(
-                case(
-                    (
-                        and_(
-                            CustomerActivity.occurred_at >= window_start,
-                            CustomerActivity.effectiveness_score.isnot(None),
-                        ),
-                        CustomerActivity.effectiveness_score,
-                    ),
-                    else_=None,
-                )
-            ),
         )
         .where(
             CustomerActivity.team_id == team_id,
@@ -150,13 +138,12 @@ def _load_batch(
         )
         .group_by(CustomerActivity.customer_id)
     ).all()
-    for cid, last_occ, cnt_30d, avg_score in act_rows:
+    for cid, last_occ, cnt_30d in act_rows:
         if cid is None:
             continue
         activity_agg[int(cid)] = (
             last_occ,
             int(cnt_30d or 0),
-            round(float(avg_score), 1) if avg_score is not None else None,
         )
 
     # 1b. 最新一条活动 (occurred_at DESC, id DESC)
@@ -358,7 +345,7 @@ def _load_batch(
     # 组装结果
     result: dict[int, CustomerAnalysisRollup] = {}
     for cid in batch:
-        last_occ, cnt_30d, avg_score = activity_agg.get(cid, (None, 0, None))
+        last_occ, cnt_30d = activity_agg.get(cid, (None, 0))
         days_since = (today - last_occ.date()).days if last_occ is not None else None
         latest = latest_activity.get(cid)
         last_kind = latest[1] if latest is not None else None
@@ -388,7 +375,7 @@ def _load_batch(
             last_touchpoint_kind=last_kind,
             touchpoint_count_30d=cnt_30d,
             last_touchpoint_summary=last_summary,
-            avg_activity_score_30d=avg_score,
+            avg_activity_score_30d=None,
             has_overdue_followup=has_overdue,
             days_until_license_expiry=days_until_lic,
             deployment_count=deployments.get(cid, 0),

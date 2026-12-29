@@ -8,6 +8,7 @@ from sqlalchemy import and_, func, or_
 
 from app.models.internal_discussion import (
     DiscussionNotification,
+    DiscussionNotificationSourceKind,
     InternalDiscussion,
     InternalDiscussionEntityType,
 )
@@ -118,6 +119,26 @@ class InternalDiscussionCRUD:
             .all()
         )
 
+    def list_by_source_activity_ids(
+        self,
+        db: Session,
+        team_id: int,
+        activity_ids: Iterable[int],
+    ) -> list[InternalDiscussion]:
+        ids = list({int(aid) for aid in activity_ids})
+        if not ids:
+            return []
+        return (
+            db.query(InternalDiscussion)
+            .filter(
+                InternalDiscussion.team_id == team_id,
+                InternalDiscussion.source_activity_id.in_(ids),
+                InternalDiscussion.deleted_at.is_(None),
+            )
+            .order_by(InternalDiscussion.created_time.asc(), InternalDiscussion.id.asc())
+            .all()
+        )
+
     def count_replies(self, db: Session, team_id: int, parent_id: int) -> int:
         count = (
             db.query(func.count(InternalDiscussion.id))
@@ -142,6 +163,7 @@ class InternalDiscussionCRUD:
         author_id: int,
         content: str,
         mentioned_user_ids: list[int],
+        source_activity_id: int | None = None,
     ) -> InternalDiscussion:
         now = business_now()
         row = InternalDiscussion(
@@ -150,6 +172,7 @@ class InternalDiscussionCRUD:
             deal_journey_id=deal_journey_id,
             entity_type=entity_type,
             entity_id=entity_id,
+            source_activity_id=source_activity_id,
             parent_id=parent_id,
             author_id=author_id,
             content=content,
@@ -166,10 +189,12 @@ class InternalDiscussionCRUD:
         db: Session,
         *,
         team_id: int,
-        discussion_id: int,
-        root_discussion_id: int,
+        discussion_id: int | None,
+        root_discussion_id: int | None,
         actor_user_id: int,
         recipient_types: dict[int, str],
+        source_kind: str = DiscussionNotificationSourceKind.DISCUSSION,
+        source_activity_id: int | None = None,
     ) -> list[DiscussionNotification]:
         now = business_now()
         created: list[DiscussionNotification] = []
@@ -178,6 +203,8 @@ class InternalDiscussionCRUD:
                 team_id=team_id,
                 discussion_id=discussion_id,
                 root_discussion_id=root_discussion_id,
+                source_activity_id=source_activity_id,
+                source_kind=source_kind,
                 recipient_user_id=recipient_user_id,
                 actor_user_id=actor_user_id,
                 notification_type=notification_type,
@@ -328,6 +355,91 @@ class InternalDiscussionCRUD:
         )
         db.flush()
         return int(updated or 0)
+
+    def mark_activity_notifications_read(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        recipient_user_id: int,
+        source_activity_id: int,
+    ) -> int:
+        """Mark both direct ACTIVITY_MENTION and ACTIVITY_COMMENT notifications on an activity handled."""
+        now = business_now()
+        comment_ids = [
+            int(row[0])
+            for row in db.query(InternalDiscussion.id)
+            .filter(
+                InternalDiscussion.team_id == team_id,
+                InternalDiscussion.source_activity_id == source_activity_id,
+            )
+            .all()
+        ]
+        conditions = [DiscussionNotification.source_activity_id == source_activity_id]
+        if comment_ids:
+            conditions.append(DiscussionNotification.discussion_id.in_(comment_ids))
+            conditions.append(DiscussionNotification.root_discussion_id.in_(comment_ids))
+        updated = (
+            db.query(DiscussionNotification)
+            .filter(
+                DiscussionNotification.team_id == team_id,
+                DiscussionNotification.recipient_user_id == recipient_user_id,
+                DiscussionNotification.is_read.is_(False),
+                or_(*conditions),
+            )
+            .update(
+                {
+                    DiscussionNotification.is_read: True,
+                    DiscussionNotification.read_at: now,
+                },
+                synchronize_session=False,
+            )
+        )
+        db.flush()
+        return int(updated or 0)
+
+    def user_has_activity_entitlement(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        source_activity_id: int,
+        user_id: int,
+    ) -> bool:
+        comment_ids = [
+            int(row[0])
+            for row in db.query(InternalDiscussion.id)
+            .filter(
+                InternalDiscussion.team_id == team_id,
+                InternalDiscussion.source_activity_id == source_activity_id,
+            )
+            .all()
+        ]
+        conditions = [DiscussionNotification.source_activity_id == source_activity_id]
+        if comment_ids:
+            conditions.append(DiscussionNotification.discussion_id.in_(comment_ids))
+            conditions.append(DiscussionNotification.root_discussion_id.in_(comment_ids))
+        has_notif = (
+            db.query(DiscussionNotification.id)
+            .filter(
+                DiscussionNotification.team_id == team_id,
+                DiscussionNotification.recipient_user_id == user_id,
+                or_(*conditions),
+            )
+            .first()
+        )
+        if has_notif is not None:
+            return True
+        authored = (
+            db.query(InternalDiscussion.id)
+            .filter(
+                InternalDiscussion.team_id == team_id,
+                InternalDiscussion.source_activity_id == source_activity_id,
+                InternalDiscussion.author_id == user_id,
+            )
+            .first()
+        )
+        return authored is not None
 
     def mark_all_notifications_read(
         self,

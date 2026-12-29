@@ -1,4 +1,5 @@
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -15,7 +16,6 @@ from sqlalchemy.dialects import mysql
 
 from app.core.database import Base
 from app.services.customer_activity_contracts import (
-    CustomerActivityEffectivenessStatus,
     CustomerActivityProcessingStatus,
     CustomerActivitySubmissionSource,
 )
@@ -39,6 +39,13 @@ class CustomerActivity(Base):
     original_lead_id = Column(
         BigInteger, ForeignKey("crm_leads.id", ondelete="SET NULL"), nullable=True, comment="原始线索ID"
     )
+    source_task_id = Column(
+        BigInteger,
+        nullable=True,
+        index=True,
+        comment="由待办完成沉淀时的来源待办ID",
+    )
+    mentioned_user_ids = Column(JSON, nullable=True, comment="正文中内联 @ 提醒的同事用户ID列表")
     activity_kind = Column(String(50), nullable=False, comment="活动分类")
     title = Column(String(255), nullable=True, comment="活动标题")
     source_content = Column(Text().with_variant(mysql.MEDIUMTEXT, "mysql"), nullable=False, comment="原始输入内容")
@@ -81,8 +88,8 @@ class CustomerActivity(Base):
     effectiveness_status = Column(
         String(20),
         nullable=True,
-        default=CustomerActivityEffectivenessStatus.PENDING.value,
-        comment="AI评估状态\uff1aPENDING/GENERATING/COMPLETED/FAILED",
+        default=None,
+        comment="历史AI评估状态(CRM-332起新记录留空)",
     )
     effectiveness_evaluated_time = Column(DateTime, nullable=True, comment="AI评估完成时间")
     effectiveness_error_message = Column(Text, nullable=True, comment="AI评估失败原因")
@@ -120,5 +127,6 @@ class CustomerActivity(Base):
         Index("idx_customer_activity_team", "team_id"),
         Index("idx_customer_activity_team_owner_occurred", "team_id", "owner_id", "occurred_at"),
         Index("idx_customer_activity_team_customer_occurred", "team_id", "customer_id", "occurred_at"),
+        Index("idx_customer_activity_source_task", "source_task_id"),
         {"comment": "客户活动表"},
     )

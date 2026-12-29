@@ -12,6 +12,7 @@ export type GlobalSearchActiveSheet =
       type: 'customer'
       customerId: string
       targetPanel?: 'customer-info' | 'followup' | 'journeys' | null
+      targetJourneyId?: string | null
       targetActivityId?: number | null
       targetDiscussionId?: string | null
     }
@@ -82,6 +83,7 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
     customerId: string,
     options?: {
       targetPanel?: 'customer-info' | 'followup' | 'journeys' | null
+      targetJourneyId?: string | null
       targetActivityId?: number | null
       targetDiscussionId?: string | null
       fromContactId?: string | null
@@ -100,6 +102,9 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
       customerId,
       targetPanel: options?.targetPanel ?? null,
       targetActivityId: options?.targetActivityId ?? null,
+      ...(options?.targetJourneyId !== undefined && options.targetJourneyId !== null && options.targetJourneyId !== ''
+        ? { targetJourneyId: options.targetJourneyId }
+        : {}),
       ...(options?.targetDiscussionId !== undefined && options.targetDiscussionId !== null && options.targetDiscussionId !== ''
         ? { targetDiscussionId: options.targetDiscussionId }
         : {}),

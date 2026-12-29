@@ -37,8 +37,6 @@ from app.models.payment import PaymentPlan, PaymentRecord
 from app.models.product import Product
 from app.models.sales_commitment import (
     FollowUpTask,
-    FollowUpTaskConfirmationCase,
-    FollowUpTaskConfirmationStatus,
     FollowUpTaskLinkedEntityType,
     FollowUpTaskStatus,
 )
@@ -350,15 +348,7 @@ def follow_up_content_expression():
 
 
 def follow_up_status_label_expression():
-    pending_confirmation = exists().where(
-        and_(
-            FollowUpTaskConfirmationCase.task_id == FollowUpTask.id,
-            FollowUpTaskConfirmationCase.team_id == FollowUpTask.team_id,
-            FollowUpTaskConfirmationCase.status == FollowUpTaskConfirmationStatus.PENDING,
-        )
-    )
     return case(
-        (pending_confirmation, "需确认"),
         (FollowUpTask.status == FollowUpTaskStatus.OPEN, "待处理"),
         (FollowUpTask.status == FollowUpTaskStatus.COMPLETED, "已完成"),
         (FollowUpTask.status == FollowUpTaskStatus.CANCELLED, "已关闭"),

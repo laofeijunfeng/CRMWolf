@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Full-text reader for timeline activities with prev/next paging over loaded items. */
-import { computed } from 'vue'
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { ChevronLeft, ChevronRight, FileText, Loader2 } from 'lucide-vue-next'
 import {
   Dialog,
   DialogContent,
@@ -11,13 +11,11 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import type { CustomerTimelineActivityItem } from '@/api/customerTimeline'
 import { getActivityPrimaryContent, getText } from '@/utils/activityPrimaryContent'
 import {
   formatTimelineDateTime,
-  getActivityScoreBadge,
   getActivityStatusNotice,
   getActivityTypePill
 } from '@/utils/customerTimeline'
@@ -49,8 +47,18 @@ const emit = defineEmits<{
 
 const activity = computed(() => props.item?.activity ?? null)
 const typePill = computed(() => (activity.value !== null ? getActivityTypePill(activity.value) : null))
-const scoreBadge = computed(() => (activity.value !== null ? getActivityScoreBadge(activity.value) : null))
 const statusNotice = computed(() => (activity.value !== null ? getActivityStatusNotice(activity.value) : null))
+const showOriginal = ref(false)
+watch(() => props.item?.id, () => {
+  showOriginal.value = false
+})
+const hasDistinctOriginal = computed(() => {
+  const current = activity.value
+  if (current === null) return false
+  const summary = current.summary?.trim() ?? ''
+  const source = current.source_content.trim()
+  return summary !== '' && source !== '' && summary !== source
+})
 const meta = computed(() => {
   if (props.item === null || activity.value === null) return ''
   const creator = getText(activity.value.creator_info?.name) || '系统'
@@ -69,17 +77,10 @@ const meta = computed(() => {
         <DialogHeader class="timeline-reading-dialog__header">
           <div class="timeline-reading-dialog__pills">
             <CustomerTimelinePill v-if="typePill !== null" :label="typePill.label" :tone="typePill.tone" />
-            <Tooltip v-if="scoreBadge !== null && scoreBadge.hint">
-              <TooltipTrigger as-child>
-                <span class="timeline-reading-dialog__score" tabindex="0">
-                  <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>{{ scoreBadge.hint }}</TooltipContent>
-            </Tooltip>
-            <span v-else-if="scoreBadge !== null" class="timeline-reading-dialog__score">
-              <CustomerTimelinePill :label="scoreBadge.label" :tone="scoreBadge.tone" />
-            </span>
+            <CustomerTimelinePill
+              v-if="activity.source_task !== null && activity.source_task !== undefined"
+              :label="activity.source_task.business_type_label"
+            />
             <CustomerTimelinePill
               v-if="item.journey !== null"
               :label="item.journey.name"
@@ -87,6 +88,18 @@ const meta = computed(() => {
               :interactive="item.journey.status !== 'ARCHIVED'"
               @click="emit('view-journey', item.journey.public_id)"
             />
+            <Button
+              v-if="hasDistinctOriginal"
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="ml-auto h-6 gap-1 px-2 text-caption text-muted-foreground"
+              data-testid="timeline-reading-toggle-original"
+              @click="showOriginal = !showOriginal"
+            >
+              <FileText class="size-icon-xs" aria-hidden="true" />
+              {{ showOriginal ? '查看 AI 整理' : '查看原文' }}
+            </Button>
           </div>
           <DialogTitle class="timeline-reading-dialog__title">{{ activity.display_summary }}</DialogTitle>
           <DialogDescription class="timeline-reading-dialog__meta">{{ meta }}</DialogDescription>
@@ -102,7 +115,14 @@ const meta = computed(() => {
             <Loader2 v-if="statusNotice.state === 'pending'" class="timeline-reading-dialog__spinner" />
             {{ statusNotice.text }}
           </p>
-          <ActivityMarkdownContent :content="getActivityPrimaryContent(activity, { markdown: true })" />
+          <div
+            v-if="showOriginal"
+            class="whitespace-pre-wrap break-words rounded-lg border border-hairline bg-muted/40 p-3 text-body text-foreground"
+            data-testid="timeline-reading-original-content"
+          >
+            {{ activity.source_content }}
+          </div>
+          <ActivityMarkdownContent v-else :content="getActivityPrimaryContent(activity, { markdown: true })" />
         </div>
 
         <DialogFooter class="timeline-reading-dialog__footer">
@@ -194,9 +214,6 @@ const meta = computed(() => {
   gap: $space-2;
 }
 
-.timeline-reading-dialog__score {
-  display: inline-flex;
-}
 
 .timeline-reading-dialog__title {
   display: -webkit-box;

@@ -77,8 +77,6 @@ const selectedJourneyCustomerId = ref<string | null>(null)
 const selectedJourneyCustomerName = ref<string | undefined>(undefined)
 const selectedJourneyName = ref<string | undefined>(undefined)
 const selectedJourneyId = ref<string | null>(null)
-const targetJourneyTab = ref<'overview' | 'timeline' | null>(null)
-const targetDiscussionId = ref<string | null>(null)
 let routeJourneyRequestSequence = 0
 const journeyDetailVisible = ref(false)
 let journeyDetailTrigger: HTMLElement | null = null
@@ -435,8 +433,6 @@ function findJourneyName(customerId: string, journeyPublicId: string): string | 
 function handleRowClick(payload: { customerId: string; journeyPublicId: string }): void {
   journeyDetailTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
   routeJourneyRequestSequence += 1
-  targetJourneyTab.value = null
-  targetDiscussionId.value = null
   selectedJourneyCustomerId.value = payload.customerId
   selectedJourneyCustomerName.value = findCustomerName(payload.customerId, payload.journeyPublicId)
   selectedJourneyName.value = findJourneyName(payload.customerId, payload.journeyPublicId)
@@ -451,8 +447,6 @@ function clearJourneyDetailSelection(): void {
   selectedJourneyCustomerName.value = undefined
   selectedJourneyName.value = undefined
   selectedJourneyId.value = null
-  targetJourneyTab.value = null
-  targetDiscussionId.value = null
 }
 
 async function restoreJourneyTriggerFocus(): Promise<void> {
@@ -533,15 +527,6 @@ async function openJourneyFromRoute(): Promise<void> {
   if (!isDealJourneyPublicId(journeyId)) return
 
   const requestId = ++routeJourneyRequestSequence
-  const discussionId = firstQueryValue(route.query['discussionId'])
-  const nextDiscussionId = discussionId !== '' ? discussionId : null
-  const tabQuery = firstQueryValue(route.query['tab'])
-  const nextTab: 'overview' | 'timeline' | null =
-    nextDiscussionId !== null || tabQuery === 'timeline'
-      ? 'timeline'
-      : tabQuery === 'overview'
-        ? 'overview'
-        : null
   const queryCustomerId = firstQueryValue(route.query['customerId'])
 
   const resolved = await resolveRouteJourneyContext(journeyId, queryCustomerId)
@@ -551,25 +536,16 @@ async function openJourneyFromRoute(): Promise<void> {
   selectedJourneyCustomerName.value = resolved.customerName
   selectedJourneyName.value = resolved.journeyName
   selectedJourneyId.value = journeyId
-  targetJourneyTab.value = nextTab
-  targetDiscussionId.value = nextDiscussionId
   journeyDetailVisible.value = true
 }
 
 watch(
-  () => [route.query['journeyId'], route.query['customerId'], route.query['discussionId'], route.query['tab']] as const,
+  () => [route.query['journeyId'], route.query['customerId']] as const,
   () => {
     void openJourneyFromRoute()
   },
   { immediate: true },
 )
-
-watch(journeyDetailVisible, (visible) => {
-  if (!visible) {
-    targetJourneyTab.value = null
-    targetDiscussionId.value = null
-  }
-})
 
 function handleViewCustomer(customerId: string): void {
   clearJourneyDetailSelection()
@@ -739,8 +715,6 @@ onMounted(() => {
     :customer-name="selectedJourneyCustomerName"
     :journey-id="selectedJourneyId"
     :journey-name="selectedJourneyName"
-    :target-tab="targetJourneyTab"
-    :target-discussion-id="targetDiscussionId"
     :visible="journeyDetailVisible"
     @update:visible="handleJourneyDetailVisibleChange"
     @refresh="refreshJourneyProjection"

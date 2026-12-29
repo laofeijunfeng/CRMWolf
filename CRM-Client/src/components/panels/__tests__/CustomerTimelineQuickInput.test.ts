@@ -68,6 +68,7 @@ vi.mock('@/components/ui/dropdown-menu', () => {
     DropdownMenu: slotPassthrough('DropdownMenu'),
     DropdownMenuTrigger: slotPassthrough('DropdownMenuTrigger'),
     DropdownMenuContent: slotPassthrough('DropdownMenuContent'),
+    DropdownMenuSeparator: slotPassthrough('DropdownMenuSeparator'),
     DropdownMenuItem: defineComponent({
       name: 'DropdownMenuItem',
       emits: ['select'],
@@ -149,81 +150,65 @@ describe('CustomerTimelineQuickInput (3-in-1)', () => {
     vi.clearAllMocks()
   })
 
-  it('submits formal follow-up on ⌘↵ with chip method, chosen journey and next step', async () => {
+  it('renders single-row collapsed bar by default and expands into activity composer on click', async () => {
     const wrapper = mountQuickInput()
+    expect(wrapper.find('[data-testid="timeline-quick-collapsed-bar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timeline-quick-expanded"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="timeline-quick-collapsed-activity"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-quick-expanded"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timeline-quick-activity-form"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('60分')
+  })
+
+  it('submits formal follow-up on ⌘↵ with chip method and smart journey binding', async () => {
+    const wrapper = mountQuickInput({ defaultExpanded: true })
+    await flushPromises()
     await wrapper.find('[data-testid="timeline-quick-input-method-WECHAT_FOLLOW_UP"]').trigger('click')
-    await wrapper.find('#timeline-quick-input-content').setValue('  客户确认下周走采购流程  ')
-    await wrapper.find('[data-testid="journey-select"]').setValue(JOURNEY_ID)
-    await wrapper.find('#timeline-quick-input-next-time').setValue('2026-12-20')
-    await wrapper.find('#timeline-quick-input-next-action').setValue('  发送报价单  ')
-    await wrapper.find('form').trigger('keydown', { key: 'Enter', metaKey: true })
+    await wrapper.find('[data-testid="timeline-quick-activity-textarea"]').setValue('  客户确认下周走采购流程  ')
+    await wrapper.find('[data-testid="timeline-quick-activity-textarea"]').trigger('keydown', { key: 'Enter', metaKey: true })
     await vi.waitFor(() => expect(wrapper.emitted('success')).toHaveLength(1))
 
-    expect(createActivity).toHaveBeenCalledWith('cus_1', {
+    expect(createActivity).toHaveBeenCalledWith('cus_1', expect.objectContaining({
       activity_kind: 'WECHAT_FOLLOW_UP',
-      source_content: '  客户确认下周走采购流程  ',
-      next_follow_time: '2026-12-20',
-      next_follow_time_source: 'USER',
-      next_action: '发送报价单',
-      deal_journey_public_id: JOURNEY_ID,
-    })
+      source_content: '客户确认下周走采购流程',
+      deal_journey_binding_mode: 'auto',
+    }))
   })
 
-  it('leaves journey to server inference under 自动关联 and supports methods behind 更多', async () => {
-    const wrapper = mountQuickInput()
-    await wrapper.find('[data-testid="timeline-quick-input-method-EMAIL_FOLLOW_UP"]').trigger('click')
-    await wrapper.find('#timeline-quick-input-content').setValue('邮件发送方案')
-    await wrapper.find('form').trigger('submit')
-
-    await vi.waitFor(() => expect(createActivity).toHaveBeenCalledWith('cus_1', expect.objectContaining({
-      activity_kind: 'EMAIL_FOLLOW_UP',
-      next_follow_time: null,
-      next_follow_time_source: null,
-      deal_journey_public_id: null,
-    })))
-  })
-
-  it('does not submit without a method and keeps the draft open', async () => {
-    const wrapper = mountQuickInput()
-    await wrapper.find('#timeline-quick-input-content').setValue('只写了内容')
-    await wrapper.find('form').trigger('keydown', { key: 'Enter', ctrlKey: true })
-
-    await vi.waitFor(() =>
-      expect(wrapper.find('#timeline-quick-input-method-error').text()).toBe('请选择活动类型'),
-    )
-    expect(createActivity).not.toHaveBeenCalled()
-  })
-
-  it('confirms before reset/cancel discards typed content', async () => {
-    const wrapper = mountQuickInput()
-    await wrapper.find('#timeline-quick-input-content').setValue('还没写完')
+  it('confirms before collapsing discards typed content', async () => {
+    const wrapper = mountQuickInput({ defaultExpanded: true })
+    await flushPromises()
+    await wrapper.find('[data-testid="timeline-quick-activity-textarea"]').setValue('还没写完')
     await vi.waitFor(() => expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([true]))
 
-    const clearBtn = wrapper.findAll('button').find((button) => button.text() === '取消')
+    const collapseBtn = wrapper.get('[data-testid="timeline-quick-collapse-btn"]')
     confirmDiscardChanges.mockResolvedValueOnce(false)
-    await clearBtn?.trigger('click')
+    await collapseBtn.trigger('click')
     await flushPromises()
     expect(confirmDiscardChanges).toHaveBeenCalledWith('close')
-    expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('还没写完')
+    expect((wrapper.find('[data-testid="timeline-quick-activity-textarea"]').element as HTMLTextAreaElement).value).toBe('还没写完')
 
     confirmDiscardChanges.mockResolvedValueOnce(true)
-    await clearBtn?.trigger('click')
+    await collapseBtn.trigger('click')
     await flushPromises()
-    expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('')
+    expect(wrapper.find('[data-testid="timeline-quick-collapsed-bar"]').exists()).toBe(true)
     await vi.waitFor(() => expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([false]))
   })
 
-  it('hides 记跟进 and defaults to 内部讨论 when canCreateActivity is false', async () => {
-    const wrapper = mountQuickInput({ canCreateActivity: false })
+  it('hides 对外跟进 and defaults to 仅内部讨论 when canCreateActivity is false', async () => {
+    const wrapper = mountQuickInput({ canCreateActivity: false, defaultExpanded: true })
     await flushPromises()
     expect(wrapper.find('[data-testid="timeline-quick-mode-activity"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="timeline-quick-discussion-panel"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="timeline-quick-discussion-hint"]').text()).toContain('仅内部同事可见')
+    expect(wrapper.find('[data-testid="timeline-quick-discussion-hint"]').text()).toContain('仅内部 · 不计触达')
   })
 
   it('locks journey in journey mode and submits collaboration todo against DEAL_JOURNEY', async () => {
-    const wrapper = mountQuickInput({ lockedJourneyId: JOURNEY_ID, lockedJourneyName: '华东续约旅程' })
-    expect(wrapper.find('[data-testid="timeline-quick-locked-journey-badge"]').text()).toContain('自动关联：本业务旅程')
+    const wrapper = mountQuickInput({ lockedJourneyId: JOURNEY_ID, lockedJourneyName: '华东续约旅程', defaultExpanded: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-quick-input-journey-static"]').text()).toContain('华东续约旅程')
 
     await wrapper.find('[data-testid="timeline-quick-mode-todo"]').trigger('click')
     await flushPromises()
@@ -242,14 +227,5 @@ describe('CustomerTimelineQuickInput (3-in-1)', () => {
       linked_entity_id: JOURNEY_ID,
     }))
     expect(wrapper.emitted('todo-created')).toHaveLength(1)
-  })
-
-  it('displays optional next-step labels, placeholders, and long-term note footer hint', () => {
-    const wrapper = mountQuickInput()
-    expect(wrapper.get('#timeline-quick-input-next-time').attributes('data-label')).toBe('下次跟进时间（可选）')
-    expect(wrapper.get('#timeline-quick-input-next-time').attributes('placeholder')).toBe('如有安排再选，可留空')
-    expect(wrapper.text()).toContain('下一步动作（可选）')
-    expect(wrapper.get('#timeline-quick-input-next-action').attributes('placeholder')).toBe('可留空；填写后自动生成待办')
-    expect(wrapper.get('[data-testid="timeline-quick-input-hint"]').text()).toBe('提交后后台自动触发更新「客户长期笔记」')
   })
 })

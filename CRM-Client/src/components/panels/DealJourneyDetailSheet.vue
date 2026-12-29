@@ -93,8 +93,6 @@ watch(
         :customer-name="customerName"
         :journey-id="journeyId"
         :journey-name="journeyName ?? ''"
-        :target-tab="targetTab ?? null"
-        :target-discussion-id="targetDiscussionId ?? null"
         :layout="isMobile ? 'stack' : 'split'"
         :max-depth="isMobile ? 5 : 3"
         @close="closeSheet"

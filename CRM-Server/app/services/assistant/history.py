@@ -110,7 +110,26 @@ def command_label(
     if payload.kind == "cancel":
         return "算了，不记了"
     if payload.kind in {"revise_activity_kind", "revise_confirmation_metadata"}:
-        label = KIND_LABELS.get(payload.choice or "")
+        raw_choice = payload.choice or ""
+        if raw_choice.startswith("journey:"):
+            if raw_choice == "journey:__CUSTOMER_ONLY__":
+                return "绑定旅程改为仅客户级"
+            preview = (
+                waiting.confirmation_payload.preview
+                if waiting is not None
+                and waiting.confirmation_payload is not None
+                and waiting.confirmation_payload.kind == "activity_write"
+                else None
+            )
+            if preview is not None:
+                matched = next(
+                    (opt.get("label") for opt in preview.deal_journey_options if opt.get("value") == raw_choice),
+                    None,
+                )
+                if matched:
+                    return f"绑定旅程改为{matched}"
+            return "修改绑定旅程"
+        label = KIND_LABELS.get(raw_choice)
         return f"改为{label}" if label else "修改活动类型"
     if payload.kind == "confirm":
         if payload.choice == "confirm":
@@ -217,7 +236,11 @@ def legacy_messages(task: AssistantTask, actions: list[AssistantAction], prefix:
             if action.action in {
                 "change_kind", "select_activity_kind", "revise_activity_kind", "revise_confirmation_metadata",
             }:
-                text = KIND_LABELS.get(str(action.input_json.get("kind")), "选择活动类型")
+                if "deal_journey" in action.input_json:
+                    jlabel = str(action.input_json.get("deal_journey_label") or "").strip()
+                    text = f"绑定旅程改为{jlabel}" if jlabel else "修改绑定旅程"
+                else:
+                    text = KIND_LABELS.get(str(action.input_json.get("kind")), "选择活动类型")
             elif action.action == "submit_field" and isinstance(text, str):
                 label = FIELD_LABELS.get(str(action.input_json.get("field")), "补充内容")
                 text = f"{label}：{text}"

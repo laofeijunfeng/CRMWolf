@@ -526,6 +526,7 @@ class DashboardQueryResponse(DashboardSchemaModel):
     scope_clipped: bool = False
     scope_clip_reason: str | None = None
     permission_message: str | None = None
+    deprecated_notice: str | None = None
     product_filter_note: str | None = None
     total_records: int = 0
     fingerprint: str | None = None

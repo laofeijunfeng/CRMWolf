@@ -28,7 +28,6 @@ CUSTOMERS_LIST_EXPORT_CATALOG = ListExportCatalog(
         ListExportField("last_touchpoint_kind", "最近触达方式", "text"),
         ListExportField("touchpoint_count_30d", "近30天触达次数", "number"),
         ListExportField("last_touchpoint_summary", "最近触达摘要", "text"),
-        ListExportField("avg_activity_score_30d", "近30天活动均分", "number"),
         ListExportField("has_overdue_followup", "有逾期跟进", "text"),
         ListExportField("days_until_license_expiry", "授权剩余天数", "number"),
         ListExportField("deployment_count", "部署数", "number"),

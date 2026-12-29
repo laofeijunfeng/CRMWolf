@@ -669,22 +669,6 @@
         "not_contains"
       ]
     },
-    "avg_activity_score_30d": {
-      "type": "number",
-      "filterable": true,
-      "sortable": true,
-      "ops": [
-        "between",
-        "eq",
-        "gt",
-        "gte",
-        "is_empty",
-        "is_not_empty",
-        "lt",
-        "lte",
-        "neq"
-      ]
-    },
     "city": {
       "type": "text",
       "filterable": true,
@@ -1297,6 +1281,21 @@
     }
   },
   "follow_up_tasks": {
+    "business_type": {
+      "type": "enum",
+      "filterable": true,
+      "sortable": true,
+      "ops": [
+        "contains",
+        "eq",
+        "in",
+        "is_empty",
+        "is_not_empty",
+        "neq",
+        "not_contains",
+        "not_in"
+      ]
+    },
     "creator_id": {
       "type": "enum",
       "filterable": true,

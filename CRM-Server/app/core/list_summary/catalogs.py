@@ -73,7 +73,6 @@ CUSTOMERS_SUMMARY_SPECS: tuple[SummaryColumnSpec, ...] = specs_from_catalog(
         "license_authorized_users": "number",
         "days_since_last_touchpoint": "number",
         "touchpoint_count_30d": "number",
-        "avg_activity_score_30d": "number",
         "days_until_license_expiry": "number",
         "deployment_count": "number",
         "open_opportunity_count": "number",

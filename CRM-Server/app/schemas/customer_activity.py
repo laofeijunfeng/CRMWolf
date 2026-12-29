@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -87,9 +87,36 @@ class CustomerActivityBase(BaseModel):
         return value
 
 
+class CustomerActivityAttachedTodoCreate(BaseModel):
+    """Optional derived todo created atomically alongside a formal follow-up."""
+
+    title: str = Field(..., min_length=1, max_length=255, description="待办事项内容")
+    business_type: str = Field(default="CUSTOMER_FOLLOW_UP", max_length=32, description="中性业务类型")
+    assignee_id: str | None = Field(None, max_length=100, description="执行人用户ID, 空则默认本人")
+    due_at: datetime = Field(..., description="截止时间")
+    grant_collaborator: bool = Field(default=False, description="同时加执行人为客户协作成员(FOLLOW_UP)")
+    member_role: str | None = Field(None, max_length=20, description="协作成员角色")
+
+
 class CustomerActivityCreate(CustomerActivityBase):
     deal_journey_public_id: str | None = Field(
-        None, description="关联的业务旅程对外ID, 不传时自动关联客户唯一进行中旅程"
+        None, description="关联的业务旅程对外ID; 未传且 mode=auto 时自动推荐进行中旅程"
+    )
+    deal_journey_binding_mode: Literal["auto", "explicit", "customer_only"] = Field(
+        default="auto",
+        description="业务旅程绑定模式: auto=自动推荐, explicit=指定旅程, customer_only=明确仅客户级",
+    )
+    mentioned_user_ids: list[int] = Field(
+        default_factory=list,
+        description="正文中内联 @ 提醒的同团队同事用户ID列表",
+    )
+    grant_collaborator_user_ids: list[int] = Field(
+        default_factory=list,
+        description="提交时同步加为客户协作成员(FOLLOW_UP)的同团队用户ID列表",
+    )
+    attached_todo: CustomerActivityAttachedTodoCreate | None = Field(
+        None,
+        description="记录跟进时顺手派发的一条衍生待办",
     )
 
     @field_validator("deal_journey_public_id")
@@ -99,23 +126,28 @@ class CustomerActivityCreate(CustomerActivityBase):
             raise ValueError("业务旅程ID格式不正确")
         return value
 
-
-class CustomerActivityAgentFinalizedCreate(CustomerActivityCreate):
-    """Agent-only request carrying the already-computed final score."""
-
-    effectiveness_score: int = Field(..., ge=0, le=100, description="Agent 最终质量评分")
-    effectiveness_is_valid: bool = Field(..., description="Agent 最终评分是否通过")
-    effectiveness_reason: str = Field(..., min_length=1, max_length=500, description="Agent 最终评分理由")
-    effectiveness_detail_json: dict[str, Any] = Field(default_factory=dict, description="Agent 最终评分明细")
-
     @model_validator(mode="after")
-    def require_passing_final_evaluation(self) -> "CustomerActivityAgentFinalizedCreate":
-        """Keep the Agent-only write boundary fail-closed."""
-
-        if self.effectiveness_score < 60 or not self.effectiveness_is_valid:
-            raise ValueError("Agent 最终评分未通过，不能写入客户活动")
+    def normalize_journey_binding_mode(self) -> "CustomerActivityCreate":
+        if self.deal_journey_binding_mode == "customer_only":
+            self.deal_journey_public_id = None
+        elif self.deal_journey_public_id is not None and self.deal_journey_binding_mode == "auto":
+            self.deal_journey_binding_mode = "explicit"
         return self
 
+
+class CustomerActivityAgentFinalizedCreate(CustomerActivityCreate):
+    """Agent-only request carrying finalized structured content (scoring retired in CRM-332)."""
+
+    effectiveness_score: int | None = Field(default=None, ge=0, le=100, description="历史兼容质量评分")
+    effectiveness_is_valid: bool | None = Field(default=None, description="历史兼容评分是否通过")
+    effectiveness_reason: str | None = Field(default=None, max_length=500, description="历史兼容评分理由")
+    effectiveness_detail_json: dict[str, Any] = Field(default_factory=dict, description="历史兼容评分明细")
+
+
+class CustomerActivityDeleteImpactResponse(BaseModel):
+    activity_id: int
+    comment_count: int = 0
+    derived_todo_count: int = 0
 
 class CustomerActivityPostCommitTaskTransition(BaseModel):
     task_public_id: str = Field(..., description="跟进任务对外ID")
@@ -218,6 +250,12 @@ class CustomerActivityResponse(BaseModel):
     durable_work: CustomerActivityDurableWork | None = Field(
         None,
         description="与本次活动写入原子提交的持久后台工作",
+    )
+    source_task_id: int | None = Field(None, description="由待办完成沉淀时的来源待办ID")
+    mentioned_user_ids: list[int] = Field(default_factory=list, description="正文中内联 @ 提醒的同事用户ID列表")
+    created_todo_public_id: str | None = Field(None, description="本次顺手派发的衍生待办对外ID")
+    granted_collaborator_user_ids: list[int] = Field(
+        default_factory=list, description="本次同步授予客户协作成员权限的用户ID列表"
     )
 
 

@@ -20,7 +20,6 @@ from app.crud.customer_activity_ai_job import CustomerActivityAIJobCRUD, custome
 from app.services.ai_task_limiter import ai_generation_semaphore
 from app.services.customer_activity_contracts import (
     CustomerActivityAIJobStatus,
-    CustomerActivityEffectivenessStatus,
     CustomerActivityProcessingStatus,
     CustomerActivitySubmissionSource,
 )
@@ -184,8 +183,6 @@ class CustomerActivityAIJobService:
 
             activity.processing_status = CustomerActivityProcessingStatus.PROCESSING.value
             activity.processing_error = None
-            activity.effectiveness_status = CustomerActivityEffectivenessStatus.GENERATING.value
-            activity.effectiveness_error_message = None
             db.commit()
             job_data = {
                 "activity_id": int(job.activity_id),
@@ -230,9 +227,10 @@ class CustomerActivityAIJobService:
                         effectiveness_score=final_result.effectiveness_score,
                         effectiveness_is_valid=final_result.effectiveness_is_valid,
                         effectiveness_reason=final_result.effectiveness_reason,
-                        effectiveness_detail_json=json.dumps(
-                            final_result.effectiveness_detail,
-                            ensure_ascii=False,
+                        effectiveness_detail_json=(
+                            json.dumps(final_result.effectiveness_detail, ensure_ascii=False)
+                            if final_result.effectiveness_detail is not None
+                            else None
                         ),
                         brief_summary=final_result.brief_summary,
                     ),
@@ -355,8 +353,6 @@ class CustomerActivityAIJobService:
                 ):
                     activity.processing_status = CustomerActivityProcessingStatus.FAILED.value
                     activity.processing_error = error[:4000]
-                    activity.effectiveness_status = CustomerActivityEffectivenessStatus.FAILED.value
-                    activity.effectiveness_error_message = error[:4000]
                 db.commit()
                 return result if updated is not None else self._lease_lost_result(request, activity_id)
 
@@ -376,8 +372,6 @@ class CustomerActivityAIJobService:
             ):
                 activity.processing_status = CustomerActivityProcessingStatus.PENDING.value
                 activity.processing_error = error[:4000]
-                activity.effectiveness_status = CustomerActivityEffectivenessStatus.PENDING.value
-                activity.effectiveness_error_message = error[:4000]
             db.commit()
             if updated is None:
                 return self._lease_lost_result(request, activity_id)
@@ -484,8 +478,6 @@ class CustomerActivityAIJobService:
         if activity is not None and int(activity.activity_revision or 1) == int(job.activity_revision):
             activity.processing_status = CustomerActivityProcessingStatus.FAILED.value
             activity.processing_error = result.error
-            activity.effectiveness_status = CustomerActivityEffectivenessStatus.FAILED.value
-            activity.effectiveness_error_message = result.error
         db.commit()
         return result
 

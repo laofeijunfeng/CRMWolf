@@ -25,8 +25,8 @@ from app.models.customer import Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
 from app.models.customer_legacy_source_progress import CustomerLegacySourceProgress
-from app.models.product import Product
 from app.models.customer_vector_document import CustomerVectorDocument
+from app.models.product import Product
 from app.models.sales_commitment import (
     DueAtGranularity,
     FollowUpTask,
@@ -464,7 +464,7 @@ def test_follow_up_export_maps_all_status_tabs_and_search_filters(client, db_ses
         pending.public_id,
     }
     labels_by_id = {row[0]: row[1] for row in all_rows[1:]}
-    assert labels_by_id[pending.public_id] == "需确认"
+    assert labels_by_id[pending.public_id] == "待处理"
     assert labels_by_id[open_task.public_id] == "待处理"
 
     search_rows = _workbook_rows(search_response)
@@ -569,7 +569,7 @@ def test_follow_up_export_batch_loads_customers_users_and_confirmations(client, 
     assert response.status_code == 200
     rows = _workbook_rows(response)
     assert rows[1][1] == "测试客户"
-    assert rows[1][2] == "需确认"
+    assert rows[1][2] == "待处理"
     assert customer_calls == [[task.customer_id]]
     assert confirmation_calls == [[task.id]]
     assert user_calls and task.owner_id in user_calls[0]

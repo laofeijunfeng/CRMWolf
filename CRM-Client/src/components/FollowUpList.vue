@@ -64,60 +64,9 @@
               </Button>
             </div>
             <div
-              v-if="shouldShowEffectiveness(followUp) || canProcess(followUp) || canDelete(followUp)"
+              v-if="canProcess(followUp) || canDelete(followUp)"
               class="follow-up-actions"
             >
-              <HoverInfo
-                v-if="shouldShowEffectiveness(followUp)"
-                side="top"
-                align="end"
-                content-class="effectiveness-hover-card"
-                enable-touch
-              >
-                <template #trigger>
-                  <button
-                    type="button"
-                    class="effectiveness-indicator"
-                    :aria-label="getEffectivenessLabel(followUp)"
-                    @click.stop
-                  >
-                    <span
-                      class="effectiveness-indicator-visual"
-                      :class="getEffectivenessClass(followUp)"
-                    >
-                      <Loader2
-                        v-if="followUp.effectiveness_status === 'GENERATING'"
-                        class="effectiveness-icon effectiveness-icon-loading"
-                        aria-hidden="true"
-                      />
-                      <ThumbsUp
-                        v-else-if="followUp.effectiveness_is_valid"
-                        class="effectiveness-icon"
-                        aria-hidden="true"
-                      />
-                      <ThumbsDown
-                        v-else
-                        class="effectiveness-icon"
-                        aria-hidden="true"
-                      />
-                    </span>
-                  </button>
-                </template>
-                <div class="effectiveness-card">
-                  <div class="effectiveness-card-title">
-                    {{ getEffectivenessLabel(followUp) }}
-                  </div>
-                  <div
-                    v-if="typeof followUp.effectiveness_score === 'number'"
-                    class="effectiveness-card-score"
-                  >
-                    {{ followUp.effectiveness_score }} / 100
-                  </div>
-                  <div class="effectiveness-card-text">
-                    {{ getEffectivenessTooltip(followUp) }}
-                  </div>
-                </div>
-              </HoverInfo>
               <Tooltip v-if="canProcess(followUp)">
                 <TooltipTrigger as-child>
                   <span class="inline-flex">
@@ -129,7 +78,7 @@
                       :aria-label="`重新整理 ${formatTime(followUp.created_time)} 的${recordLabel}`"
                       @click.stop="handleProcess(followUp)"
                     >
-                      <Loader2 v-if="isRetrying(followUp.id)" class="process-icon effectiveness-icon-loading" />
+                      <Loader2 v-if="isRetrying(followUp.id)" class="process-icon process-icon-loading" />
                       <RefreshCw v-else class="process-icon" />
                     </Button>
                   </span>
@@ -159,7 +108,7 @@
             data-activity-processing-status="pending"
           >
             <Loader2 class="processing-spinner" aria-hidden="true" />
-            <span>AI 正在整理与评分…</span>
+            <span>AI 正在整理摘要…</span>
           </div>
           <div
             v-else-if="isActivityFailed(followUp)"
@@ -167,7 +116,7 @@
             data-activity-processing-status="failed"
           >
             <span class="processing-error">
-              {{ followUp.processing_status === 'FAILED' ? '整理失败，已保留原文' : 'AI 评分失败，可重新整理' }}
+              整理失败，已保留原文
             </span>
             <Button
               v-if="canProcess(followUp)"
@@ -217,10 +166,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { CalendarClock, ChevronDown, ChevronUp, Loader2, RefreshCw, ThumbsDown, ThumbsUp, Trash2, User } from 'lucide-vue-next'
+import { CalendarClock, ChevronDown, ChevronUp, Loader2, RefreshCw, Trash2, User } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { DataViewStatePanel, HoverInfo, type DataViewState } from '@/components/crmwolf'
+import { DataViewStatePanel, type DataViewState } from '@/components/crmwolf'
 import { confirmDialog } from '@/utils/confirmDialog'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import { stripInternalActionIds } from '@/utils/activityMarkdown'
@@ -436,37 +385,6 @@ const hasText = (value: string | null | undefined): value is string => {
   return value !== undefined && value !== null && value.trim() !== ''
 }
 
-const shouldShowEffectiveness = (followUp: FollowUp): boolean => {
-  return followUp.effectiveness_status === 'GENERATING' ||
-    followUp.effectiveness_status === 'COMPLETED'
-}
-
-const getEffectivenessClass = (followUp: FollowUp): string => {
-  if (followUp.effectiveness_status === 'GENERATING') return 'is-loading'
-  return followUp.effectiveness_is_valid === true ? 'is-valid' : 'is-invalid'
-}
-
-const getEffectivenessLabel = (followUp: FollowUp): string => {
-  if (followUp.effectiveness_status === 'GENERATING') return `正在评估${recordLabel}有效性`
-  return followUp.effectiveness_is_valid === true ? `有效${recordLabel}` : `无效${recordLabel}`
-}
-
-const getEffectivenessTooltip = (followUp: FollowUp): string => {
-  if (followUp.effectiveness_status === 'GENERATING') return `正在评估${recordLabel}有效性`
-
-  const scoreText = typeof followUp.effectiveness_score === 'number'
-    ? `${followUp.effectiveness_score} 分`
-    : '未评分'
-
-  if (followUp.effectiveness_is_valid === true) {
-    return `有效${recordLabel}：${scoreText}`
-  }
-
-  return hasText(followUp.effectiveness_reason)
-    ? followUp.effectiveness_reason
-    : `无效${recordLabel}：${scoreText}`
-}
-
 const getCreatorName = (followUp: FollowUp): string => {
   const name = followUp.creator_info?.name
   return hasText(name) ? name : '系统'
@@ -631,77 +549,8 @@ const formatShortDate = (dateStr: string): string => {
   margin-top: -2px;
 }
 
-.effectiveness-indicator {
-  width: var(--touch-target);
-  height: var(--touch-target);
-  min-width: var(--touch-target);
-  min-height: var(--touch-target);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  cursor: help;
-}
-
-.effectiveness-indicator-visual {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.effectiveness-indicator-visual.is-valid {
-  color: color-mix(in srgb, hsl(var(--status-success)) var(--status-fg-mix), hsl(var(--foreground)));
-}
-
-.effectiveness-indicator-visual.is-invalid {
-  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  background: color-mix(in srgb, hsl(var(--status-danger)) var(--status-bg-mix), transparent);
-}
-
-.effectiveness-indicator-visual.is-loading {
-  color: hsl(var(--muted-foreground));
-}
-
-.effectiveness-icon {
-  width: 14px;
-  height: 14px;
-}
-
-.effectiveness-icon-loading {
+.process-icon-loading {
   animation: spin 1s linear infinite;
-}
-
-:global(.effectiveness-hover-card) {
-  width: 280px;
-  padding: $space-2 $space-3;
-}
-
-.effectiveness-card {
-  font-size: var(--font-size-caption);
-  line-height: 18px;
-}
-
-.effectiveness-card-title {
-  color: hsl(var(--foreground));
-  font-weight: 600;
-}
-
-.effectiveness-card-score {
-  margin-top: 2px;
-  color: hsl(var(--muted-foreground));
-  font-variant-numeric: tabular-nums;
-}
-
-.effectiveness-card-text {
-  margin-top: $space-1;
-  color: hsl(var(--muted-foreground));
-  white-space: pre-wrap;
 }
 
 // 署名行直接写全（可换行），不再靠悬浮卡补全

@@ -160,7 +160,10 @@ def resolve_discussion(
     team_id: Annotated[int, Depends(get_current_user_team)],
     current_user: Annotated[User, Depends(get_current_active_user)],
     db: Annotated[Session, Depends(get_db)],
-    mark_read: Annotated[bool, Query(description="解析时自动将当前线程相关提醒标为已读")] = True,
+    mark_read: Annotated[
+        bool,
+        Query(description="解析时是否将提醒标为已处理(默认否, 仅回复或手动已处理扣减)"),
+    ] = False,
 ) -> DiscussionResolveResponse:
     return internal_discussion_service.resolve_discussion(
         db,

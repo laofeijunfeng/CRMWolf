@@ -5,6 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import or_
+
+from app.crud.customer_member import ACCESS_LEVEL_RANK
 from app.crud.customer_timeline import (
     TimelineDiscussionEntityCount,
     TimelineDiscussionScope,
@@ -17,25 +21,40 @@ from app.models.deal_journey import CustomerDealJourney
 from app.models.internal_discussion import InternalDiscussionEntityType
 from app.models.lead import Lead
 from app.models.opportunity import Opportunity
+from app.models.sales_commitment import (
+    FollowUpTask,
+    FollowUpTaskBusinessType,
+    FollowUpTaskStatus,
+)
 from app.models.user import User
 from app.schemas.customer_timeline import (
     CustomerTimelineActivity,
     CustomerTimelineActivityItem,
     CustomerTimelineCounts,
+    CustomerTimelineDerivedTodo,
     CustomerTimelineDiscussionItem,
     CustomerTimelineItem,
     CustomerTimelineJourney,
     CustomerTimelineJourneyEventItem,
     CustomerTimelineJourneyOption,
+    CustomerTimelineMention,
     CustomerTimelineResponse,
+    CustomerTimelineSourceTaskBadge,
     CustomerTimelineStatusBand,
+    CustomerTimelineTodoCompletion,
+    CustomerTimelineTodoCompletionItem,
     CustomerTimelineType,
 )
 from app.services.business_journey_query_service import JOURNEY_TEAM_WIDE_PERMISSIONS
+from app.services.collaboration_note_ai_context import redact_financial_amounts
+from app.services.collaboration_todo_service import can_user_operate_task
 from app.services.customer_activity_brief_summary import display_summary
 from app.services.customer_activity_presenter import customer_activity_response_fields
+from app.services.deal_journey_service import deal_journey_service
+from app.services.entity_access_service import entity_access_service
 from app.services.internal_discussion_service import internal_discussion_service
-from app.utils.time import business_now
+from app.services.write_policy import WRITE_PERMISSIONS
+from app.utils.time import FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE, business_now, calculate_follow_up_task_due_window
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -352,6 +371,99 @@ def build_customer_timeline(
     events = customer_timeline_crud.events_by_ids(
         db, team_id=team_id, ids=[ref.id for ref in refs if ref.kind == "journey_event"]
     )
+    todo_completions = customer_timeline_crud.todo_completions_by_ids(
+        db, team_id=team_id, ids=[ref.id for ref in refs if ref.kind == "todo_completion"]
+    )
+    activity_comments_by_id = internal_discussion_service.serialize_activity_comments(
+        db,
+        team_id=team_id,
+        customer=customer,
+        current_user_id=user_id,
+        activity_ids=list(activities.keys()),
+        members_map=members_map,
+    )
+
+    has_tasks_table = sa_inspect(db.connection()).has_table("crm_follow_up_tasks")
+    derived_todos_by_activity_id: dict[int, list[FollowUpTask]] = {}
+    derived_todos_by_discussion_id: dict[int, list[FollowUpTask]] = {}
+    source_tasks_by_id: dict[int, FollowUpTask] = {}
+    if has_tasks_table:
+        derived_clauses = []
+        if activities:
+            derived_clauses.append(FollowUpTask.source_activity_id.in_(list(activities.keys())))
+        if discussion_rows_by_id:
+            derived_clauses.append(FollowUpTask.source_discussion_id.in_(list(discussion_rows_by_id.keys())))
+        if derived_clauses:
+            derived_rows = (
+                db.query(FollowUpTask)
+                .filter(
+                    FollowUpTask.team_id == team_id,
+                    FollowUpTask.customer_id == customer_id,
+                    or_(*derived_clauses),
+                )
+                .order_by(FollowUpTask.created_time.asc(), FollowUpTask.id.asc())
+                .all()
+            )
+            for task_row in derived_rows:
+                if task_row.source_activity_id is not None:
+                    derived_todos_by_activity_id.setdefault(int(task_row.source_activity_id), []).append(task_row)
+                if task_row.source_discussion_id is not None:
+                    derived_todos_by_discussion_id.setdefault(int(task_row.source_discussion_id), []).append(task_row)
+        source_task_ids = list(
+            dict.fromkeys(
+                int(act.source_task_id) for act in activities.values() if act.source_task_id is not None
+            )
+        )
+        if source_task_ids:
+            for src_task in (
+                db.query(FollowUpTask)
+                .filter(FollowUpTask.team_id == team_id, FollowUpTask.id.in_(source_task_ids))
+                .all()
+            ):
+                source_tasks_by_id[int(src_task.id)] = src_task
+
+    all_derived_tasks = [
+        row
+        for rows in (
+            *derived_todos_by_activity_id.values(),
+            *derived_todos_by_discussion_id.values(),
+        )
+        for row in rows
+    ]
+    tasks_for_entity_projection = list({
+        int(row.id): row for row in (*todo_completions.values(), *all_derived_tasks)
+    }.values())
+    linked_entities_by_todo_id = (
+        entity_access_service.project_linked_entities_for_tasks(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            tasks=tasks_for_entity_projection,
+            customers_by_id={customer_id: customer},
+        )
+        if tasks_for_entity_projection
+        else {}
+    )
+
+    own_act_code, all_act_code = WRITE_PERMISSIONS["customer_activity"]
+    member_entry = members_map.get(user_id)
+    can_create_activity = (
+        all_act_code in permission_codes
+        or (own_act_code in permission_codes and customer.owner_id == uid_str)
+        or (
+            member_entry is not None
+            and ACCESS_LEVEL_RANK.get(str(member_entry.access_level), 0) >= ACCESS_LEVEL_RANK.get("FOLLOW_UP", 2)
+        )
+    )
+    now = business_now()
+    overdue_cutoff = calculate_follow_up_task_due_window(FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE, now=now).ends_at
+
+    mentioned_uid_strs = {
+        str(uid)
+        for act in activities.values()
+        for uid in (act.mentioned_user_ids if isinstance(act.mentioned_user_ids, list) else [])
+        if str(uid).isdigit()
+    }
     serialized_discussions = internal_discussion_service.serialize_timeline_discussion_items(
         db,
         team_id=team_id,
@@ -370,8 +482,77 @@ def build_customer_timeline(
     users = _user_map(
         db,
         {str(value) for row in activities.values() for value in (row.creator_id, row.owner_id) if value}
-        | {str(row.actor_id) for row in events.values() if row.actor_id},
+        | {str(row.actor_id) for row in events.values() if row.actor_id}
+        | {str(row.owner_id) for row in all_derived_tasks if row.owner_id}
+        | {str(value) for row in todo_completions.values() for value in (row.completed_by, row.owner_id) if value}
+        | mentioned_uid_strs,
     )
+
+    def _can_view_raw_todo_note(task_row: FollowUpTask, *, can_view_entity: bool) -> bool:
+        if not can_view_entity:
+            return False
+        biz = task_row.business_type or FollowUpTaskBusinessType.OTHER_COLLABORATION
+        actor_ids = {
+            str(v)
+            for v in (customer.owner_id, task_row.owner_id, task_row.completed_by)
+            if v is not None
+        }
+        if str(task_row.completed_by or "") == uid_str:
+            return True
+        if biz == FollowUpTaskBusinessType.FINANCE_PAYMENT:
+            if "payment:view:all" in permission_codes or "invoice:view:all" in permission_codes:
+                return True
+            return (
+                ("payment:view:own" in permission_codes or "invoice:view:own" in permission_codes)
+                and uid_str in actor_ids
+            )
+        if biz == FollowUpTaskBusinessType.CONTRACT_LEGAL:
+            if "contract:view:all" in permission_codes:
+                return True
+            return "contract:view:own" in permission_codes and uid_str in actor_ids
+        return True
+
+    def _safe_todo_completion_note(task_row: FollowUpTask, *, can_view_entity: bool) -> str | None:
+        raw_note = (task_row.completion_note or "").strip()
+        if not raw_note:
+            return None
+        if _can_view_raw_todo_note(task_row, can_view_entity=can_view_entity):
+            return raw_note
+        return redact_financial_amounts(raw_note)[0]
+
+    def _serialize_derived_todo(task_row: FollowUpTask) -> CustomerTimelineDerivedTodo:
+        biz = task_row.business_type or FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP
+        owner_entry = users.get(str(task_row.owner_id))
+        is_overdue = (
+            task_row.status == FollowUpTaskStatus.OPEN
+            and task_row.due_at is not None
+            and (task_row.due_at < overdue_cutoff or task_row.due_at < now)
+        )
+        return CustomerTimelineDerivedTodo(
+            public_id=str(task_row.public_id),
+            title=str(task_row.title),
+            business_type=biz,
+            business_type_label=FollowUpTaskBusinessType.LABELS.get(biz, "其他协作"),
+            status=str(task_row.status),
+            due_at=task_row.due_at,
+            owner_id=str(task_row.owner_id),
+            owner_name=owner_entry["name"] if owner_entry else None,
+            is_overdue=is_overdue,
+            can_operate=can_user_operate_task(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                task=task_row,
+                permission_codes=permission_codes,
+            ),
+            is_external_business_type=biz in FollowUpTaskBusinessType.EXTERNAL_TYPES,
+            can_create_activity_on_customer=can_create_activity,
+            completion_mode=task_row.completion_mode,
+            completion_note=_safe_todo_completion_note(
+                task_row,
+                can_view_entity=bool((linked_entities_by_todo_id.get(int(task_row.id)) or {}).get("can_view", True)),
+            ),
+        )
     leads = _lead_public_ids(
         db, team_id, {int(row.original_lead_id) for row in activities.values() if row.original_lead_id is not None}
     )
@@ -397,6 +578,29 @@ def build_customer_timeline(
                     leads.get(int(activity.original_lead_id)) if activity.original_lead_id is not None else None
                 ),
             )
+            source_task_row = (
+                source_tasks_by_id.get(int(activity.source_task_id))
+                if activity.source_task_id is not None
+                else None
+            )
+            source_task_badge = None
+            if source_task_row is not None:
+                src_biz = source_task_row.business_type or FollowUpTaskBusinessType.CUSTOMER_FOLLOW_UP
+                source_task_badge = CustomerTimelineSourceTaskBadge(
+                    public_id=str(source_task_row.public_id),
+                    title=str(source_task_row.title),
+                    business_type=src_biz,
+                    business_type_label=FollowUpTaskBusinessType.LABELS.get(src_biz, "其他协作"),
+                )
+            act_mentions: list[CustomerTimelineMention] = []
+            if isinstance(activity.mentioned_user_ids, list):
+                for raw_uid in activity.mentioned_user_ids:
+                    if str(raw_uid).isdigit():
+                        u_info = users.get(str(raw_uid))
+                        if u_info and u_info.get("name"):
+                            act_mentions.append(
+                                CustomerTimelineMention(user_id=int(raw_uid), name=str(u_info["name"]))
+                            )
             items.append(
                 CustomerTimelineActivityItem(
                     id=f"activity:{ref.id}",
@@ -406,6 +610,13 @@ def build_customer_timeline(
                         display_summary=display_summary(
                             activity.brief_summary, activity.summary, activity.source_content
                         ),
+                        comments=activity_comments_by_id.get(int(activity.id), []),
+                        derived_todos=[
+                            _serialize_derived_todo(t)
+                            for t in derived_todos_by_activity_id.get(int(activity.id), [])
+                        ],
+                        source_task=source_task_badge,
+                        mentions=act_mentions,
                     ),
                     journey=_journey_ref(linked) if linked is not None else None,
                 )
@@ -423,6 +634,50 @@ def build_customer_timeline(
                     occurred_at=root.created_time,
                     discussion=disc_item,
                     journey=_journey_ref(disc_journey) if disc_journey is not None else None,
+                    derived_todos=[
+                        _serialize_derived_todo(t)
+                        for t in derived_todos_by_discussion_id.get(int(root.id), [])
+                    ],
+                )
+            )
+            continue
+        if ref.kind == "todo_completion":
+            todo_row = todo_completions.get(ref.id)
+            if todo_row is None or todo_row.completed_at is None:
+                continue
+            linked_meta = linked_entities_by_todo_id.get(int(todo_row.id)) or {}
+            can_view_entity = bool(linked_meta.get("can_view", True))
+            entity_type_label = linked_meta.get("entity_type_label")
+            if can_view_entity:
+                entity_label = linked_meta.get("display_label") or customer.account_name
+            else:
+                entity_label = (
+                    f"{entity_type_label} · {customer.account_name}"
+                    if entity_type_label
+                    else customer.account_name
+                )
+            safe_note = _safe_todo_completion_note(todo_row, can_view_entity=can_view_entity)
+            biz = todo_row.business_type or FollowUpTaskBusinessType.OTHER_COLLABORATION
+            actor_entry = users.get(str(todo_row.completed_by or todo_row.owner_id))
+            linked_j = journeys.get(int(todo_row.deal_journey_id)) if todo_row.deal_journey_id is not None else None
+            items.append(
+                CustomerTimelineTodoCompletionItem(
+                    id=f"todo_completion:{todo_row.public_id}",
+                    occurred_at=todo_row.completed_at,
+                    todo_completion=CustomerTimelineTodoCompletion(
+                        public_id=str(todo_row.public_id),
+                        title=str(todo_row.title),
+                        business_type=biz,
+                        business_type_label=FollowUpTaskBusinessType.LABELS.get(biz, "其他协作"),
+                        completion_note=safe_note,
+                        actor_name=actor_entry["name"] if actor_entry else None,
+                        completed_at=todo_row.completed_at,
+                        linked_entity_type=linked_meta.get("entity_type") or todo_row.linked_entity_type,
+                        linked_entity_type_label=entity_type_label,
+                        linked_entity_label=entity_label,
+                        can_view_linked_entity=can_view_entity,
+                    ),
+                    journey=_journey_ref(linked_j) if linked_j is not None else None,
                 )
             )
             continue
@@ -442,6 +697,12 @@ def build_customer_timeline(
             )
         )
 
+    recommendation = deal_journey_service.recommend_for_customer(
+        db,
+        team_id=team_id,
+        customer_id=customer_id,
+        operator_user_id=uid_str,
+    )
     return CustomerTimelineResponse(
         items=items,
         total=total,
@@ -468,4 +729,11 @@ def build_customer_timeline(
             if status_source is not None
             else None
         ),
+        recommended_journey_public_id=(
+            recommendation.journey.public_id if recommendation.journey is not None else None
+        ),
+        recommended_journey_name=(
+            recommendation.journey.name if recommendation.journey is not None else None
+        ),
+        recommended_journey_reason=recommendation.reason,
     )

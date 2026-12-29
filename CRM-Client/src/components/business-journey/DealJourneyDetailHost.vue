@@ -777,8 +777,6 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :customer-id="customerId"
         :journey-id="journeyId"
         :journey="journey ?? null"
-        :target-tab="targetTab ?? null"
-        :target-discussion-id="targetDiscussionId ?? null"
         :embedded="embedded ?? false"
         :show-breadcrumb="false"
         :hide-footer="hideJourneyFooter"

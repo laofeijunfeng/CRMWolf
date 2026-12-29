@@ -83,6 +83,10 @@ const showPreviewSkeleton = ref<boolean>(false)
 const previewError = ref<string | null>(null)
 const previewData = ref<DashboardQueryResponse | null>(null)
 const highlightedBucketKey = ref<string | null>(null)
+const previewDeprecationNotice = computed<string | null>(() => {
+  const msg = previewData.value?.deprecated_notice ?? previewData.value?.deprecation_notice ?? null
+  return msg !== null && msg.trim() !== '' ? msg : null
+})
 const previewCardRef = ref<HTMLElement | null>(null)
 const swapModalOpen = ref<boolean>(false)
 const saveTemplateOpen = ref<boolean>(false)
@@ -593,8 +597,8 @@ function handleExportSummaryCsv(): void {
                 <EmptyMedia variant="icon">
                   <Inbox aria-hidden="true" />
                 </EmptyMedia>
-                <EmptyTitle>暂无数据</EmptyTitle>
-                <EmptyDescription>当前配置与筛选条件下暂无数据</EmptyDescription>
+                <EmptyTitle>{{ previewDeprecationNotice !== null ? '当前指标已下线' : '暂无数据' }}</EmptyTitle>
+                <EmptyDescription>{{ previewDeprecationNotice ?? '当前配置与筛选条件下暂无数据' }}</EmptyDescription>
               </EmptyHeader>
             </Empty>
 

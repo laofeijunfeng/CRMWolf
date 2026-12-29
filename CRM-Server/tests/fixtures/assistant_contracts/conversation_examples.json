@@ -111,6 +111,20 @@
             "source_content": "今天和杭州云栖科技电话沟通续约",
             "score": 90,
             "score_reason": "内容完整",
+            "deal_journey_public_id": "dj_example_001",
+            "deal_journey_name": "云栖续约",
+            "deal_journey_binding_mode": "auto",
+            "deal_journey_status_label": "自动推荐",
+            "deal_journey_options": [
+              {
+                "value": "journey:dj_example_001",
+                "label": "云栖续约"
+              },
+              {
+                "value": "journey:__CUSTOMER_ONLY__",
+                "label": "不关联旅程（仅客户级）"
+              }
+            ],
             "next_action": "发送续约报价",
             "next_follow_time": "2026-12-15",
             "next_follow_time_text": "下周二",

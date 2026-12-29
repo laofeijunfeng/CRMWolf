@@ -361,9 +361,6 @@ vi.mock('@/components/discussions/DiscussionCreateDialog.vue', () => ({
 vi.mock('@/components/todo/CollaborationTodoCreateDialog.vue', () => ({
   default: defineComponent({ name: 'CollaborationTodoCreateDialog', setup: () => () => null }),
 }))
-vi.mock('@/components/discussions/DiscussionInboxTrigger.vue', () => ({
-  default: defineComponent({ name: 'DiscussionInboxTrigger', setup: () => () => null }),
-}))
 
 const JOURNEY_PUBLIC_ID = 'djy_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const OPPORTUNITY_PUBLIC_ID = 'opp_test_88'
@@ -542,28 +539,14 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).toContain('CRM 升级项目')
     expect(wrapper.text()).toContain('上海测试客户')
   })
-  it('splits into 旅程概览 and 旅程动态 tabs, loads unified long-term note via DEAL_JOURNEY view (Q1=1A), and mounts locked journey timeline', async () => {
+  it('renders pure fulfillment single page with CollaborationNoteCard and zero timeline tabs or panels (CRM-332)', async () => {
     const wrapper = await mountDetail({ targetTab: 'overview' })
 
     expect(collaborationNoteApi.get).toHaveBeenCalledWith({ entityType: 'DEAL_JOURNEY', entityId: JOURNEY_PUBLIC_ID })
-    expect(wrapper.find('[data-testid="journey-tab-overview"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="journey-tab-timeline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="journey-tab-overview"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="journey-tab-timeline"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="journey-timeline-panel"]').exists()).toBe(false)
-
-    await wrapper.get('[data-testid="journey-tab-timeline"]').trigger('click')
-    await flushPromises()
-    const panel = wrapper.get('[data-testid="journey-timeline-panel"]')
-    expect(panel.attributes('data-locked-journey-id')).toBe(JOURNEY_PUBLIC_ID)
-    expect(customerTimelineApi.getJourneyTimeline).toHaveBeenCalledWith(
-      JOURNEY_PUBLIC_ID,
-      expect.objectContaining({ type: 'all', skip: 0 }),
-    )
-  })
-
-  it('auto-switches to 旅程动态 when opened with targetDiscussionId', async () => {
-    const wrapper = await mountDetail({ targetDiscussionId: 'dsc_target_1' })
-    const panel = wrapper.get('[data-testid="journey-timeline-panel"]')
-    expect(panel.attributes('data-target-discussion-id')).toBe('dsc_target_1')
+    expect(customerTimelineApi.getJourneyTimeline).not.toHaveBeenCalled()
   })
 
   it('shows board stage and purchase type in the header and keeps win/lose text out of it', async () => {

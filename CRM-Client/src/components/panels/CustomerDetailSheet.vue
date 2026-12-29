@@ -64,7 +64,6 @@ import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue
 import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import DiscussionCreateDialog from '@/components/discussions/DiscussionCreateDialog.vue'
-import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
 import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
@@ -406,7 +405,7 @@ const loadOpenTodoCount = async (customerPublicId?: string): Promise<void> => {
       owner_scope: 'customer',
       customer_id: targetId,
       status: 'open',
-      task_kind: 'collaboration',
+      task_kind: 'all',
       limit: 1,
     })
     if (reqId !== openTodoCountRequestId) return
@@ -775,9 +774,9 @@ const mobileTodoEntityOptions = computed<TodoEntityOption[]>(() => {
 })
 
 const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
-  { id: 'follow-up', label: '记正式跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
-  { id: 'internal-discussion', label: '发内部讨论', icon: MessagesSquare, featured: true, tone: 'info', visible: !isSourceMode.value && Boolean(customer.value) },
-  { id: 'collaboration-todo', label: '建协作待办', icon: ListChecks, featured: true, tone: 'success', visible: !isSourceMode.value && Boolean(customer.value) },
+  { id: 'follow-up', label: '对外跟进 · 可附带待办', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
+  { id: 'internal-discussion', label: '内部讨论 · 仅内部', icon: MessagesSquare, featured: true, tone: 'neutral', visible: !isSourceMode.value && Boolean(customer.value) },
+  { id: 'collaboration-todo', label: '待办事项 · 可派同事', icon: ListChecks, featured: true, tone: 'success', visible: !isSourceMode.value && Boolean(customer.value) },
   { id: 'opportunity', label: '商机', icon: Briefcase, tone: 'success', visible: canCreateOpportunityForCustomer.value },
   { id: 'contact', label: '联系人', icon: Contact, tone: 'info', visible: canCreateContact.value },
   { id: 'relation', label: '关联客户', icon: Link2, tone: 'neutral', visible: canEditCurrentCustomer.value },
@@ -787,11 +786,23 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
   { id: 'member', label: '团队成员', icon: UserPlus, tone: 'neutral', visible: canAddCustomerMember.value },
 ])
 
+const openMobileTimelineComposer = async (mode: 'activity' | 'discussion' | 'todo'): Promise<void> => {
+  setActivePanel('followup')
+  await nextTick()
+  if (timelinePanelRef.value !== null) {
+    await timelinePanelRef.value.openQuickComposer(mode)
+    return
+  }
+  if (mode === 'activity') handleCreateFollowUp()
+  else if (mode === 'discussion') discussionCreateDialogOpen.value = true
+  else todoCreateDialogOpen.value = true
+}
+
 const handleMobileAddSelect = async (id: string): Promise<void> => {
   switch (id) {
-    case 'follow-up': handleCreateFollowUp(); break
-    case 'internal-discussion': discussionCreateDialogOpen.value = true; break
-    case 'collaboration-todo': todoCreateDialogOpen.value = true; break
+    case 'follow-up': await openMobileTimelineComposer('activity'); break
+    case 'internal-discussion': await openMobileTimelineComposer('discussion'); break
+    case 'collaboration-todo': await openMobileTimelineComposer('todo'); break
     case 'opportunity': handleCreateOpportunity(); break
     case 'contact': handleCreateContact(); break
     case 'relation': handleCreateRelation(); break
@@ -1426,6 +1437,13 @@ const markNavigationTargetPending = (): void => {
   navigationTargetPending = true
 }
 
+const isTimelineTargetNavigation = (): boolean => (
+  props.targetPanel === 'followup'
+  || props.targetPanel === 'collaboration'
+  || (props.targetDiscussionId !== undefined && props.targetDiscussionId !== null && props.targetDiscussionId !== '')
+  || (props.targetActivityId !== undefined && props.targetActivityId !== null)
+)
+
 const applyNavigationTarget = (fromJourneysLoad = false): void => {
   if (isSourceMode.value) {
     activePanel.value = 'customer-info'
@@ -1433,6 +1451,13 @@ const applyNavigationTarget = (fromJourneysLoad = false): void => {
     navigationTargetPending = false
     return
   }
+
+  if (isTimelineTargetNavigation()) {
+    setActivePanel('followup')
+    navigationTargetPending = false
+    return
+  }
+
   const journeyId = resolveTargetJourneyId()
   if (journeyId !== null) {
     handleViewJourney(journeyId)
@@ -1443,12 +1468,6 @@ const applyNavigationTarget = (fromJourneysLoad = false): void => {
   if (props.targetOpportunityId !== undefined && props.targetOpportunityId !== null) {
     activePanel.value = 'journeys'
     if (fromJourneysLoad) navigationTargetPending = false
-    return
-  }
-
-  if (props.targetDiscussionId !== undefined && props.targetDiscussionId !== null && props.targetDiscussionId !== '') {
-    setActivePanel('followup')
-    navigationTargetPending = false
     return
   }
 
@@ -1649,10 +1668,16 @@ watch(() => [props.targetJourneyId, props.targetOpportunityId], (): void => {
 })
 
 watch(() => props.targetPanel, (panel): void => {
+  if (!props.visible || isSourceMode.value || panel === undefined || panel === null) return
+  const resolved = resolveTargetPanel(panel)
+  if (resolved === 'followup') {
+    setActivePanel('followup')
+    return
+  }
   const hasTargetJourney = resolveTargetJourneyId() !== null
   const hasTargetOpportunity = props.targetOpportunityId !== undefined && props.targetOpportunityId !== null
-  if (!props.visible || isSourceMode.value || panel === undefined || panel === null || hasTargetJourney || hasTargetOpportunity) return
-  setActivePanel(resolveTargetPanel(panel))
+  if (hasTargetJourney || hasTargetOpportunity) return
+  setActivePanel(resolved)
 })
 
 watch(() => props.targetActivityId, (activityId): void => {
@@ -1780,11 +1805,8 @@ const customerAnalysisSummary = computed<CustomerAnalysisSummary | null>(() => {
   const isMissingDecisionMaker = contactCount > 0 && !hasDecisionMaker
 
   const touchpointPrimary = daysSince == null ? '从未触达' : `${daysSince} 天未触达`
-  const scorePart = c.avg_activity_score_30d != null
-    ? ` · 均分 ${Number(Number(c.avg_activity_score_30d).toFixed(1))}`
-    : ''
   const overdueFollowupPart = hasOverdueFollowup ? ' · 有逾期跟进' : ''
-  const touchpointSecondary = `近30天 ${c.touchpoint_count_30d ?? 0} 次${scorePart}${overdueFollowupPart}`
+  const touchpointSecondary = `近30天 ${c.touchpoint_count_30d ?? 0} 次${overdueFollowupPart}`
 
   const openOppCount = c.open_opportunity_count ?? 0
   const oppPrimary = openOppCount > 0
@@ -1971,6 +1993,7 @@ interface TimelineReaderExpose {
   deleteReading: () => void
   closeReading: () => void
   refreshTodos: () => Promise<void>
+  openQuickComposer: (mode: 'activity' | 'discussion' | 'todo') => Promise<void>
 }
 const timelinePanelRef = ref<TimelineReaderExpose | null>(null)
 /** 右栏「团队成员」清单里的那个面板实例：入口行的 ＋ 要调它的 openCreate */
@@ -2363,7 +2386,6 @@ const focusAddLabel = computed<string>(() => {
           @back="emit('update:visible', false)"
         >
           <template v-if="customer" #right>
-            <DiscussionInboxTrigger variant="mobile-bar" />
             <Button
               type="button"
               variant="ghost"
@@ -3007,10 +3029,13 @@ const focusAddLabel = computed<string>(() => {
               :customer-name="customer?.account_name ?? ''"
               :current-user-id="String(userStore.userInfo?.id ?? '')"
               :can-create="canCreateActivity"
+              :can-manage-customer-members="canAddCustomerMember"
               :show-quick-input="!isMobile"
               :journeys="journeys"
+              :initial-journey-id="targetJourneyId ?? null"
               :readonly="isSourceMode"
               :target-discussion-id="targetDiscussionId ?? null"
+              :target-activity-id="targetActivityId ?? null"
               :retrying-ids="retryingActivityIds"
               v-bind="elevated ? { elevated: true } : {}"
               @add="handleCreateFollowUp"

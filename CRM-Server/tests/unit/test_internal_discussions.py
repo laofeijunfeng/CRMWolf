@@ -670,7 +670,7 @@ def test_redacted_flow_q3a_zero_leak_revocation_and_reply_sync() -> None:
     entry = inbox.items[0]
     assert entry.access_mode == "redacted"
     assert entry.source_badge == "合同 · 脱敏摘要"
-    assert entry.action_label == "直接回复"
+    assert entry.action_label == "脱敏回复"
     assert entry.open_target is None
     inbox_json = entry.model_dump_json()
     assert "HT-2026-114" not in inbox_json
@@ -704,7 +704,8 @@ def test_redacted_flow_q3a_zero_leak_revocation_and_reply_sync() -> None:
     assert resolved.redacted_thread.customer_name == "华宇智算科技有限公司"
     assert "78 万" not in resolved.model_dump_json()
     assert "HT-2026-114" not in resolved.model_dump_json()
-    assert svc.get_unread_count(db, team_id=1, current_user=w["legal"]).unread_count == 0
+    # CRM-332: opening/resolving a thread NEVER clears @me badge; only replying or clicking 已处理 does
+    assert svc.get_unread_count(db, team_id=1, current_user=w["legal"]).unread_count == 1
 
     # 5. Legal submits redacted reply -> syncs back into original contract discussion stream + notifies sales
     replied = svc.create_redacted_reply(
@@ -715,6 +716,7 @@ def test_redacted_flow_q3a_zero_leak_revocation_and_reply_sync() -> None:
         payload=RedactedReplyCreateRequest(content="建议违约金上限压在 10%，且仅限年度服务费基数。"),
     )
     assert len(replied.thread.replies) == 1
+    assert svc.get_unread_count(db, team_id=1, current_user=w["legal"]).unread_count == 0
 
     contract_list = svc.list_discussions(
         db,
@@ -1115,7 +1117,7 @@ def test_crm330_discussion_routing_to_journey_or_customer_and_contract_only_reda
     fin_inbox = svc.list_inbox(db, team_id=1, current_user=w["finance"], filter_mode="unread")
     assert fin_inbox.items[0].access_mode == "full"
     assert fin_inbox.items[0].open_target is not None
-    assert fin_inbox.items[0].open_target.entity_type == "DEAL_JOURNEY"
+    assert fin_inbox.items[0].open_target.entity_type == "CUSTOMER"
     assert fin_inbox.items[0].open_target.journey_public_id == w["journey"].public_id
 
     fin_resolved = svc.resolve_discussion(
@@ -1123,7 +1125,7 @@ def test_crm330_discussion_routing_to_journey_or_customer_and_contract_only_reda
     )
     assert fin_resolved.access_mode == "full"
     assert fin_resolved.open_target is not None
-    assert fin_resolved.open_target.entity_type == "DEAL_JOURNEY"
+    assert fin_resolved.open_target.entity_type == "CUSTOMER"
     assert fin_resolved.open_target.journey_public_id == w["journey"].public_id
 
     # Contract-only user (can view contract, CANNOT view journey or customer) -> degrades to redacted, ZERO 403!
@@ -1166,7 +1168,7 @@ def test_crm330_discussion_routing_to_journey_or_customer_and_contract_only_reda
         if j.payload_json.get("mode") == "redacted" and contract_only_user.id in j.recipient_user_ids
     ]
     assert len(auth_jobs) == 1
-    assert auth_jobs[0].payload_json.get("destination_label") == "所属旅程动态"
+    assert auth_jobs[0].payload_json.get("destination_label") == "客户动态"
     assert len(redacted_jobs) == 1
 
     # 2. Orphan opportunity (no journey) routes to CUSTOMER timeline for authorized viewer

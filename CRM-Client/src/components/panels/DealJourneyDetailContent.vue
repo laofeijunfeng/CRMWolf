@@ -9,16 +9,15 @@
  * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, MessageSquare, MessagesSquare, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
-import { confirmDelete, confirmDiscardChanges } from '@/utils/confirmDialog'
+import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
 import { getStatusPresentation, type StatusPresentation, type StatusTone } from '@/utils/statusPresentation'
-import { AmountText, ContextTabs, PersonAvatar } from '@/components/crmwolf'
+import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   DetailFieldTable,
   DetailGroup,
@@ -66,19 +65,9 @@ import ContractsPanel from '@/components/panels/ContractsPanel.vue'
 import PaymentsPanel from '@/components/panels/PaymentsPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
-import CustomerTimelinePanel from '@/components/panels/CustomerTimelinePanel.vue'
-import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
-import DiscussionCreateDialog from '@/components/discussions/DiscussionCreateDialog.vue'
-import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
-import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
 import { collaborationNoteApi, type CollaborationNoteResponse } from '@/api/collaborationNote'
-import customerActivityApi from '@/api/customerActivity'
-import type { CustomerTimelineActivity } from '@/api/customerTimeline'
-import { followUpTaskApi } from '@/api/followUpTask'
-import { useCustomerTimeline } from '@/composables/useCustomerTimeline'
-import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import MobileAttributeCard, {
@@ -131,15 +120,12 @@ interface JourneyActiveRecord {
   kind: JourneyRecordKind
   id: number | string
 }
-type JourneyDetailTab = 'overview' | 'timeline'
 
 interface Props {
   elevated?: boolean
   journeyId: string
   customerId: string
   journey?: DealJourney | null
-  targetTab?: JourneyDetailTab | null | undefined
-  targetDiscussionId?: string | null | undefined
   embedded?: boolean
   showBreadcrumb?: boolean
   customerContext?: CustomerContext | null
@@ -159,8 +145,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   journey: null,
-  targetTab: null,
-  targetDiscussionId: null,
   embedded: false,
   showBreadcrumb: true,
   customerContext: null,
@@ -232,55 +216,11 @@ const downloadingInvoiceApplicationId = ref<number | null>(null)
 const isStageComplete = ref(false)
 const stageWinProbability = ref(0)
 const approvedContractStatuses: readonly ContractStatus[] = ['SIGNED']
-const journeyTimeline = useCustomerTimeline()
-const journeyTimelinePanelRef = ref<{ refreshTodos: () => Promise<void> } | null>(null)
-const journeyTimelineLoading = ref(false)
-const journeyTimelineError = ref(false)
-const retryingActivityIds = ref<number[]>([])
-const quickInputDirty = ref(false)
-let journeyTimelineRequestId = 0
-let journeyTodoCountRequestId = 0
-
-const activeTab = ref<JourneyDetailTab>(
-  (props.targetDiscussionId !== null && props.targetDiscussionId !== undefined && props.targetDiscussionId !== '')
-  || props.targetTab === 'timeline'
-    ? 'timeline'
-    : 'overview',
-)
-
-const journeyTodoCounts = ref<{ openCount: number; overdueCount: number }>({ openCount: 0, overdueCount: 0 })
 const dealNote = ref<CollaborationNoteResponse | null>(null)
 const dealNoteLoading = ref(false)
 const dealNoteError = ref<string | null>(null)
 const customerNoteHiddenByPermission = ref(false)
 let dealNoteRequestId = 0
-
-// 移动端 + 菜单弹出的新建弹窗状态
-const followUpDialogOpen = ref(false)
-const discussionCreateDialogOpen = ref(false)
-const todoCreateDialogOpen = ref(false)
-
-const journeyNavTabs = computed(() => [
-  { key: 'overview', label: '旅程概览' },
-  {
-    key: 'timeline',
-    label: '旅程动态',
-    count: journeyTimeline.unfilteredTotal.value,
-    ...(journeyTodoCounts.value.openCount > 0 ? { badge: journeyTodoCounts.value.openCount } : {}),
-  },
-])
-
-async function handleJourneyTabChange(nextTab: string): Promise<void> {
-  const resolved: JourneyDetailTab = nextTab === 'timeline' ? 'timeline' : 'overview'
-  if (resolved === activeTab.value) return
-  if (activeTab.value === 'timeline' && quickInputDirty.value && !(await confirmDiscardChanges('leave'))) return
-  activeTab.value = resolved
-}
-
-async function guardClose(): Promise<boolean> {
-  if (quickInputDirty.value && !(await confirmDiscardChanges('close'))) return false
-  return true
-}
 
 async function loadDealNote(): Promise<void> {
   const jid = props.journeyId
@@ -316,119 +256,6 @@ function syncDealNote(saved: CollaborationNoteResponse): void {
   customerNoteHiddenByPermission.value = false
 }
 
-async function loadJourneyTimeline(mode: 'replace' | 'merge' = 'replace'): Promise<void> {
-  const jid = props.journeyId
-  if (!jid) return
-  const reqId = ++journeyTimelineRequestId
-  journeyTimelineLoading.value = true
-  journeyTimelineError.value = false
-  try {
-    const result = await journeyTimeline.fetchFirstPage({ kind: 'journey', journeyId: jid })
-    if (reqId !== journeyTimelineRequestId) return
-    journeyTimeline.applyFirstPage(result, mode)
-  } catch {
-    if (reqId !== journeyTimelineRequestId) return
-    journeyTimelineError.value = true
-  } finally {
-    if (reqId === journeyTimelineRequestId) {
-      journeyTimelineLoading.value = false
-    }
-  }
-}
-
-async function loadJourneyTodoCounts(): Promise<void> {
-  const jid = props.journeyId
-  if (!jid) {
-    journeyTodoCounts.value = { openCount: 0, overdueCount: 0 }
-    return
-  }
-  const reqId = ++journeyTodoCountRequestId
-  try {
-    const resp = await followUpTaskApi.list({
-      journey_chain_id: jid,
-      status: 'open',
-      task_kind: 'collaboration',
-      limit: 1,
-    })
-    if (reqId !== journeyTodoCountRequestId) return
-    journeyTodoCounts.value = {
-      openCount: resp.total,
-      overdueCount: journeyTodoCounts.value.overdueCount,
-    }
-  } catch {
-    // 静默预取待办角标失败不阻断旅程展示
-  }
-}
-
-
-const lockedJourneyTodoEntity = computed<TodoEntityOption>(() => ({
-  entityType: 'DEAL_JOURNEY',
-  entityId: props.journeyId,
-  label: (journeyDetail.value?.name ?? props.journey?.name) ?? '当前业务旅程',
-  typeLabel: '旅程',
-}))
-
-const journeyStageBadgeLabel = computed(() => {
-  const oppStage = opportunity.value?.stage_name?.trim() ?? ''
-  const boardStage = journeyDetail.value?.current_board_stage_label?.trim() ?? ''
-  const stageName = oppStage !== '' ? oppStage : boardStage
-  if (stageName === '') return ''
-  return isApprovalApproved.value ? `${stageName} ${stageProgressText.value}` : stageName
-})
-
-async function handleTimelineMutated(): Promise<void> {
-  await loadJourneyTimeline('merge')
-  emit('refresh')
-}
-
-async function handleJourneyTodoChanged(): Promise<void> {
-  if (journeyTimelinePanelRef.value !== null) {
-    await journeyTimelinePanelRef.value.refreshTodos()
-  } else {
-    await loadJourneyTodoCounts()
-  }
-  emit('refresh')
-}
-
-async function handleTimelineActivityProcess(activity: CustomerTimelineActivity): Promise<void> {
-  if (retryingActivityIds.value.includes(activity.id)) return
-  retryingActivityIds.value = [...retryingActivityIds.value, activity.id]
-  try {
-    const updated = await customerActivityApi.retryActivityAI(activity.id)
-    journeyTimeline.patchActivity(updated)
-    toast.success('已重新提交 AI 整理')
-    await loadJourneyTimeline('merge')
-  } catch (error: unknown) {
-    handleApiError(error, '重新整理客户活动失败')
-  } finally {
-    retryingActivityIds.value = retryingActivityIds.value.filter((id) => id !== activity.id)
-  }
-}
-
-async function handleTimelineActivityDelete(activity: CustomerTimelineActivity): Promise<void> {
-  try {
-    await customerActivityApi.deleteActivity(activity.id)
-    journeyTimeline.removeActivity(activity.id)
-    toast.success('客户活动已删除')
-    await loadJourneyTimeline('merge')
-    emit('refresh')
-  } catch (error: unknown) {
-    handleApiError(error, '删除客户活动失败')
-  }
-}
-
-async function handleMobileFollowUpSuccess(): Promise<void> {
-  followUpDialogOpen.value = false
-  await loadJourneyTimeline('merge')
-  void loadDealNote()
-  emit('refresh')
-}
-
-async function handleMobileDiscussionCreated(): Promise<void> {
-  await loadJourneyTimeline('merge')
-  void loadDealNote()
-  emit('refresh')
-}
 const winDialogOpen = ref(false)
 const loseDialogOpen = ref(false)
 const paymentPlanDialogOpen = ref(false)
@@ -495,18 +322,6 @@ const resolvedCanEditCustomerBilling = computed(() => {
     isOwner: customerPermissionDetail.value?.owner_id === currentUserId.value,
     memberLevel: currentCustomerPermissionMember.value?.access_level
   })
-})
-const canCreateActivity = computed(() => {
-  if (customerPermissionDetail.value !== null) {
-    return hasCustomerRight('followUp', {
-      hasPermission: permissionStore.hasPermission,
-      isOwner: customerPermissionDetail.value.owner_id === currentUserId.value,
-      memberLevel: resolvedMemberLevel.value ?? undefined,
-    })
-  }
-  return permissionStore.hasAnyPermission(['customer:follow_up:all', 'customer:follow_up:own'])
-    || resolvedMemberLevel.value === 'FOLLOW_UP'
-    || resolvedMemberLevel.value === 'EDIT'
 })
 const canCreateOpportunity = computed(() => permissionStore.hasPermission('opportunity:create'))
 const canEditOpportunity = computed(() => {
@@ -947,9 +762,6 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
   const stageReady = isStageComplete.value
   const contractApproved = stageReady && isRelatedContractApproved.value
   return [
-    { id: 'follow-up', label: '记正式跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
-    { id: 'internal-discussion', label: '发内部讨论', icon: MessagesSquare, featured: true, tone: 'info', visible: Boolean(props.journeyId) },
-    { id: 'collaboration-todo', label: '建协作待办', icon: ListChecks, featured: true, tone: 'success', visible: Boolean(props.journeyId) },
     { id: 'contract', label: '合同', icon: FileText, tone: 'info', visible: stageReady && canViewContracts.value && canCreateRelatedContract.value },
     { id: 'payment-plan', label: '回款计划', icon: Wallet, tone: 'success', visible: contractApproved && canViewPayments.value && canCreatePaymentPlan.value },
     { id: 'invoice', label: '发票申请', icon: ReceiptText, tone: 'warning', visible: contractApproved && canViewInvoices.value && canCreateInvoice.value },
@@ -958,10 +770,7 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
 })
 
 function handleMobileAddSelect(id: string): void {
-  if (id === 'follow-up') followUpDialogOpen.value = true
-  else if (id === 'internal-discussion') discussionCreateDialogOpen.value = true
-  else if (id === 'collaboration-todo') todoCreateDialogOpen.value = true
-  else if (id === 'contract') handleCreateContract()
+  if (id === 'contract') handleCreateContract()
   else if (id === 'payment-plan') handleCreatePaymentPlan()
   else if (id === 'invoice') handleCreateInvoiceApplication()
   else if (id === 'license') handleApplyLicense()
@@ -1621,13 +1430,10 @@ function retryFetchJourneyDetail(): void {
 defineExpose({
   refresh: async (): Promise<boolean> => {
     void loadDealNote()
-    void loadJourneyTimeline('merge')
-    void loadJourneyTodoCounts()
     return fetchJourneyDetail()
   },
   refreshNote: loadDealNote,
   syncDealNote,
-  guardClose,
   canDeleteLicenseApplication,
   /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
   journeyName: displayJourneyName,
@@ -1687,32 +1493,11 @@ watch(() => [props.customerId, props.journeyId] as const, () => {
   deployments.value = []
   stageWinProbability.value = 0
   isStageComplete.value = false
-  activeTab.value = (props.targetDiscussionId !== null && props.targetDiscussionId !== undefined && props.targetDiscussionId !== '')
-    || props.targetTab === 'timeline'
-    ? 'timeline'
-    : 'overview'
-  journeyTimeline.reset()
-  journeyTodoCounts.value = { openCount: 0, overdueCount: 0 }
   fetchJourneyDetail()
   dealNote.value = null
   void loadDealNote()
-  void loadJourneyTimeline('replace')
-  void loadJourneyTodoCounts()
   focusBackButton()
 }, { immediate: true })
-
-watch(
-  () => [props.targetTab, props.targetDiscussionId] as const,
-  ([nextTab, nextDiscussionId]) => {
-    if (nextDiscussionId !== null && nextDiscussionId !== undefined && nextDiscussionId !== '') {
-      activeTab.value = 'timeline'
-      return
-    }
-    if (nextTab === 'timeline' || nextTab === 'overview') {
-      activeTab.value = nextTab
-    }
-  },
-)
 
 watch(approvalPhase, phase => {
   if (phase !== 'approved') {
@@ -1831,7 +1616,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @back="emit('close')"
     >
       <template #right>
-        <DiscussionInboxTrigger variant="mobile-bar" />
         <DetailSheetAddMenu v-if="journeyDetail || opportunity" :items="mobileAddItems" @select="handleMobileAddSelect" />
       </template>
     </MobileDetailBar>
@@ -1872,13 +1656,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(displayJourneyAmount)" />
         </template>
       </DetailHero>
-      <ContextTabs
-        :tabs="journeyNavTabs"
-        :active-tab="activeTab"
-        class="w-full"
-        data-testid="deal-journey-tabs"
-        @update:activeTab="handleJourneyTabChange"
-      />
     </DetailSheetHead>
     <ScrollArea class="flex-1">
       <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
@@ -1969,26 +1746,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </div>
           </section>
 
-          <!-- 移动端 2 段页签（对齐设计稿图 3：旅程概览 / 旅程动态 · N） -->
-          <Tabs
-            v-if="isMobile"
-            :model-value="activeTab"
-            class="mobile-detail-segmented-tabs"
-            data-testid="deal-journey-mobile-tabs"
-            @update:model-value="handleJourneyTabChange(String($event))"
-          >
-            <TabsList class="mobile-detail-segmented" aria-label="业务旅程分区">
-              <TabsTrigger value="overview" class="mobile-detail-segmented__item" data-testid="deal-journey-mobile-tab-overview">
-                <span>旅程概览</span>
-              </TabsTrigger>
-              <TabsTrigger value="timeline" class="mobile-detail-segmented__item" data-testid="deal-journey-mobile-tab-timeline">
-                <span>旅程动态<template v-if="journeyTodoCounts.openCount > 0"> · {{ journeyTodoCounts.openCount }}</template></span>
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          <!-- 页签 1：旅程概览 -->
-          <template v-if="activeTab === 'overview'">
           <!-- 移动端属性卡（桌面由信息条与「基本信息」分组承担） -->
           <MobileAttributeCard
             v-if="isMobile && hasPrimaryOpportunity && opportunity"
@@ -2577,57 +2334,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             />
 
           </div>
-          </template>
-
-          <!-- 页签 2：旅程动态（与客户动态 100% 复用 CustomerTimelinePanel，自动锁定本旅程） -->
-          <template v-else-if="activeTab === 'timeline'">
-            <div
-              v-if="journeyTimelineLoading && journeyTimeline.items.value.length === 0 && !journeyTimelineError"
-              aria-busy="true"
-              aria-live="polite"
-            >
-              <DetailSheetSkeleton :cards="2" />
-            </div>
-            <div
-              v-else-if="journeyTimelineError && journeyTimeline.items.value.length === 0"
-              role="alert"
-              class="flex flex-col items-center justify-center gap-space-3 rounded-lg border border-hairline bg-card p-space-6 text-center shadow-1"
-            >
-              <AlertCircle class="h-7 w-7 text-tone-danger" aria-hidden="true" />
-              <p class="m-0 text-body text-foreground">旅程动态加载失败，请稍后重试</p>
-              <Button type="button" variant="outline" size="sm" @click="loadJourneyTimeline('replace')">
-                <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-                重试
-              </Button>
-            </div>
-            <CustomerTimelinePanel
-              v-else
-              ref="journeyTimelinePanelRef"
-              :timeline="journeyTimeline"
-              :customer-id="customerId"
-              :customer-name="displayCustomerName"
-              :current-user-id="String(userStore.userInfo?.id ?? '')"
-              :can-create="canCreateActivity"
-              :show-quick-input="!isMobile"
-              :locked-journey-id="journeyId"
-              :locked-journey-name="displayJourneyName"
-              :locked-journey-stage-label="journeyStageBadgeLabel"
-              :target-discussion-id="targetDiscussionId ?? null"
-              :retrying-ids="retryingActivityIds"
-              reader="dialog"
-              v-bind="elevated ? { elevated: true } : {}"
-              @add="followUpDialogOpen = true"
-              @created="handleTimelineMutated"
-              @discussion-mutated="handleTimelineMutated"
-              @quick-input-dirty-change="quickInputDirty = $event"
-              @process="handleTimelineActivityProcess"
-              @delete="handleTimelineActivityDelete"
-              @filter-change="loadJourneyTimeline('replace')"
-              @todo-count-change="journeyTodoCounts = $event"
-              @todo-changed="emit('refresh')"
-              @collaborators-granted="emit('refresh')"
-            />
-          </template>
         </template>
       </div>
     </ScrollArea>
@@ -2797,36 +2503,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
       @success="handleLicenseApplicationSuccess"
     />
 
-    <FollowUpFormDialog
-      v-if="customerId"
-      v-bind="elevated ? { elevated: true } : {}"
-      :customer-id="customerId"
-      :deal-journey-public-id="journeyId"
-      :open="followUpDialogOpen"
-      @update:open="followUpDialogOpen = $event"
-      @success="handleMobileFollowUpSuccess"
-    />
-
-    <DiscussionCreateDialog
-      v-if="customerId && journeyId"
-      v-model:open="discussionCreateDialogOpen"
-      :customer-id="customerId"
-      :customer-name="displayCustomerName"
-      :locked-journey-id="journeyId"
-      :locked-journey-name="displayJourneyName"
-      v-bind="elevated ? { elevated: true } : {}"
-      @created="handleMobileDiscussionCreated"
-      @collaborators-granted="emit('refresh')"
-    />
-
-    <CollaborationTodoCreateDialog
-      v-if="journeyId"
-      v-model:open="todoCreateDialogOpen"
-      mode="create"
-      :locked-entity="lockedJourneyTodoEntity"
-      elevated
-      @saved="handleJourneyTodoChanged"
-    />
 
   </div>
 </template>

@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.common import PaginatedResponse
 from app.schemas.opportunity import OpportunityDetailResponse
@@ -38,6 +38,16 @@ class CustomerDealJourneyResponse(BaseModel):
     primary_opportunity: CustomerDealJourneyOpportunitySummary | None
     cumulative_progress_percent: int
 
+
+
+DealJourneyRecommendationReason = Literal["no_active", "single_active", "operator_owned", "most_recent"]
+
+
+class CustomerDealJourneyRecommendationResponse(BaseModel):
+    recommended_journey_public_id: str | None = None
+    recommended_journey_name: str | None = None
+    reason: DealJourneyRecommendationReason
+    active_journeys: list[CustomerDealJourneyResponse] = Field(default_factory=list)
 
 HiddenJourneyMetric = Literal["contract", "payment"]
 

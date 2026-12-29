@@ -17,11 +17,13 @@ from app.core.deps import (
 from app.crud.customer_activity import CustomerActivityJourneyNotFoundError, customer_activity_crud
 from app.crud.sales_commitment import follow_up_task_crud
 from app.models.customer_activity import CustomerActivity
+from app.models.sales_commitment import FollowUpTaskProjectionTrigger
 from app.schemas.customer_activity import (
     CustomerActivityAgentFinalizedCreate,
     CustomerActivityCreate,
     CustomerActivityCreateAndCompleteTrackingRequest,
     CustomerActivityCreateAndCompleteTrackingResponse,
+    CustomerActivityDeleteImpactResponse,
     CustomerActivityResponse,
     MessageResponse,
     kind_infos,
@@ -40,7 +42,6 @@ from app.services.follow_up_task_reconciliation_evaluation_service import (
     FollowUpTaskReconciliationTaskDecision,
 )
 from app.services.follow_up_task_transition_execution_service import (
-    FollowUpTaskTransitionExecutionResult,
     FollowUpTaskTransitionExecutionStatus,
     follow_up_task_transition_execution_service,
 )
@@ -117,8 +118,11 @@ def _build_activity_response(
         original_lead_public_id=original_lead_public_id,
         post_commit=post_commit,
         durable_work=_durable_work_response(write_result),
+        created_todo_public_id=write_result.created_todo_public_id if write_result is not None else None,
+        granted_collaborator_user_ids=(
+            list(write_result.granted_collaborator_user_ids) if write_result is not None else None
+        ),
     )
-
 
 def _durable_work_response(write_result: CustomerActivityWriteResult | None) -> dict[str, Any] | None:
     if write_result is None:
@@ -167,6 +171,10 @@ async def create_activity(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except CustomerActivityJourneyNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     customer_activity_write_service.kick(write_result)
     return _build_activity_response(db, write_result.activity, write_result=write_result)
 
@@ -196,7 +204,11 @@ def create_agent_finalized_activity(
         effectiveness_score=activity.effectiveness_score,
         effectiveness_is_valid=activity.effectiveness_is_valid,
         effectiveness_reason=activity.effectiveness_reason,
-        effectiveness_detail_json=json.dumps(activity.effectiveness_detail_json, ensure_ascii=False),
+        effectiveness_detail_json=(
+            json.dumps(activity.effectiveness_detail_json, ensure_ascii=False)
+            if activity.effectiveness_detail_json
+            else None
+        ),
     )
     try:
         write_result = customer_activity_write_service.create_final_from_agent(
@@ -322,6 +334,31 @@ def get_activities(
     return [_build_activity_response(db, item) for item in activities]
 
 
+
+@router.get(
+    "/{activity_id}/delete-impact",
+    response_model=CustomerActivityDeleteImpactResponse,
+    summary="查询删除客户活动的影响数量(内部评论与衍生待办)",
+)
+def get_activity_delete_impact(
+    activity_id: int,
+    team_id: int = Depends(get_current_user_team),
+    current_user=Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> CustomerActivityDeleteImpactResponse:
+    activity = customer_activity_crud.get_by_id(db, activity_id, team_id)
+    if not activity:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="客户活动不存在")
+    check_customer_view_permission(activity.customer_id, team_id, current_user, db)
+    comment_count, derived_todo_count = customer_activity_crud.get_delete_impact(
+        db, activity_id=activity_id, team_id=team_id
+    )
+    return CustomerActivityDeleteImpactResponse(
+        activity_id=activity_id,
+        comment_count=comment_count,
+        derived_todo_count=derived_todo_count,
+    )
+
 @router.delete(
     "/{activity_id}",
     response_model=MessageResponse,
@@ -352,7 +389,7 @@ def delete_activity(
 @router.post(
     "/{activity_id}/retry-ai",
     response_model=CustomerActivityResponse,
-    summary="重新触发客户活动 AI 整理与评分",
+    summary="重新触发客户活动 AI 整理",
 )
 def retry_activity_ai(
     activity_id: int,

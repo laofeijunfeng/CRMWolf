@@ -166,7 +166,7 @@ def test_create_pending_from_form_enqueues_only_durable_ai_job():
     )
 
     assert result.activity.processing_status == "PENDING"
-    assert result.activity.effectiveness_status == "PENDING"
+    assert result.activity.effectiveness_status is None
     assert result.post_commit_job is None
     assert result.ai_job.job_public_id == "caij_212"
     assert ai_jobs.enqueue_calls == [(212, 1, 1)]
@@ -299,12 +299,12 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
     from sqlalchemy.orm import sessionmaker
 
     from app.core.database import Base
+    from app.models.assistant_follow_up_projection_job import AssistantFollowUpProjectionJob
     from app.models.customer import Customer
     from app.models.customer_activity import CustomerActivity
     from app.models.customer_activity_deletion import CustomerActivityDeletionTombstone
     from app.schemas.customer_activity import CustomerActivityCreate
     from app.services.customer_activity_write_service import CustomerActivitySubmissionConflictError
-    from app.models.assistant_follow_up_projection_job import AssistantFollowUpProjectionJob
 
     @compiles(BigInteger, "sqlite")
     def bigint_as_integer(element, compiler, **kwargs):
@@ -320,7 +320,10 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
         AssistantFollowUpProjectionJob.__table__,
     ])
     monkeypatch.setattr("app.services.deal_journey_service.deal_journey_service.infer_for_customer", lambda *args: None)
-    monkeypatch.setattr("app.services.operation_log_service.operation_log_service.log_customer_activity", lambda **kwargs: None)
+    monkeypatch.setattr(
+        "app.services.operation_log_service.operation_log_service.log_customer_activity",
+        lambda **kwargs: None,
+    )
     monkeypatch.setattr("app.crud.customer_activity._upsert_customer_activity_evidence", lambda *args, **kwargs: None)
     monkeypatch.setattr("app.crud.customer_activity._mark_customer_activity_evidence_deleted", lambda *args: None)
     db = sessionmaker(bind=engine)()
@@ -331,10 +334,11 @@ def test_assistant2_writer_replays_persisted_activity_and_rejects_conflicting_id
         service = CustomerActivityWriteService(ai_job_crud=skip_jobs, post_commit_job_crud=skip_jobs)
         obj_in = CustomerActivityCreate(activity_kind="WECHAT_FOLLOW_UP", source_content="跟进内容",
                                         submission_id="assistant-command-1", submission_fingerprint="a" * 64)
-        write = lambda payload, customer_id=10: service.create_final_from_assistant2(
-            db, obj_in=payload, finalization=_finalization(), customer_id=customer_id,
-            creator_id="1", team_id=1, actor_id="1",
-        )
+        def write(payload, customer_id=10):
+            return service.create_final_from_assistant2(
+                db, obj_in=payload, finalization=_finalization(), customer_id=customer_id,
+                creator_id="1", team_id=1, actor_id="1",
+            )
         created = write(obj_in)
         assert db.query(CustomerActivity).count() == 1
         db.rollback()

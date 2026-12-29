@@ -63,9 +63,9 @@ function handleViewCustomer(customerId: string): void {
     :visible="customerVisible"
     :customer-id="activeSheet.customerId"
     :target-panel="activeSheet.targetPanel ?? null"
+    :target-journey-id="activeSheet.targetJourneyId ?? null"
     :target-activity-id="activeSheet.targetActivityId ?? null"
     :target-discussion-id="activeSheet.targetDiscussionId ?? null"
-    @update:visible="customerVisible = $event"
     @view-customer="handleViewCustomer"
   />
 
@@ -96,8 +96,6 @@ function handleViewCustomer(customerId: string): void {
     :customer-id="activeSheet.customerId"
     :journey-id="activeSheet.journeyId"
     :journey-name="activeSheet.journeyName ?? ''"
-    :target-tab="activeSheet.targetTab ?? null"
-    :target-discussion-id="activeSheet.targetDiscussionId ?? null"
     @update:visible="journeyVisible = $event"
     @view-customer="handleViewCustomer"
   />

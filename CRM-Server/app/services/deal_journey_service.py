@@ -1,7 +1,8 @@
 import json
 import logging
+from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,16 @@ from app.utils.time import business_now
 
 logger = logging.getLogger(__name__)
 JsonObject = dict[str, Any]
+
+DealJourneyRecommendationReason = Literal["no_active", "single_active", "operator_owned", "most_recent"]
+
+
+@dataclass(frozen=True)
+class DealJourneyRecommendation:
+    journey: CustomerDealJourney | None
+    active_journeys: tuple[CustomerDealJourney, ...]
+    reason: DealJourneyRecommendationReason
+
 
 
 class OpportunityDealJourneyConflictError(ValueError):
@@ -321,16 +332,106 @@ class DealJourneyService:
             raise ValueError("商机不存在\uff0c或不属于当前客户")
         return locked
 
-    def infer_for_customer(self, db: Session, customer_id: int, team_id: int) -> CustomerDealJourney | None:
-        db.flush()
-        journeys = db.query(CustomerDealJourney).filter(
+    def recommend_for_customer(
+        self,
+        db: Session,
+        customer_id: int,
+        team_id: int,
+        *,
+        operator_user_id: int | str | None = None,
+        for_update: bool = False,
+    ) -> DealJourneyRecommendation:
+        """Deterministic co-sourced DealJourney recommendation for manual forms and Sales Assistant.
+
+        Active set excludes LOST, COMPLETED, ARCHIVED.
+        - 0 active -> customer-level (None)
+        - 1 active -> preselect it directly
+        - 2+ active -> prioritize operator-owned (coalesce(primary_opportunity.owner_id, customer.owner_id)),
+          then last_event_at DESC NULLS LAST, updated_time DESC NULLS LAST, id DESC.
+        """
+        from app.models.customer import Customer
+        from app.models.opportunity import Opportunity
+
+        query = db.query(CustomerDealJourney).filter(
             CustomerDealJourney.customer_id == customer_id,
             CustomerDealJourney.team_id == team_id,
-            CustomerDealJourney.status.notin_([DealJourneyStatus.LOST, DealJourneyStatus.COMPLETED]),
-        ).limit(2).populate_existing().with_for_update().all()
+            CustomerDealJourney.status.notin_(
+                [DealJourneyStatus.LOST, DealJourneyStatus.COMPLETED, DealJourneyStatus.ARCHIVED]
+            ),
+        )
+        if for_update:
+            query = query.populate_existing().with_for_update()
+        journeys = list(query.all())
+        if not journeys:
+            return DealJourneyRecommendation(journey=None, active_journeys=(), reason="no_active")
         if len(journeys) == 1:
-            return journeys[0]
-        return None
+            return DealJourneyRecommendation(
+                journey=journeys[0],
+                active_journeys=(journeys[0],),
+                reason="single_active",
+            )
+
+        customer_owner_row = (
+            db.query(Customer.owner_id)
+            .filter(Customer.id == customer_id, Customer.team_id == team_id)
+            .first()
+        )
+        customer_owner_id = str(customer_owner_row[0]) if customer_owner_row and customer_owner_row[0] else None
+        opp_ids = [int(j.primary_opportunity_id) for j in journeys if j.primary_opportunity_id is not None]
+        opp_owners: dict[int, str] = {}
+        if opp_ids:
+            for opp_id, owner_id in (
+                db.query(Opportunity.id, Opportunity.owner_id)
+                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(opp_ids))
+                .all()
+            ):
+                if owner_id:
+                    opp_owners[int(opp_id)] = str(owner_id)
+
+        operator_str = str(operator_user_id) if operator_user_id is not None and str(operator_user_id).strip() else None
+        epoch = datetime.min
+
+        def _effective_owner(journey: CustomerDealJourney) -> str | None:
+            if journey.primary_opportunity_id is not None:
+                opp_owner = opp_owners.get(int(journey.primary_opportunity_id))
+                if opp_owner:
+                    return opp_owner
+            return customer_owner_id
+
+        def _sort_key(journey: CustomerDealJourney) -> tuple[int, int, datetime, int, datetime, int]:
+            owner = _effective_owner(journey)
+            is_op_owned = 1 if (operator_str is not None and owner == operator_str) else 0
+            has_last_event = 1 if journey.last_event_at is not None else 0
+            last_event = journey.last_event_at or epoch
+            has_updated = 1 if journey.updated_time is not None else 0
+            updated = journey.updated_time or epoch
+            return (is_op_owned, has_last_event, last_event, has_updated, updated, int(journey.id or 0))
+
+        ranked = sorted(journeys, key=_sort_key, reverse=True)
+        best = ranked[0]
+        best_owned = operator_str is not None and _effective_owner(best) == operator_str
+        reason: DealJourneyRecommendationReason = "operator_owned" if best_owned else "most_recent"
+        return DealJourneyRecommendation(
+            journey=best,
+            active_journeys=tuple(ranked),
+            reason=reason,
+        )
+
+    def infer_for_customer(
+        self,
+        db: Session,
+        customer_id: int,
+        team_id: int,
+        operator_user_id: int | str | None = None,
+    ) -> CustomerDealJourney | None:
+        db.flush()
+        return self.recommend_for_customer(
+            db,
+            customer_id,
+            team_id,
+            operator_user_id=operator_user_id,
+            for_update=True,
+        ).journey
 
     def record_event(
         self,

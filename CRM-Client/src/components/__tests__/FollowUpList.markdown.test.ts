@@ -134,7 +134,7 @@ describe('FollowUpList Markdown & 3-state AI lifecycle', () => {
       },
     })
 
-    expect(wrapper.find('[data-activity-processing-status="pending"]').text()).toContain('AI 正在整理与评分')
+    expect(wrapper.find('[data-activity-processing-status="pending"]').text()).toContain('AI 正在整理摘要')
     const retryBtn = wrapper.find('[data-activity-retry-btn]')
     expect(retryBtn.exists()).toBe(true)
     expect(retryBtn.text()).toContain('重新整理')

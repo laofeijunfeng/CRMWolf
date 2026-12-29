@@ -6,6 +6,7 @@ FOLLOW_UP_TASKS_LIST_EXPORT_CATALOG = ListExportCatalog(
     fields=(
         ListExportField("public_id", "业务 ID", "text"),
         ListExportField("task_kind_label", "任务类型", "text"),
+        ListExportField("business_type_label", "业务类型", "text"),
         ListExportField("source_label", "来源", "text"),
         ListExportField("customer_name", "客户", "text"),
         ListExportField("linked_entity_label", "关联单据", "text"),

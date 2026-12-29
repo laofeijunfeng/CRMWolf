@@ -562,14 +562,14 @@ it('splits a customer month segment from a dated sales follow-up', async () => {
   expect(wrapper.get('[data-activity-time-value]').text()).toBe('2026-11-05（周四）09:00')
   expect(rows['跟进时间']).toBe('2026-11-05（周四）09:00（默认时刻）')
 
-  expect(wrapper.find('[data-activity-score]').exists()).toBe(false)
+  expect(wrapper.find('[data-activity-organizing-basis]').exists()).toBe(false)
   await wrapper.get('[data-activity-basis] button').trigger('click')
   expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
-  expect(wrapper.get('[data-activity-score]').element.closest('[data-activity-basis]')).not.toBeNull()
-  expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('false')
-  await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('true')
-  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
+  expect(wrapper.get('[data-activity-organizing-basis]').element.closest('[data-activity-basis]')).not.toBeNull()
+  expect(wrapper.get('[data-activity-organizing-basis] button').attributes('aria-expanded')).toBe('false')
+  await wrapper.get('[data-activity-organizing-basis] button').trigger('click')
+  expect(wrapper.get('[data-activity-organizing-basis] button').attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('[data-activity-organizing-basis]').text()).toContain('原话：')
 })
 
 it('shows a full month commitment separately from a sales date', async () => {
@@ -611,14 +611,14 @@ it('shows a full month commitment separately from a sales date', async () => {
   expect(wrapper.text()).not.toContain('11月1日')
   expect(wrapper.text()).not.toContain('11月30')
 
-  expect(wrapper.find('[data-activity-score]').exists()).toBe(false)
+  expect(wrapper.find('[data-activity-organizing-basis]').exists()).toBe(false)
   await wrapper.get('[data-activity-basis] button').trigger('click')
   expect(wrapper.get('[data-activity-basis] button').attributes('aria-expanded')).toBe('true')
-  expect(wrapper.get('[data-activity-score]').element.closest('[data-activity-basis]')).not.toBeNull()
-  expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('false')
-  await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-score] button').attributes('aria-expanded')).toBe('true')
-  expect(wrapper.get('[data-activity-score]').text()).toContain('原话：')
+  expect(wrapper.get('[data-activity-organizing-basis]').element.closest('[data-activity-basis]')).not.toBeNull()
+  expect(wrapper.get('[data-activity-organizing-basis] button').attributes('aria-expanded')).toBe('false')
+  await wrapper.get('[data-activity-organizing-basis] button').trigger('click')
+  expect(wrapper.get('[data-activity-organizing-basis] button').attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('[data-activity-organizing-basis]').text()).toContain('原话：')
 })
 
 it('keeps business fields primary and nests legacy background and organizing sources under one reference disclosure', async () => {
@@ -667,21 +667,13 @@ it('keeps business fields primary and nests legacy background and organizing sou
 
   await basisTrigger.trigger('click')
 
-  const organizing = basis.get('[data-activity-score]')
-  expect(organizing.get('button').attributes('aria-expanded')).toBe('false')
+  expect(basis.find('[data-activity-organizing-basis]').exists()).toBe(false)
   expect(basis.text()).toContain('2026-09-23 微信沟通')
   expect(basis.text()).toContain('没有权限查看这部分内容')
-  expect(organizing.get('button').attributes('aria-expanded')).toBe('false')
-
-  await organizing.get('button').trigger('click')
-  expect(organizing.get('button').attributes('aria-expanded')).toBe('true')
-
+  expect(basis.text()).not.toContain('76 / 100')
   expect(wrapper.get('[data-activity-evidence]').text()).toContain('类型依据：从今天微信联系中识别')
-  expect(organizing.text()).not.toContain('从今天微信联系中识别')
-  expect(organizing.text()).toContain('76 / 100')
-  expect(organizing.text()).toContain('主体和下一步都已整理')
   expect(wrapper.get('[data-activity-prop="activity_kind"]').text()).not.toContain('从今天微信联系中识别')
-  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看参考与依据', '内容评分与整理依据', '取消', '确认写入'])
+  expect(wrapper.findAll('button').map(button => button.text())).toEqual(['查看参考与依据', '取消', '确认写入'])
 })
 
 it('opens the existing reference disclosure and focuses the frozen comparison without submitting an action', async () => {
@@ -731,7 +723,7 @@ it('opens the existing reference disclosure and focuses the frozen comparison wi
     expect(basis.get('[data-activity-comparison-current]').text()).toContain('本次客户原话')
     expect(basis.get('[data-activity-opportunity]').text()).toContain('电梯更新 · 方案评审')
     expect(basis.text()).toContain('仅比较可读取的历史')
-    expect(basis.get('[data-activity-score] button').attributes('aria-expanded')).toBe('false')
+    expect(basis.find('[data-activity-organizing-basis]').exists()).toBe(false)
     expect(document.activeElement).toBe(basis.get('[data-activity-history-heading]').element)
     expect(wrapper.findAll('[data-activity-prop] dd').filter(node => node.text() === '客户确认周五评审')).toHaveLength(1)
     expect(wrapper.emitted('submit')).toBeUndefined()
@@ -769,9 +761,9 @@ it('keeps ignored input noise only in nested organizing details and omits it whe
   })
   // 被忽略的原文片段只出现在嵌套的整理依据里。
   await shown.get('[data-activity-basis] button').trigger('click')
-  await shown.get('[data-activity-score] button').trigger('click')
+  await shown.get('[data-activity-organizing-basis] button').trigger('click')
   expect(shown.findAll('[data-activity-ignored-noise]').map(node => node.text())).toEqual(['已忽略 3 处发言时间'])
-  expect(shown.get('[data-activity-ignored-noise]').element.closest('[data-activity-score]')).not.toBeNull()
+  expect(shown.get('[data-activity-ignored-noise]').element.closest('[data-activity-organizing-basis]')).not.toBeNull()
 
   const absent = mount(AgentUIInteractionBlock, { props: { block: confirmation([]) } })
   expect(absent.find('[data-activity-basis]').exists()).toBe(false)
@@ -1111,9 +1103,8 @@ it('shows the chosen kind with its origin and only same-category revisions', asy
 
   expect(wrapper.get('[data-activity-prop="activity_kind"]').text()).not.toContain('你选择：微信跟进')
   expect(wrapper.get('[data-activity-evidence]').text()).toContain('类型依据：你选择：微信跟进')
-  await wrapper.get('[data-activity-basis] button').trigger('click')
-  await wrapper.get('[data-activity-score] button').trigger('click')
-  expect(wrapper.get('[data-activity-score]').text()).not.toContain('你选择：微信跟进')
+  expect(wrapper.find('[data-activity-basis]').exists()).toBe(false)
+  expect(wrapper.find('[data-activity-organizing-basis]').exists()).toBe(false)
 
   await wrapper.findAll('button').find(button => button.text() === '修改活动类型')?.trigger('click')
   expect(wrapper.findAll('button').some(button => button.text() === '收起类型选项')).toBe(true)

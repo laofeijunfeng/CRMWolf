@@ -17,8 +17,10 @@ from app.crud.internal_discussion import internal_discussion_crud
 from app.crud.permission import permission_crud
 from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember
+from app.models.customer_activity import CustomerActivity
 from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.internal_discussion import (
+    DiscussionNotificationSourceKind,
     DiscussionNotificationType,
     InternalDiscussion,
     InternalDiscussionEntityType,
@@ -89,6 +91,7 @@ ENTITY_TYPE_LABELS: dict[str, str] = {
     InternalDiscussionEntityType.OPPORTUNITY: "商机",
     InternalDiscussionEntityType.DEAL_JOURNEY: "业务旅程",
     InternalDiscussionEntityType.CONTRACT: "合同",
+    InternalDiscussionEntityType.CUSTOMER_ACTIVITY: "客户跟进",
 }
 
 _MEMBER_ROLE_LABELS: dict[str, str] = {
@@ -124,7 +127,7 @@ class ResolvedEntityContext:
     short_badge_label: str
     inbox_source_label: str
     feishu_entity_display: str
-
+    activity: CustomerActivity | None = None
 
 @dataclass(frozen=True)
 class TeamUsersContext:
@@ -261,6 +264,31 @@ class InternalDiscussionService:
                 feishu_entity_display=str(journey.name),
             )
 
+        if entity_type == InternalDiscussionEntityType.CUSTOMER_ACTIVITY:
+            activity = self._find_activity(db, team_id, ident)
+            if activity is None or activity.customer_id is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="客户活动不存在")
+            customer = self._require_customer_by_id(db, team_id, int(activity.customer_id))
+            journey_id = int(activity.deal_journey_id) if activity.deal_journey_id is not None else None
+            journey = self._find_journey_by_id(db, team_id, journey_id) if journey_id else None
+            raw_title = activity.title or activity.brief_summary or activity.source_content or "客户跟进"
+            title_text = raw_title.strip()[:60]
+            return ResolvedEntityContext(
+                entity_type="CUSTOMER_ACTIVITY",
+                entity_numeric_id=int(activity.id),
+                entity_public_id=str(activity.id),
+                customer=customer,
+                opportunity=None,
+                journey=journey,
+                contract=None,
+                deal_journey_id=journey_id,
+                display_title=title_text,
+                short_badge_label="客户跟进",
+                inbox_source_label=f"跟进评论 · {customer.account_name}",
+                feishu_entity_display=f"{customer.account_name} · {title_text}",
+                activity=activity,
+            )
+
         # CONTRACT
         contract = self._find_contract(db, team_id, ident)
         if contract is None:
@@ -301,6 +329,18 @@ class InternalDiscussionService:
             feishu_entity_display=f"{contract.contract_name} ({contract.contract_number})",
         )
 
+    def _find_activity(self, db: Session, team_id: int, ident: str) -> CustomerActivity | None:
+        cleaned = ident.removeprefix("act_")
+        if not cleaned.isdigit():
+            return None
+        return (
+            db.query(CustomerActivity)
+            .filter(
+                CustomerActivity.team_id == team_id,
+                CustomerActivity.id == int(cleaned),
+            )
+            .first()
+        )
     def _find_customer(self, db: Session, team_id: int, ident: str) -> Customer | None:
         if ident.isdigit():
             row = (
@@ -443,7 +483,10 @@ class InternalDiscussionService:
         return frozenset(p.code for p in permission_crud.get_user_permissions(db, user_id, team_id))
     @staticmethod
     def _has_team_wide_access(entity_type: str, permission_codes: frozenset[str]) -> bool:
-        if entity_type == InternalDiscussionEntityType.CUSTOMER:
+        if entity_type in {
+            InternalDiscussionEntityType.CUSTOMER,
+            InternalDiscussionEntityType.CUSTOMER_ACTIVITY,
+        }:
             return "customer:view:all" in permission_codes
         if entity_type == InternalDiscussionEntityType.OPPORTUNITY:
             return "opportunity:view:all" in permission_codes
@@ -452,7 +495,6 @@ class InternalDiscussionService:
         if entity_type == InternalDiscussionEntityType.CONTRACT:
             return "contract:view:all" in permission_codes
         return False
-
     @staticmethod
     def _can_view_resolved_entity(
         ctx: ResolvedEntityContext,
@@ -463,11 +505,13 @@ class InternalDiscussionService:
         uid_str = str(user_id)
         is_collab = user_id in active_collaborator_ids
 
-        if ctx.entity_type == InternalDiscussionEntityType.CUSTOMER:
+        if ctx.entity_type in {
+            InternalDiscussionEntityType.CUSTOMER,
+            InternalDiscussionEntityType.CUSTOMER_ACTIVITY,
+        }:
             if "customer:view:all" in permission_codes or is_collab:
                 return True
             return "customer:view:own" in permission_codes and ctx.customer.owner_id == uid_str
-
         if ctx.entity_type == InternalDiscussionEntityType.OPPORTUNITY:
             if "opportunity:view:all" in permission_codes or is_collab:
                 return True
@@ -560,39 +604,22 @@ class InternalDiscussionService:
         user_id: int,
         permission_codes: frozenset[str],
         is_collab: bool,
+        activity_id: int | None = None,
     ) -> tuple[bool, DiscussionOpenTarget | None, str]:
-        active_journey = journey if (journey is not None and journey.status != DealJourneyStatus.ARCHIVED) else None
-        if active_journey is not None:
-            if not cls._can_view_journey(
-                active_journey,
-                customer,
-                journey_primary_opp,
-                user_id,
-                permission_codes,
-                is_collab,
-            ):
-                return False, None, ""
-            return (
-                True,
-                DiscussionOpenTarget(
-                    entity_type="DEAL_JOURNEY",
-                    customer_public_id=str(customer.public_id),
-                    opportunity_public_id=str(opportunity.public_id) if opportunity is not None else None,
-                    journey_public_id=str(active_journey.public_id),
-                    contract_id=int(contract.id) if contract is not None else None,
-                ),
-                "所属旅程动态",
-            )
+        """CRM-332: Every authorized discussion/mention lands in Customer Detail -> 客户动态."""
+        del journey_primary_opp
         if not cls._can_view_customer(customer, user_id, permission_codes, is_collab):
             return False, None, ""
+        active_journey = journey if (journey is not None and journey.status != DealJourneyStatus.ARCHIVED) else None
         return (
             True,
             DiscussionOpenTarget(
                 entity_type="CUSTOMER",
                 customer_public_id=str(customer.public_id),
                 opportunity_public_id=str(opportunity.public_id) if opportunity is not None else None,
-                journey_public_id=None,
+                journey_public_id=str(active_journey.public_id) if active_journey is not None else None,
                 contract_id=int(contract.id) if contract is not None else None,
+                activity_id=activity_id,
             ),
             "客户动态",
         )
@@ -639,6 +666,7 @@ class InternalDiscussionService:
             user_id=user_id,
             permission_codes=permission_codes,
             is_collab=user_id in active_collaborator_ids,
+            activity_id=int(ctx.activity.id) if ctx.activity is not None else None,
         )
         return can_view_source, can_open_dest, open_target, dest_label
     def _author_role_label(
@@ -1167,6 +1195,8 @@ class InternalDiscussionService:
                 members_map[target_uid] = member
                 granted_ids.append(target_uid)
 
+        is_activity_comment = ctx.entity_type == InternalDiscussionEntityType.CUSTOMER_ACTIVITY
+        source_activity_id = ctx.entity_numeric_id if is_activity_comment else None
         disc = internal_discussion_crud.create(
             db,
             team_id=team_id,
@@ -1174,19 +1204,30 @@ class InternalDiscussionService:
             deal_journey_id=ctx.deal_journey_id,
             entity_type=ctx.entity_type,
             entity_id=ctx.entity_numeric_id,
-            parent_id=int(parent.id) if parent is not None else None,
+            source_activity_id=source_activity_id,
+            parent_id=None if is_activity_comment else (int(parent.id) if parent is not None else None),
             author_id=int(current_user.id),
             content=payload.content,
             mentioned_user_ids=mentioned_ids,
         )
-        root_id = int(parent.id) if parent is not None else int(disc.id)
+        root_id = int(disc.id) if is_activity_comment else (int(parent.id) if parent is not None else int(disc.id))
 
         recipient_types = self._compute_recipient_types(
             current_user_id=int(current_user.id),
             mentioned_ids=mentioned_ids,
-            parent=parent,
+            parent=None if is_activity_comment else parent,
             active_team_user_ids=team_ctx.active_user_ids,
         )
+        if is_activity_comment and ctx.activity is not None:
+            # Also notify the formal activity creator when a teammate comments on their follow-up.
+            act_creator_uid = int(ctx.activity.creator_id) if str(ctx.activity.creator_id).isdigit() else 0
+            if (
+                act_creator_uid > 0
+                and act_creator_uid != int(current_user.id)
+                and act_creator_uid in team_ctx.active_user_ids
+                and act_creator_uid not in recipient_types
+            ):
+                recipient_types[act_creator_uid] = DiscussionNotificationType.REPLY
         if recipient_types:
             internal_discussion_crud.create_notifications(
                 db,
@@ -1195,8 +1236,28 @@ class InternalDiscussionService:
                 root_discussion_id=root_id,
                 actor_user_id=int(current_user.id),
                 recipient_types=recipient_types,
+                source_kind=(
+                    DiscussionNotificationSourceKind.ACTIVITY_COMMENT
+                    if is_activity_comment
+                    else DiscussionNotificationSourceKind.DISCUSSION
+                ),
+                source_activity_id=source_activity_id,
             )
-
+        # Auto-clear the replying user's own unhandled @me notifications on this thread / activity.
+        if is_activity_comment and source_activity_id is not None:
+            internal_discussion_crud.mark_activity_notifications_read(
+                db,
+                team_id=team_id,
+                recipient_user_id=int(current_user.id),
+                source_activity_id=source_activity_id,
+            )
+        elif parent is not None:
+            internal_discussion_crud.mark_thread_notifications_read(
+                db,
+                team_id=team_id,
+                recipient_user_id=int(current_user.id),
+                root_discussion_id=int(parent.id),
+            )
         job_requests = self._enqueue_feishu_notifications(
             db,
             team_id=team_id,
@@ -1352,25 +1413,52 @@ class InternalDiscussionService:
         if not rows:
             return DiscussionInboxListResponse(unread_count=unread_count, total_count=total, items=[])
 
-        disc_ids = {int(n.discussion_id) for n in rows} | {int(n.root_discussion_id) for n in rows}
+        disc_ids = {int(n.discussion_id) for n in rows if n.discussion_id is not None} | {
+            int(n.root_discussion_id) for n in rows if n.root_discussion_id is not None
+        }
         discussions = (
             db.query(InternalDiscussion)
             .filter(InternalDiscussion.team_id == team_id, InternalDiscussion.id.in_(list(disc_ids)))
             .all()
+            if disc_ids
+            else []
         )
         disc_by_id = {int(d.id): d for d in discussions}
 
-        customer_ids = {int(d.customer_id) for d in discussions}
-        customers_by_id = {
-            int(c.id): c
-            for c in db.query(Customer).filter(Customer.team_id == team_id, Customer.id.in_(list(customer_ids))).all()
+        activity_ids = {int(n.source_activity_id) for n in rows if n.source_activity_id is not None} | {
+            int(d.source_activity_id) for d in discussions if d.source_activity_id is not None
         }
-        opp_ids = {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.OPPORTUNITY}
-        journey_ids = {
-            int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.DEAL_JOURNEY
-        }
-        contract_ids = {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.CONTRACT}
+        activities_by_id = (
+            {
+                int(a.id): a
+                for a in db.query(CustomerActivity)
+                .filter(CustomerActivity.team_id == team_id, CustomerActivity.id.in_(list(activity_ids)))
+                .all()
+            }
+            if activity_ids
+            else {}
+        )
 
+        customer_ids = {int(d.customer_id) for d in discussions} | {
+            int(a.customer_id) for a in activities_by_id.values() if a.customer_id is not None
+        }
+        customers_by_id = (
+            {
+                int(c.id): c
+                for c in db.query(Customer)
+                .filter(Customer.team_id == team_id, Customer.id.in_(list(customer_ids)))
+                .all()
+            }
+            if customer_ids
+            else {}
+        )
+        opp_ids = {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.OPPORTUNITY}
+        journey_ids = (
+            {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.DEAL_JOURNEY}
+            | {int(d.deal_journey_id) for d in discussions if d.deal_journey_id is not None}
+            | {int(a.deal_journey_id) for a in activities_by_id.values() if a.deal_journey_id is not None}
+        )
+        contract_ids = {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.CONTRACT}
         contracts_by_id = (
             {
                 int(c.id): c
@@ -1443,8 +1531,80 @@ class InternalDiscussionService:
         current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
         team_ctx = self._load_team_users_context(db, team_id)
 
+        from app.services.collaboration_note_ai_context import redact_financial_amounts
+
         items: list[DiscussionInboxItem] = []
         for notif in rows:
+            source_kind = cast(
+                "Literal['DISCUSSION', 'ACTIVITY_COMMENT', 'ACTIVITY_MENTION']",
+                notif.source_kind or DiscussionNotificationSourceKind.DISCUSSION,
+            )
+            if notif.discussion_id is None and notif.source_activity_id is not None:
+                activity = activities_by_id.get(int(notif.source_activity_id))
+                if activity is None or activity.customer_id is None:
+                    continue
+                customer = customers_by_id.get(int(activity.customer_id))
+                if customer is None:
+                    continue
+                is_collab = int(customer.id) in active_collab_customer_ids
+                can_view_cust = self._can_view_customer(customer, int(current_user.id), current_perms, is_collab)
+                journey = (
+                    journeys_by_id.get(int(activity.deal_journey_id))
+                    if activity.deal_journey_id is not None
+                    else None
+                )
+                active_journey = (
+                    journey if (journey is not None and journey.status != DealJourneyStatus.ARCHIVED) else None
+                )
+                open_target = (
+                    DiscussionOpenTarget(
+                        entity_type="CUSTOMER",
+                        customer_public_id=str(customer.public_id),
+                        journey_public_id=str(active_journey.public_id) if active_journey is not None else None,
+                        activity_id=int(activity.id),
+                    )
+                    if can_view_cust
+                    else None
+                )
+                actor_summary = self._build_user_summary(
+                    int(notif.actor_user_id),
+                    team_ctx.users_by_id,
+                    customer.owner_id,
+                    {},
+                    team_ctx.role_names_by_user,
+                    redacted=not can_view_cust,
+                )
+                raw_text = (activity.brief_summary or activity.summary or activity.source_content or "").strip()
+                safe_text = raw_text if can_view_cust else redact_financial_amounts(raw_text)[0]
+                synth_id = f"act_{int(activity.id)}"
+                items.append(
+                    DiscussionInboxItem(
+                        notification_public_id=str(notif.public_id),
+                        discussion_public_id=synth_id,
+                        root_discussion_public_id=synth_id,
+                        source_kind=DiscussionNotificationSourceKind.ACTIVITY_MENTION,
+                        source_activity_id=int(activity.id),
+                        notification_type=cast("DiscussionNotificationTypeLiteral", notif.notification_type),
+                        access_mode="full" if can_view_cust else "redacted",
+                        actor=actor_summary,
+                        content_preview=_truncate_excerpt(safe_text, 180),
+                        is_deleted=False,
+                        customer_name=customer.account_name,
+                        entity_type="CUSTOMER_ACTIVITY",
+                        entity_type_label=ENTITY_TYPE_LABELS["CUSTOMER_ACTIVITY"],
+                        source_badge=(
+                            f"正式跟进 · {customer.account_name}" if can_view_cust else "客户跟进 · 脱敏摘要"
+                        ),
+                        action_label="去回复" if can_view_cust else "脱敏回复",
+                        is_read=bool(notif.is_read),
+                        created_time=notif.created_time,
+                        open_target=open_target,
+                    )
+                )
+                continue
+
+            if notif.discussion_id is None or notif.root_discussion_id is None:
+                continue
             disc = disc_by_id.get(int(notif.discussion_id))
             root = disc_by_id.get(int(notif.root_discussion_id))
             if disc is None or root is None:
@@ -1466,6 +1626,7 @@ class InternalDiscussionService:
                 user_id=int(current_user.id),
                 permission_codes=current_perms,
                 active_collab_customer_ids=active_collab_customer_ids,
+                activities_by_id=activities_by_id,
             )
 
             actor_summary = self._build_user_summary(
@@ -1486,6 +1647,10 @@ class InternalDiscussionService:
                         notification_public_id=str(notif.public_id),
                         discussion_public_id=str(disc.public_id),
                         root_discussion_public_id=str(root.public_id),
+                        source_kind=source_kind,
+                        source_activity_id=(
+                            int(disc.source_activity_id) if disc.source_activity_id is not None else None
+                        ),
                         notification_type=notif_type,
                         access_mode="full",
                         actor=actor_summary,
@@ -1495,7 +1660,7 @@ class InternalDiscussionService:
                         entity_type=entity_type,
                         entity_type_label=entity_type_label,
                         source_badge=full_source_badge,
-                        action_label="原地打开",
+                        action_label="去回复",
                         is_read=bool(notif.is_read),
                         created_time=notif.created_time,
                         open_target=open_target,
@@ -1508,6 +1673,10 @@ class InternalDiscussionService:
                         notification_public_id=str(notif.public_id),
                         discussion_public_id=str(disc.public_id),
                         root_discussion_public_id=str(root.public_id),
+                        source_kind=source_kind,
+                        source_activity_id=(
+                            int(disc.source_activity_id) if disc.source_activity_id is not None else None
+                        ),
                         notification_type=notif_type,
                         access_mode="redacted",
                         actor=actor_summary,
@@ -1517,13 +1686,12 @@ class InternalDiscussionService:
                         entity_type=entity_type,
                         entity_type_label=entity_type_label,
                         source_badge=f"{entity_type_label} · 脱敏摘要",
-                        action_label="直接回复",
+                        action_label="脱敏回复",
                         is_read=bool(notif.is_read),
                         created_time=notif.created_time,
                         open_target=None,
                     )
                 )
-
         return DiscussionInboxListResponse(
             unread_count=unread_count,
             total_count=total,
@@ -1575,8 +1743,16 @@ class InternalDiscussionService:
         team_id: int,
         current_user: User,
         public_id: str,
-        mark_read: bool = True,
+        mark_read: bool = False,
     ) -> DiscussionResolveResponse:
+        if public_id.startswith("act_"):
+            return self._resolve_activity_mention(
+                db,
+                team_id=team_id,
+                current_user=current_user,
+                public_id=public_id,
+                mark_read=mark_read,
+            )
         disc = internal_discussion_crud.get_by_public_id(db, team_id, public_id)
         if disc is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="该讨论不存在或已被删除")
@@ -1641,6 +1817,30 @@ class InternalDiscussionService:
             db.commit()
 
         team_ctx = self._load_team_users_context(db, team_id)
+        if (
+            root.entity_type == InternalDiscussionEntityType.CUSTOMER_ACTIVITY
+            and root.source_activity_id is not None
+            and ctx.activity is not None
+        ):
+            synth_id = f"act_{int(ctx.activity.id)}"
+            redacted_thread = self._build_redacted_activity_thread(
+                db,
+                team_id=team_id,
+                ctx=ctx,
+                current_user_id=int(current_user.id),
+                team_ctx=team_ctx,
+                target_public_id=str(disc.public_id),
+            )
+            return DiscussionResolveResponse(
+                access_mode="redacted",
+                discussion_public_id=str(disc.public_id),
+                root_discussion_public_id=synth_id,
+                customer_name=ctx.customer.account_name,
+                entity_type="CUSTOMER_ACTIVITY",
+                entity_type_label=ENTITY_TYPE_LABELS["CUSTOMER_ACTIVITY"],
+                open_target=None,
+                redacted_thread=redacted_thread,
+            )
         redacted_thread = self._build_redacted_thread(
             db,
             team_id=team_id,
@@ -1670,6 +1870,14 @@ class InternalDiscussionService:
         public_id: str,
         payload: RedactedReplyCreateRequest,
     ) -> RedactedReplyCreateResponse:
+        if public_id.startswith("act_"):
+            return self._create_redacted_activity_comment(
+                db,
+                team_id=team_id,
+                current_user=current_user,
+                public_id=public_id,
+                payload=payload,
+            )
         disc = internal_discussion_crud.get_by_public_id(db, team_id, public_id)
         if disc is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="该讨论不存在或已被删除")
@@ -1682,7 +1890,17 @@ class InternalDiscussionService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="该讨论不存在或已被删除")
         if root.deleted_at is not None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="主讨论已删除，无法继续回复")
-
+        if (
+            root.entity_type == InternalDiscussionEntityType.CUSTOMER_ACTIVITY
+            and root.source_activity_id is not None
+        ):
+            return self._create_redacted_activity_comment(
+                db,
+                team_id=team_id,
+                current_user=current_user,
+                public_id=f"act_{int(root.source_activity_id)}",
+                payload=payload,
+            )
         ctx = self._resolve_entity(db, team_id, root.entity_type, root.entity_id)
         current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
         members_map = self._active_customer_members_map(db, team_id, int(ctx.customer.id))
@@ -1771,6 +1989,13 @@ class InternalDiscussionService:
             recipient_user_id=int(current_user.id),
             root_discussion_id=int(root.id),
         )
+        if root.source_activity_id is not None:
+            internal_discussion_crud.mark_activity_notifications_read(
+                db,
+                team_id=team_id,
+                recipient_user_id=int(current_user.id),
+                source_activity_id=int(root.source_activity_id),
+            )
         db.commit()
         db.refresh(reply)
         self._kick_jobs(job_requests)
@@ -1950,6 +2175,7 @@ class InternalDiscussionService:
             entity_id=entity_public_id,
             customer_public_id=customer_public_id,
             deal_journey_public_id=deal_journey_public_id,
+            source_activity_id=int(row.source_activity_id) if row.source_activity_id is not None else None,
             source_badge=source_badge,
             author=self._build_user_summary(
                 int(row.author_id),
@@ -2237,15 +2463,26 @@ class InternalDiscussionService:
         user_id: int,
         permission_codes: frozenset[str],
         active_collab_customer_ids: set[int],
+        activities_by_id: dict[int, CustomerActivity] | None = None,
     ) -> tuple[bool, DiscussionOpenTarget | None, str]:
         is_collab = int(customer.id) in active_collab_customer_ids
         uid_str = str(user_id)
         journey: CustomerDealJourney | None = None
         opp: Opportunity | None = None
         contract: Contract | None = None
+        activity_id_ref: int | None = None
         full_source_badge = ""
 
-        if entity_type == InternalDiscussionEntityType.CUSTOMER:
+        if entity_type == InternalDiscussionEntityType.CUSTOMER_ACTIVITY:
+            can_view_source = self._can_view_customer(customer, user_id, permission_codes, is_collab)
+            if not can_view_source:
+                return False, None, ""
+            act = (activities_by_id or {}).get(entity_id)
+            activity_id_ref = entity_id
+            if act is not None and act.deal_journey_id is not None:
+                journey = journeys_by_id.get(int(act.deal_journey_id))
+            full_source_badge = f"跟进评论 · {customer.account_name}"
+        elif entity_type == InternalDiscussionEntityType.CUSTOMER:
             can_view_source = self._can_view_customer(customer, user_id, permission_codes, is_collab)
             if not can_view_source:
                 return False, None, ""
@@ -2326,9 +2563,310 @@ class InternalDiscussionService:
             user_id=user_id,
             permission_codes=permission_codes,
             is_collab=is_collab,
+            activity_id=activity_id_ref,
         )
         if not can_open_dest or open_target is None:
             return False, None, ""
         return True, open_target, full_source_badge
 
+    def _resolve_activity_mention(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        current_user: User,
+        public_id: str,
+        mark_read: bool,
+    ) -> DiscussionResolveResponse:
+        ctx = self._resolve_entity(db, team_id, InternalDiscussionEntityType.CUSTOMER_ACTIVITY, public_id)
+        assert ctx.activity is not None
+        current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
+        members_map = self._active_customer_members_map(db, team_id, int(ctx.customer.id))
+        can_view_source, can_open_full, open_target, _ = self._resolve_open_target_for_context(
+            ctx,
+            journey_primary_opp=None,
+            user_id=int(current_user.id),
+            permission_codes=current_perms,
+            active_collaborator_ids=set(members_map),
+        )
+        synth_id = f"act_{int(ctx.activity.id)}"
+        if can_open_full and open_target is not None:
+            if mark_read:
+                internal_discussion_crud.mark_activity_notifications_read(
+                    db,
+                    team_id=team_id,
+                    recipient_user_id=int(current_user.id),
+                    source_activity_id=int(ctx.activity.id),
+                )
+                db.commit()
+            return DiscussionResolveResponse(
+                access_mode="full",
+                discussion_public_id=synth_id,
+                root_discussion_public_id=synth_id,
+                customer_name=ctx.customer.account_name,
+                entity_type="CUSTOMER_ACTIVITY",
+                entity_type_label=ENTITY_TYPE_LABELS["CUSTOMER_ACTIVITY"],
+                open_target=open_target,
+                redacted_thread=None,
+            )
+        if not can_view_source and not internal_discussion_crud.user_has_activity_entitlement(
+            db,
+            team_id=team_id,
+            source_activity_id=int(ctx.activity.id),
+            user_id=int(current_user.id),
+        ):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="没有查看该动态提醒的权限")
+        if mark_read:
+            internal_discussion_crud.mark_activity_notifications_read(
+                db,
+                team_id=team_id,
+                recipient_user_id=int(current_user.id),
+                source_activity_id=int(ctx.activity.id),
+            )
+            db.commit()
+        team_ctx = self._load_team_users_context(db, team_id)
+        redacted_thread = self._build_redacted_activity_thread(
+            db,
+            team_id=team_id,
+            ctx=ctx,
+            current_user_id=int(current_user.id),
+            team_ctx=team_ctx,
+        )
+        return DiscussionResolveResponse(
+            access_mode="redacted",
+            discussion_public_id=synth_id,
+            root_discussion_public_id=synth_id,
+            customer_name=ctx.customer.account_name,
+            entity_type="CUSTOMER_ACTIVITY",
+            entity_type_label=ENTITY_TYPE_LABELS["CUSTOMER_ACTIVITY"],
+            open_target=None,
+            redacted_thread=redacted_thread,
+        )
+
+    def _build_redacted_activity_thread(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        ctx: ResolvedEntityContext,
+        current_user_id: int,
+        team_ctx: TeamUsersContext,
+        target_public_id: str | None = None,
+    ) -> RedactedDiscussionThreadResponse:
+        from app.services.collaboration_note_ai_context import redact_financial_amounts
+
+        assert ctx.activity is not None
+        synth_id = f"act_{int(ctx.activity.id)}"
+        creator_uid = int(ctx.activity.creator_id) if str(ctx.activity.creator_id).isdigit() else 0
+        raw_text = (ctx.activity.summary or ctx.activity.source_content or "").strip()
+        safe_text, _ = redact_financial_amounts(raw_text)
+        root_entry = RedactedDiscussionEntry(
+            public_id=synth_id,
+            parent_public_id=None,
+            author=self._build_user_summary(
+                creator_uid,
+                team_ctx.users_by_id,
+                None,
+                {},
+                team_ctx.role_names_by_user,
+                redacted=True,
+            ),
+            content=_truncate_excerpt(safe_text, 400),
+            mentions=self._build_mentions(list(ctx.activity.mentioned_user_ids or []), team_ctx.users_by_id),
+            is_deleted=False,
+            is_edited=False,
+            can_edit=False,
+            can_delete=False,
+            created_time=ctx.activity.occurred_at or ctx.activity.created_time,
+            edited_at=None,
+        )
+        comments = internal_discussion_crud.list_by_source_activity_ids(db, team_id, [int(ctx.activity.id)])
+        reply_entries = [
+            self._serialize_redacted_entry(
+                row=c,
+                parent_public_id=synth_id,
+                current_user_id=current_user_id,
+                team_ctx=team_ctx,
+            )
+            for c in comments
+        ]
+        participant_ids = (
+            ({creator_uid} if creator_uid > 0 else set())
+            | {int(uid) for uid in (ctx.activity.mentioned_user_ids or []) if int(uid) > 0}
+            | {int(c.author_id) for c in comments}
+        ) & team_ctx.active_user_ids
+        candidates = [
+            RedactedMentionCandidate(
+                user_id=uid,
+                name=str(team_ctx.users_by_id[uid].name or ""),
+                avatar_url=team_ctx.users_by_id[uid].avatar_url,
+                role_subtitle=" · ".join(team_ctx.role_names_by_user.get(uid, [])) or "团队成员",
+            )
+            for uid in sorted(participant_ids)
+            if uid != current_user_id and uid in team_ctx.users_by_id
+        ]
+        return RedactedDiscussionThreadResponse(
+            root_discussion_public_id=synth_id,
+            target_discussion_public_id=target_public_id or synth_id,
+            customer_name=ctx.customer.account_name,
+            entity_type="CUSTOMER_ACTIVITY",
+            entity_type_label=ENTITY_TYPE_LABELS["CUSTOMER_ACTIVITY"],
+            scope_notice="仅展示已脱敏的跟进摘要与内部评论，不显示客户完整档案或任何报价金额。",
+            root=root_entry,
+            replies=reply_entries,
+            mention_candidates=candidates,
+        )
+
+    def _create_redacted_activity_comment(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        current_user: User,
+        public_id: str,
+        payload: RedactedReplyCreateRequest,
+    ) -> RedactedReplyCreateResponse:
+        ctx = self._resolve_entity(db, team_id, InternalDiscussionEntityType.CUSTOMER_ACTIVITY, public_id)
+        assert ctx.activity is not None
+        current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
+        members_map = self._active_customer_members_map(db, team_id, int(ctx.customer.id))
+        can_view_source, can_open_full, _, _ = self._resolve_open_target_for_context(
+            ctx,
+            journey_primary_opp=None,
+            user_id=int(current_user.id),
+            permission_codes=current_perms,
+            active_collaborator_ids=set(members_map),
+        )
+        if not can_view_source and not internal_discussion_crud.user_has_activity_entitlement(
+            db,
+            team_id=team_id,
+            source_activity_id=int(ctx.activity.id),
+            user_id=int(current_user.id),
+        ):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权回复该动态提醒")
+        team_ctx = self._load_team_users_context(db, team_id)
+        creator_uid = int(ctx.activity.creator_id) if str(ctx.activity.creator_id).isdigit() else 0
+        existing_comments = internal_discussion_crud.list_by_source_activity_ids(db, team_id, [int(ctx.activity.id)])
+        if can_open_full:
+            allowed_mention_ids = team_ctx.active_user_ids
+            mention_error_detail = "只能 @ 同团队活跃成员"
+        else:
+            allowed_mention_ids = (
+                ({creator_uid} if creator_uid > 0 else set())
+                | {int(uid) for uid in (ctx.activity.mentioned_user_ids or []) if int(uid) > 0}
+                | {int(c.author_id) for c in existing_comments}
+            ) & team_ctx.active_user_ids
+            mention_error_detail = "脱敏回复仅支持 @ 本动态已参与同事"
+        mentioned_ids = self._validate_same_team_user_ids(
+            payload.mentioned_user_ids,
+            allowed_mention_ids,
+            error_detail=mention_error_detail,
+        )
+        comment = internal_discussion_crud.create(
+            db,
+            team_id=team_id,
+            customer_id=int(ctx.customer.id),
+            deal_journey_id=ctx.deal_journey_id,
+            entity_type="CUSTOMER_ACTIVITY",
+            entity_id=int(ctx.activity.id),
+            source_activity_id=int(ctx.activity.id),
+            parent_id=None,
+            author_id=int(current_user.id),
+            content=payload.content,
+            mentioned_user_ids=mentioned_ids,
+        )
+        recipient_types: dict[int, str] = {}
+        for uid in mentioned_ids:
+            if uid != int(current_user.id) and uid in team_ctx.active_user_ids:
+                recipient_types[uid] = DiscussionNotificationType.MENTION
+        if (
+            creator_uid > 0
+            and creator_uid != int(current_user.id)
+            and creator_uid in team_ctx.active_user_ids
+            and creator_uid not in recipient_types
+        ):
+            recipient_types[creator_uid] = DiscussionNotificationType.REPLY
+        if recipient_types:
+            internal_discussion_crud.create_notifications(
+                db,
+                team_id=team_id,
+                discussion_id=int(comment.id),
+                root_discussion_id=int(comment.id),
+                actor_user_id=int(current_user.id),
+                recipient_types=recipient_types,
+                source_kind=DiscussionNotificationSourceKind.ACTIVITY_COMMENT,
+                source_activity_id=int(ctx.activity.id),
+            )
+        job_requests = self._enqueue_feishu_notifications(
+            db,
+            team_id=team_id,
+            ctx=ctx,
+            disc=comment,
+            author=current_user,
+            recipient_types=recipient_types,
+            members_map=members_map,
+            team_ctx=team_ctx,
+        )
+        internal_discussion_crud.mark_activity_notifications_read(
+            db,
+            team_id=team_id,
+            recipient_user_id=int(current_user.id),
+            source_activity_id=int(ctx.activity.id),
+        )
+        db.commit()
+        db.refresh(comment)
+        self._kick_jobs(job_requests)
+        thread = self._build_redacted_activity_thread(
+            db,
+            team_id=team_id,
+            ctx=ctx,
+            current_user_id=int(current_user.id),
+            team_ctx=team_ctx,
+        )
+        reply_entry = self._serialize_redacted_entry(
+            row=comment,
+            parent_public_id=f"act_{int(ctx.activity.id)}",
+            current_user_id=int(current_user.id),
+            team_ctx=team_ctx,
+        )
+        return RedactedReplyCreateResponse(reply=reply_entry, thread=thread)
+
+    def serialize_activity_comments(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer: Customer,
+        current_user_id: int,
+        activity_ids: list[int],
+        members_map: dict[int, CustomerMember],
+    ) -> dict[int, list[DiscussionItem]]:
+        """Batch-serialize single-level internal comments mounted under formal activities."""
+        if not activity_ids:
+            return {}
+        rows = internal_discussion_crud.list_by_source_activity_ids(db, team_id, activity_ids)
+        if not rows:
+            return {}
+        team_ctx = self._load_team_users_context(db, team_id)
+        grouped: dict[int, list[DiscussionItem]] = {}
+        for row in rows:
+            if row.source_activity_id is None:
+                continue
+            aid = int(row.source_activity_id)
+            grouped.setdefault(aid, []).append(
+                self._serialize_discussion_item(
+                    row=row,
+                    parent_public_id=None,
+                    customer_public_id=str(customer.public_id),
+                    customer_owner_id=customer.owner_id,
+                    current_user_id=current_user_id,
+                    members_map=members_map,
+                    team_ctx=team_ctx,
+                    entity_public_id=str(aid),
+                    deal_journey_public_id=None,
+                    source_badge=None,
+                    replies=[],
+                )
+            )
+        return grouped
 internal_discussion_service = InternalDiscussionService()

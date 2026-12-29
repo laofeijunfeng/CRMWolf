@@ -228,10 +228,10 @@ def apply_structured_draft(
     return draft
 
 
-def apply_quality_score(draft: TaskDraft, score: int) -> TaskDraft:
-    """Record the server gate score onto the draft for card display."""
+def apply_quality_score(draft: TaskDraft, score: int | None) -> TaskDraft:
+    """Mark factual-sufficiency gate as passed on the draft (CRM-332 retired 0-100 scoring)."""
 
-    draft.quality_score = DraftField(status="CANDIDATE", value=str(score))
+    draft.quality_score = DraftField(status="CANDIDATE", value=str(score) if score is not None else None)
     return draft
 
 
@@ -559,9 +559,14 @@ async def intake_step(
         )
         if (
             not isinstance(gate_outcome, QualityGateOutcome)
-            or not isinstance(gate_outcome.score, int)
-            or isinstance(gate_outcome.score, bool)
-            or not 0 <= gate_outcome.score <= 100
+            or (
+                gate_outcome.score is not None
+                and (
+                    not isinstance(gate_outcome.score, int)
+                    or isinstance(gate_outcome.score, bool)
+                    or not 0 <= gate_outcome.score <= 100
+                )
+            )
             or not isinstance(gate_outcome.passed, bool)
             or not isinstance(gate_outcome.reason, str)
             or not gate_outcome.reason.strip()

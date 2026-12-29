@@ -54,10 +54,11 @@ describe('useInternalDiscussionInboxStore', () => {
     expect(ok).toBe(true)
     expect(inboxStore.redactedDialogOpen).toBe(false)
     expect(globalSearchStore.activeSheet).toEqual({
-      type: 'deal_journey',
+      type: 'customer',
       customerId: 'cus_1111',
-      journeyId: 'djy_9999',
-      targetTab: 'timeline',
+      targetPanel: 'followup',
+      targetJourneyId: 'djy_9999',
+      targetActivityId: null,
       targetDiscussionId: resolved.discussion_public_id,
     })
   })

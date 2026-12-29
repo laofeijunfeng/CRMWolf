@@ -192,10 +192,6 @@
       "label": "最近触达摘要",
       "type": "text"
     },
-    "avg_activity_score_30d": {
-      "label": "近30天活动均分",
-      "type": "number"
-    },
     "has_overdue_followup": {
       "label": "有逾期跟进",
       "type": "text"
@@ -272,6 +268,10 @@
     },
     "task_kind_label": {
       "label": "任务类型",
+      "type": "text"
+    },
+    "business_type_label": {
+      "label": "业务类型",
       "type": "text"
     },
     "source_label": {

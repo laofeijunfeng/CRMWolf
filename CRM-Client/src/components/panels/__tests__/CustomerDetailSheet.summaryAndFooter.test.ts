@@ -445,9 +445,14 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
   const typePhoneDraft = async (wrapper: VueWrapper, content: string): Promise<void> => {
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
+    const expandBtn = wrapper.find('[data-testid="timeline-quick-collapsed-activity"]')
+    if (expandBtn.exists()) {
+      await expandBtn.trigger('click')
+      await flushPromises()
+    }
     await wrapper.find('[data-testid="timeline-quick-input-method-PHONE_FOLLOW_UP"]').trigger('click')
     await flushPromises()
-    await wrapper.find('#timeline-quick-input-content').setValue(content)
+    await wrapper.find('[data-testid="timeline-quick-activity-textarea"]').setValue(content)
   }
 
   it('does not ask to discard after the inline composer saves the first follow-up of an empty timeline', async () => {
@@ -483,7 +488,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     await flushPromises()
     expect(confirmDiscardChanges).toHaveBeenCalledWith('leave')
     expect(wrapper.find('form[data-testid="timeline-quick-activity-form"]').exists()).toBe(true)
-    expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('还没写完')
+    expect((wrapper.find('[data-testid="timeline-quick-activity-textarea"]').element as HTMLTextAreaElement).value).toBe('还没写完')
 
     // 放弃更改 leaves, and the dropped draft must not ask again.
     confirmDiscardChanges.mockResolvedValueOnce(true)

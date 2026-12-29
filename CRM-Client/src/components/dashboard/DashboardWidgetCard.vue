@@ -6,6 +6,7 @@ import {
   Download,
   GripVertical,
   Inbox,
+  Info,
   Lock,
   Maximize2,
   MoreHorizontal,
@@ -73,6 +74,10 @@ const emit = defineEmits<{
 
 const cardRootRef = ref<HTMLElement | null>(null)
 const isKpi = computed<boolean>(() => props.widget.widget_kind === 'kpi' || props.widget.chart_type === 'kpi')
+const deprecationNotice = computed<string | null>(() => {
+  const msg = props.data?.deprecated_notice ?? props.data?.deprecation_notice ?? null
+  return msg !== null && msg.trim() !== '' ? msg : null
+})
 const showSkeleton = ref<boolean>(false)
 let skeletonTimer: number | undefined
 
@@ -429,6 +434,29 @@ function handleDragStart(event: DragEvent): void {
         </p>
       </div>
 
+
+      <!-- Deprecated Metric Notice (Q4=A graceful degradation) -->
+      <div
+        v-else-if="data !== null && deprecationNotice !== null && (data.status === 'empty' || data.status === 'filtered_empty')"
+        class="flex h-full min-h-24 flex-col items-center justify-center gap-space-2 rounded-lg bg-surface-inset px-space-4 py-space-4 text-center"
+        role="status"
+        data-testid="widget-deprecation-notice"
+      >
+        <Info class="size-icon-sm text-muted-foreground" aria-hidden="true" />
+        <p class="m-0 max-w-xs text-caption text-muted-foreground">
+          {{ deprecationNotice }}
+        </p>
+        <Button
+          v-if="canEdit && !fullscreen"
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="widget-deprecation-edit-btn"
+          @click="emit('edit', widget)"
+        >
+          编辑卡片
+        </Button>
+      </div>
       <!-- Filtered Empty -->
       <div
         v-else-if="data !== null && data.status === 'filtered_empty'"
@@ -456,14 +484,36 @@ function handleDragStart(event: DragEvent): void {
         <p class="m-0 text-caption text-muted-foreground">暂无数据</p>
       </div>
       <!-- OK: Render Chart -->
-      <DashboardChartRenderer
-        v-else
-        :data="data"
-        :config="widget.config"
-        :height="widget.height_px ?? (isKpi ? 88 : 244)"
-        :interactive="!fullscreen"
-        @drilldown="emit('drilldown', widget, $event)"
-      />
+      <div v-else class="flex h-full min-h-0 flex-col gap-space-2">
+        <div
+          v-if="deprecationNotice !== null"
+          class="flex flex-wrap items-center justify-between gap-space-2 rounded-md bg-surface-inset px-space-3 py-space-2 text-caption text-muted-foreground"
+          role="status"
+          data-testid="widget-deprecation-notice"
+        >
+          <span class="inline-flex min-w-0 items-center gap-1.5">
+            <Info class="size-icon-xs shrink-0" aria-hidden="true" />
+            <span>{{ deprecationNotice }}</span>
+          </span>
+          <Button
+            v-if="canEdit && !fullscreen"
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="widget-deprecation-edit-btn"
+            @click="emit('edit', widget)"
+          >
+            编辑卡片
+          </Button>
+        </div>
+        <DashboardChartRenderer
+          :data="data"
+          :config="widget.config"
+          :height="widget.height_px ?? (isKpi ? 88 : 244)"
+          :interactive="!fullscreen"
+          @drilldown="emit('drilldown', widget, $event)"
+        />
+      </div>
     </div>
   </article>
 </template>

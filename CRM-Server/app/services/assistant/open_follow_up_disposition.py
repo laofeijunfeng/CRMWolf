@@ -25,7 +25,7 @@ from app.models.assistant import AssistantTask, AssistantWaitingType
 from app.models.assistant_open_follow_up_suppression import AssistantOpenFollowUpSuppression
 from app.models.assistant_turn import AssistantTurn
 from app.models.customer_activity import CustomerActivity
-from app.models.sales_commitment import FollowUpTask, FollowUpTaskKind, FollowUpTaskStatus
+from app.models.sales_commitment import FollowUpTask, FollowUpTaskStatus
 from app.services.assistant.activity_channel import FOLLOW_UP_KINDS
 from app.services.assistant.contracts import TaskWaiting
 from app.services.assistant.crm_proposal_commands import source_activity
@@ -590,7 +590,6 @@ def _build_batch(db: Session, task: AssistantTask, activity: CustomerActivity) -
         .filter(
             FollowUpTask.team_id == task.team_id,
             FollowUpTask.customer_id == activity.customer_id,
-            FollowUpTask.task_kind == FollowUpTaskKind.FOLLOW_UP,
             FollowUpTask.status == FollowUpTaskStatus.OPEN,
             or_(FollowUpTask.source_activity_id.is_(None), FollowUpTask.source_activity_id != activity.id),
             operable_filter,

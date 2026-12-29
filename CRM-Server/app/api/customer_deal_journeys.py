@@ -9,12 +9,17 @@ from app.crud.customer_member import customer_member_crud
 from app.crud.deal_journey import deal_journey_crud
 from app.crud.permission import permission_crud
 from app.models.user import User
-from app.schemas.deal_journey import BusinessJourneyListItem, CustomerDealJourneyResponse
+from app.schemas.deal_journey import (
+    BusinessJourneyListItem,
+    CustomerDealJourneyRecommendationResponse,
+    CustomerDealJourneyResponse,
+)
 from app.services.business_journey_presenter import customer_journey_responses, list_items
 from app.services.business_journey_query_service import (
     BusinessJourneyQueryRequest,
     business_journey_query_service,
 )
+from app.services.deal_journey_service import deal_journey_service
 from app.utils.public_id import is_deal_journey_public_id
 
 router = APIRouter(prefix="/v1/customers", tags=["客户业务旅程"])
@@ -36,6 +41,32 @@ def list_customer_deal_journeys(
     journeys = deal_journey_crud.list_by_customer(db, team_id=team_id, customer_id=int(customer.id))
     return customer_journey_responses(db, team_id, journeys)
 
+
+
+@router.get(
+    "/{customer_public_id}/deal-journeys/recommended",
+    response_model=CustomerDealJourneyRecommendationResponse,
+)
+def get_recommended_customer_deal_journey(
+    customer_public_id: str,
+    team_id: int = _team_dependency,
+    current_user: User = _ACTIVE_USER,
+    db: Session = _DB,
+) -> CustomerDealJourneyRecommendationResponse:
+    customer = check_customer_view_permission(customer_public_id, team_id, current_user, db)
+    rec = deal_journey_service.recommend_for_customer(
+        db,
+        int(customer.id),
+        team_id,
+        operator_user_id=current_user.id,
+    )
+    active_responses = customer_journey_responses(db, team_id, list(rec.active_journeys))
+    return CustomerDealJourneyRecommendationResponse(
+        recommended_journey_public_id=rec.journey.public_id if rec.journey is not None else None,
+        recommended_journey_name=rec.journey.name if rec.journey is not None else None,
+        reason=rec.reason,
+        active_journeys=active_responses,
+    )
 
 @router.get(
     "/{customer_public_id}/deal-journeys/{journey_public_id}",

@@ -129,7 +129,16 @@ export function assistantCommandReplyLabel(
 ): string {
   if (input.kind === 'cancel') return '算了，不记了'
   if (input.kind === 'revise_confirmation_metadata') {
-    const label = input.choice !== undefined ? ACTIVITY_KIND_LABELS[input.choice] : undefined
+    const choice = input.choice ?? ''
+    if (choice.startsWith('journey:')) {
+      if (choice === 'journey:__CUSTOMER_ONLY__') return '绑定旅程改为仅客户级'
+      const preview = waiting?.confirmation_payload?.kind === 'activity_write'
+        ? waiting.confirmation_payload.preview
+        : null
+      const matched = preview?.deal_journey_options?.find((opt) => opt['value'] === choice)?.['label']
+      return matched !== undefined && matched !== '' ? `绑定旅程改为${matched}` : '修改绑定旅程'
+    }
+    const label = choice !== '' ? ACTIVITY_KIND_LABELS[choice] : undefined
     return label !== undefined ? `改为${label}` : '修改活动类型'
   }
   if (input.kind === 'confirm') {

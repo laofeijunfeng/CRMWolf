@@ -252,10 +252,6 @@ class CustomerActivityPostCommitWorkflow:
 
         graph.add_node("load_activity", self._load_activity, retry_policy=db_retry)
         graph.add_node("project_next_step", self._project_next_step)
-        graph.add_node("match_and_plan_historical_tasks", self._match_and_plan_historical_tasks)
-        graph.add_node("execute_transition", self._execute_transition)
-        graph.add_node("create_confirmation_cases", self._create_confirmation_cases)
-        graph.add_node("schedule_confirmation_deliveries", self._schedule_confirmation_deliveries)
         graph.add_node("build_post_commit_outcome", self._build_post_commit_outcome)
 
         graph.add_edge(START, "load_activity")
@@ -267,11 +263,8 @@ class CustomerActivityPostCommitWorkflow:
                 "finish": "build_post_commit_outcome",
             },
         )
-        graph.add_edge("project_next_step", "match_and_plan_historical_tasks")
-        graph.add_edge("match_and_plan_historical_tasks", "execute_transition")
-        graph.add_edge("execute_transition", "create_confirmation_cases")
-        graph.add_edge("create_confirmation_cases", "schedule_confirmation_deliveries")
-        graph.add_edge("schedule_confirmation_deliveries", "build_post_commit_outcome")
+        # CRM-332: Retire background AI guess-fulfillment reconciliation & confirmation cases.
+        graph.add_edge("project_next_step", "build_post_commit_outcome")
         graph.add_edge("build_post_commit_outcome", END)
         return graph.compile(checkpointer=checkpointer)
 
@@ -360,6 +353,7 @@ class CustomerActivityPostCommitWorkflow:
             if not fence.allowed:
                 db.rollback()
                 return {
+                    "skip_reason": self._skip_reason_for_fence(fence),
                     "projection_result": {
                         "success": False,
                         "skip_reason": fence.reason,

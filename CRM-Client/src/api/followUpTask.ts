@@ -7,6 +7,17 @@ import { postListExport, type ListExportPayload } from '@/api/listExport'
 export type FollowUpTaskStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED' | string
 export type FollowUpTaskKind = 'FOLLOW_UP' | 'COLLABORATION'
 export type FollowUpTaskKindFilter = 'all' | 'follow_up' | 'collaboration'
+export type FollowUpTaskBusinessType =
+  | 'CUSTOMER_FOLLOW_UP'
+  | 'PRESALES_SUPPORT'
+  | 'DELIVERY_AFTERSALES'
+  | 'RENEWAL_CALLBACK'
+  | 'CONTRACT_LEGAL'
+  | 'FINANCE_PAYMENT'
+  | 'OTHER_COLLABORATION'
+
+export type FollowUpTaskCompletionMode = 'ACTIVITY' | 'INTERNAL_NOTE'
+
 export type FollowUpTaskLinkedEntityType =
   | 'LEAD'
   | 'CUSTOMER'
@@ -79,6 +90,16 @@ export interface FollowUpTaskItem {
   public_id: string
   task_kind?: FollowUpTaskKind | string
   source_label?: string | null
+  business_type?: FollowUpTaskBusinessType | string
+  business_type_label?: string | null
+  source_activity_id?: number | null
+  source_discussion_public_id?: string | null
+  completion_mode?: FollowUpTaskCompletionMode | string | null
+  completion_note?: string | null
+  completed_by?: string | null
+  completed_activity_id?: number | null
+  is_external_business_type?: boolean
+  can_create_activity_on_customer?: boolean
   linked_entity?: FollowUpTaskLinkedEntity | null
   can_operate?: boolean
   reminder_suppressed_reason?: string | null
@@ -131,6 +152,7 @@ export interface FollowUpTaskListParams {
   tab?: FollowUpTaskStatusFilter
   task_kind?: FollowUpTaskKindFilter
   linked_entity_type?: FollowUpTaskLinkedEntityType | string
+  business_type?: FollowUpTaskBusinessType | string
   linked_entity_id?: string | number
   journey_chain_id?: string | number
   due_window?: string
@@ -141,6 +163,7 @@ export interface FollowUpTaskListParams {
 
 export interface FollowUpTaskListExportPayload extends ListExportPayload<FollowUpTaskExportTab> {
   task_kind?: FollowUpTaskKindFilter
+  business_type?: FollowUpTaskBusinessType | string
 }
 
 export interface CollaborationTodoCreatePayload {
@@ -150,6 +173,11 @@ export interface CollaborationTodoCreatePayload {
   assignee_id: string
   linked_entity_type: FollowUpTaskLinkedEntityType
   linked_entity_id: string | number
+  business_type?: FollowUpTaskBusinessType | string
+  source_activity_id?: number | null
+  source_discussion_public_id?: string | null
+  grant_collaborator?: boolean
+  member_role?: string | null
 }
 
 export interface CollaborationTodoUpdatePayload {
@@ -157,19 +185,50 @@ export interface CollaborationTodoUpdatePayload {
   description?: string | null
   due_at?: string
   assignee_id?: string
+  business_type?: FollowUpTaskBusinessType | string
+  grant_collaborator?: boolean
+  member_role?: string | null
 }
 
+export interface TodoCompleteNextTodoPayload {
+  title: string
+  business_type?: FollowUpTaskBusinessType | string
+  assignee_id?: string | null
+  due_at: string
+  grant_collaborator?: boolean
+  member_role?: string | null
+}
+
+export interface TodoCompletePayload {
+  mode: 'activity' | 'internal_note'
+  activity_kind?: string
+  source_content?: string | null
+  occurred_at?: string | null
+  deal_journey_public_id?: string | null
+  deal_journey_binding_mode?: 'auto' | 'explicit' | 'customer_only'
+  mentioned_user_ids?: number[]
+  grant_collaborator_user_ids?: number[]
+  next_todo?: TodoCompleteNextTodoPayload | null
+  completion_note?: string | null
+}
+
+export interface TodoCompleteResponse {
+  task: FollowUpTaskItem
+  activity_id: number | null
+  next_todo_public_id: string | null
+  granted_collaborator_user_ids: number[]
+}
 export const TodoUrgentSummarySchema = z.object({
   urgent_count: z.number().int().nonnegative(),
   pending_confirmation_count: z.number().int().nonnegative(),
   overdue_count: z.number().int().nonnegative(),
   due_today_count: z.number().int().nonnegative(),
+  unhandled_mention_count: z.number().int().nonnegative().optional().default(0),
   open_total: z.number().int().nonnegative(),
   open_follow_up_count: z.number().int().nonnegative(),
   open_collaboration_count: z.number().int().nonnegative(),
   assigned_by_me_open_count: z.number().int().nonnegative(),
 })
-
 export type TodoUrgentSummary = z.infer<typeof TodoUrgentSummarySchema>
 
 export const TodoAssigneeCandidateSchema = z.object({
@@ -180,6 +239,11 @@ export const TodoAssigneeCandidateSchema = z.object({
   primary_role_name: z.string().nullable().optional(),
   can_view_entity: z.boolean(),
   is_owner: z.boolean().default(false),
+  is_customer_collaborator: z.boolean().optional().default(false),
+  is_recommended: z.boolean().optional().default(false),
+  can_grant_collaborator: z.boolean().optional().default(false),
+  recommended_member_role: z.string().nullable().optional(),
+  recommendation_reason: z.string().nullable().optional(),
   access_tag: z.string().nullable().optional(),
 })
 
@@ -189,10 +253,11 @@ export const TodoAssigneeCandidatesResponseSchema = z.object({
   entity_type: z.string(),
   entity_type_label: z.string(),
   entity_label: z.string(),
+  can_manage_customer_members: z.boolean().optional().default(false),
+  recommended: z.array(TodoAssigneeCandidateSchema).optional().default([]),
   authorized: z.array(TodoAssigneeCandidateSchema),
   masked: z.array(TodoAssigneeCandidateSchema),
 })
-
 export type TodoAssigneeCandidatesResponse = z.infer<typeof TodoAssigneeCandidatesResponseSchema>
 
 export interface FollowUpTaskTransitionPayload {
@@ -214,16 +279,19 @@ export const followUpTaskApi = {
   async listAssigneeCandidates(
     entityType: FollowUpTaskLinkedEntityType | string,
     entityId: string | number,
+    businessType?: FollowUpTaskBusinessType | string | null,
   ): Promise<TodoAssigneeCandidatesResponse> {
     const raw = await request.get<unknown>('/v1/follow-up-tasks/assignee-candidates', {
       params: {
         entity_type: entityType,
         entity_id: String(entityId),
+        ...(businessType !== undefined && businessType !== null && businessType !== ''
+          ? { business_type: businessType }
+          : {}),
       },
     })
     return TodoAssigneeCandidatesResponseSchema.parse(raw)
   },
-
   createCollaborationTodo(payload: CollaborationTodoCreatePayload): Promise<FollowUpTaskItem> {
     return request.post<FollowUpTaskItem>('/v1/follow-up-tasks', payload)
   },
@@ -250,6 +318,13 @@ export const followUpTaskApi = {
   ): Promise<FollowUpTaskTransitionResponse> {
     const config: RequestConfig | undefined = commandOptions
     return request.post<FollowUpTaskTransitionResponse>(`/v1/follow-up-tasks/${taskId}/transition`, payload, config)
+  },
+
+  completeDualPath(
+    taskId: string,
+    payload: TodoCompletePayload,
+  ): Promise<TodoCompleteResponse> {
+    return request.post<TodoCompleteResponse>(`/v1/follow-up-tasks/${taskId}/complete`, payload)
   },
 }
 
