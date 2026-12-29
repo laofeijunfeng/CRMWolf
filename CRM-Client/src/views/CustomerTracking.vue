@@ -1956,11 +1956,12 @@ watchEffect(() => {
 
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">
-                <div class="text-sm font-medium leading-snug text-foreground">
+                <div class="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground">
                   {{ row.tracking_content }}
                 </div>
                 <MobileStatusDot
                   v-if="!isCollaborationTodo(row) || row.status !== 'OPEN'"
+                  class="shrink-0"
                   :label="row.status_label"
                   :tone="statusDotTone(row.status, hasPendingConfirmation(row))"
                 />

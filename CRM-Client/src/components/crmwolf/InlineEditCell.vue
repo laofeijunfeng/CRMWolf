@@ -433,8 +433,9 @@ onBeforeUnmount(() => {
         <PopoverTrigger as-child>
           <button
             type="button"
-            class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
+            class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
             :class="[
+              type === 'select' || type === 'date' ? 'w-max shrink-0 max-w-none' : 'max-w-full',
               align === 'right' ? '-mr-1.5 justify-end' : align === 'center' ? '' : '-ml-1.5',
               {
                 '!border-brand !bg-brand/10 !text-brand': isEditing && popoverOpen,
@@ -453,7 +454,7 @@ onBeforeUnmount(() => {
             />
             <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
             <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
-            <span class="inline-flex min-w-0 items-center"><slot /></span>
+            <span :class="type === 'select' || type === 'date' ? 'inline-flex shrink-0 items-center' : 'inline-flex min-w-0 items-center overflow-hidden'"><slot /></span>
             <ChevronDown
               v-if="isEditing && popoverOpen"
               class="ml-1 h-3.5 w-3.5 shrink-0 text-brand"
@@ -619,7 +620,7 @@ onBeforeUnmount(() => {
         />
         <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
         <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
-        <span class="inline-flex min-w-0 items-center"><slot /></span>
+        <span class="inline-flex min-w-0 items-center overflow-hidden"><slot /></span>
         <Pencil
           v-if="align !== 'right' && !showSavedReceipt && !isSaving"
           class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:ml-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:ml-1 group-focus-visible:w-3 group-focus-visible:opacity-75"

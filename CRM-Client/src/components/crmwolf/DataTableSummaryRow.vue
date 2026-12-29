@@ -411,7 +411,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
               已选 {{ selectedRowCount }} {{ unit }}小计
             </span>
             <span class="summary-page-hint">
-              · 全量 {{ displayTotal }} {{ unit }}<template v-if="primaryFullComparison"> {{ primaryFullComparison }}</template>
+              · 全量 {{ displayTotal }} {{ unit }}{{ primaryFullComparison ? ` ${primaryFullComparison}` : '' }}
             </span>
           </template>
           <template v-else>

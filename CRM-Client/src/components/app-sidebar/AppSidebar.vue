@@ -6,7 +6,7 @@
       <SidebarMenu>
         <SidebarMenuItem>
           <div class="flex items-center gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
-            <SidebarMenuButton size="lg" class="cursor-default flex-1 min-w-0">
+            <SidebarMenuButton size="lg" class="cursor-default flex-1 min-w-0 group-data-[collapsible=icon]:flex-none">
               <div class="flex aspect-square size-8 items-center justify-center overflow-hidden rounded-lg bg-card">
                 <img src="/logo.png" alt="CRMWolf Logo" class="size-8 object-contain" />
               </div>
@@ -24,7 +24,7 @@
           <div class="flex items-center gap-1.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
             <SidebarMenuButton
               :tooltip="`全站搜索 ${searchShortcutLabel}`"
-              class="sidebar-search-btn h-control flex-1 min-w-0 border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground group-data-[collapsible=icon]:!size-control group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0"
+              class="sidebar-search-btn h-control flex-1 min-w-0 border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground group-data-[collapsible=icon]:flex-none group-data-[collapsible=icon]:!size-control group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0"
               aria-label="全站快捷搜索"
               data-testid="sidebar-global-search-trigger"
               @click="openGlobalSearch"
