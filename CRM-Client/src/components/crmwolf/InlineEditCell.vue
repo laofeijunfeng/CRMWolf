@@ -6,13 +6,14 @@
  * 失败/版本冲突自动回滚以及受保护锁定态 ui/tooltip 说明。
  */
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { Check, ChevronDown, Loader2, Lock, Pencil, Search } from 'lucide-vue-next'
+import { Check, ChevronDown, Loader2, Lock, Pencil, Search, X } from 'lucide-vue-next'
 import { getLocalTimeZone, parseDate, today, type DateValue } from '@internationalized/date'
 import { toast } from 'vue-sonner'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import Calendar from '@/components/ui/calendar/Calendar.vue'
 import type { CustomerIndustryHierarchy } from '@/schemas/customer'
+import PersonAvatar from './PersonAvatar.vue'
 import {
   createInlineEditCellId,
   extractInlineEditErrorMessage,
@@ -28,7 +29,7 @@ interface Props {
   /** 仅当 editable=true 时允许点击进入行内即改 */
   editable: boolean
   /** 不可编辑时的明确原因（通过 ui/tooltip 展示） */
-  disabledReason?: string
+  disabledReason?: string | undefined
   /** 强受保护态（如审批中/终态锁定），显示小锁图标与边框 */
   locked?: boolean
   /** 单元格字段名，用于无障碍标签 */
@@ -55,8 +56,23 @@ interface Props {
   align?: 'left' | 'center' | 'right'
   /** 测试定位标识 */
   testId?: string | undefined
+  /** 文本最大长度 */
+  maxlength?: number | undefined
+  /** select 弹层是否允许清空当前值（提交空字符串） */
+  clearable?: boolean
+  /** select 弹层清空按钮文案 */
+  clearLabel?: string
+  /** select 弹层是否显示搜索框 */
+  searchable?: boolean
+  /** select 弹层搜索框占位文案 */
+  searchPlaceholder?: string
+  /** select 弹层搜索无结果文案 */
+  emptySearchText?: string
+  /** select 选项 data-testid 前缀（默认 option） */
+  optionTestIdPrefix?: string
+  /** 可选自定义保存错误信息解析器 */
+  resolveErrorMessage?: ((error: unknown) => string) | undefined
 }
-
 const props = withDefaults(defineProps<Props>(), {
   disabledReason: '',
   locked: false,
@@ -70,8 +86,15 @@ const props = withDefaults(defineProps<Props>(), {
   invalidNumberMessage: '请输入大于 0 的有效数值',
   align: 'left',
   testId: undefined,
+  maxlength: undefined,
+  clearable: false,
+  clearLabel: '清空',
+  searchable: false,
+  searchPlaceholder: '搜索…',
+  emptySearchText: '无匹配项',
+  optionTestIdPrefix: 'option',
+  resolveErrorMessage: undefined,
 })
-
 const cellId = createInlineEditCellId('crm-inline')
 const isEditing = ref(false)
 const isSaving = ref(false)
@@ -81,6 +104,7 @@ const validationError = ref('')
 const popoverOpen = ref(false)
 const industrySearch = ref('')
 const preparing = ref(false)
+const selectSearch = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
 const calendarPlaceholder = shallowRef<DateValue | undefined>(today(getLocalTimeZone()))
 
@@ -100,6 +124,7 @@ function forceCancel(): void {
   validationError.value = ''
   industrySearch.value = ''
   coordinator.release()
+  selectSearch.value = ''
 }
 
 const coordinator = useInlineEditCoordinator(cellId, forceCancel)
@@ -107,6 +132,13 @@ const coordinator = useInlineEditCoordinator(cellId, forceCancel)
 const isTextLike = computed(() => props.type === 'currency' || props.type === 'number' || props.type === 'text')
 const normalizedOptions = computed<readonly InlineEditOption[]>(() => props.options ?? [])
 
+const filteredSelectOptions = computed<readonly InlineEditOption[]>(() => {
+  if (!props.searchable) return normalizedOptions.value
+  const kw = selectSearch.value.trim().toLowerCase()
+  if (kw === '') return normalizedOptions.value
+  return normalizedOptions.value.filter((opt) => opt.label.toLowerCase().includes(kw))
+})
+const hasNonEmptyModelValue = computed(() => String(props.modelValue ?? '').trim() !== '')
 const selectedDateValue = computed<DateValue | undefined>(() => {
   if (props.type !== 'date') return undefined
   const raw = typeof props.modelValue === 'string' ? props.modelValue.slice(0, 10) : ''
@@ -159,6 +191,7 @@ watch(popoverOpen, (open) => {
   if (!open && isEditing.value && !isTextLike.value && !isSaving.value) {
     isEditing.value = false
     industrySearch.value = ''
+    selectSearch.value = ''
     coordinator.release()
   }
 })
@@ -201,9 +234,9 @@ async function enterEditMode(): Promise<void> {
     calendarPlaceholder.value = selectedDateValue.value ?? today(getLocalTimeZone())
   }
   industrySearch.value = ''
+  selectSearch.value = ''
   popoverOpen.value = true
 }
-
 function cancelEdit(): void {
   cancellingByEsc = true
   forceCancel()
@@ -261,7 +294,7 @@ async function commitValue(nextValue: string | number): Promise<void> {
       receiptTimer = null
     }, 2200)
   } catch (error) {
-    toast.error(extractInlineEditErrorMessage(error))
+    toast.error(props.resolveErrorMessage ? props.resolveErrorMessage(error) : extractInlineEditErrorMessage(error))
     isEditing.value = false
     coordinator.release()
   } finally {
@@ -316,6 +349,15 @@ async function handleSelectOption(option: InlineEditOption): Promise<void> {
     return
   }
   await commitValue(option.value)
+}
+
+async function handleClearSelect(): Promise<void> {
+  if (!props.clearable || isSaving.value) return
+  if (!hasNonEmptyModelValue.value) {
+    forceCancel()
+    return
+  }
+  await commitValue('')
 }
 
 async function handleSelectDate(value: DateValue | undefined): Promise<void> {
@@ -415,6 +457,7 @@ onBeforeUnmount(() => {
             class="w-full min-w-0 border-0 bg-transparent p-0 text-body font-semibold text-foreground shadow-none outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
             :class="{ 'text-right tabular-nums': type === 'currency' || type === 'number' }"
             :placeholder="placeholder"
+            :maxlength="maxlength"
             :aria-label="`编辑${fieldLabel}`"
             :aria-invalid="validationError !== ''"
             :disabled="isSaving"
@@ -496,39 +539,83 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Select Menu -->
-          <div v-else-if="type === 'select'" class="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto" role="listbox" :aria-label="fieldLabel">
-            <div v-if="preparing" class="flex items-center justify-center gap-space-2 px-space-2 py-space-3 text-caption text-muted-foreground">
-              <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
-              <span>加载选项中…</span>
+          <div v-else-if="type === 'select'" class="flex flex-col gap-space-1">
+            <div
+              v-if="searchable"
+              class="flex h-control items-center gap-space-2 rounded-md border border-input bg-card px-space-2"
+            >
+              <Search class="size-icon-xs shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                v-model="selectSearch"
+                type="text"
+                class="w-full min-w-0 border-0 bg-transparent p-0 text-control-sm text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
+                :placeholder="searchPlaceholder"
+                :aria-label="searchPlaceholder"
+                :data-testid="testId ? `${testId}-search` : undefined"
+                @keydown.esc.stop="cancelEdit"
+              >
             </div>
-            <div v-else-if="normalizedOptions.length === 0" class="flex items-center justify-center gap-space-2 px-space-2 py-space-3 text-caption text-muted-foreground">
-              暂无可选项
+            <div class="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto" role="listbox" :aria-label="fieldLabel">
+              <div v-if="preparing" class="flex items-center justify-center gap-space-2 px-space-2 py-space-3 text-caption text-muted-foreground">
+                <Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
+                <span>加载选项中…</span>
+              </div>
+              <div v-else-if="filteredSelectOptions.length === 0" class="flex items-center justify-center gap-space-2 px-space-2 py-space-3 text-caption text-muted-foreground">
+                {{ searchable && selectSearch.trim() !== '' ? emptySearchText : '暂无可选项' }}
+              </div>
+              <button
+                v-for="opt in filteredSelectOptions"
+                v-else
+                :key="String(opt.value)"
+                type="button"
+                role="option"
+                :aria-selected="String(opt.value) === String(modelValue ?? '')"
+                :disabled="opt.disabled || isSaving"
+                class="flex min-h-control w-full cursor-pointer items-center justify-between gap-space-2 rounded-sm border-0 bg-transparent px-space-2 py-space-1 text-left text-control-sm text-foreground transition-colors hover:enabled:bg-wash-hover"
+                :class="{
+                  '!bg-brand/10 font-semibold !text-brand': String(opt.value) === String(modelValue ?? ''),
+                  'cursor-not-allowed !text-muted-foreground': opt.inactive,
+                }"
+                :data-testid="testId ? `${testId}-${optionTestIdPrefix}-${opt.value}` : undefined"
+                @click.stop="handleSelectOption(opt)"
+              >
+                <span class="inline-flex min-w-0 items-center gap-space-2 truncate">
+                  <PersonAvatar
+                    v-if="opt.avatarSeed !== undefined || opt.avatarUrl !== undefined"
+                    :name="opt.label"
+                    :avatar-url="opt.avatarUrl"
+                    :seed="opt.avatarSeed ?? opt.label"
+                    size="xs"
+                    tone="auto"
+                  />
+                  <template v-else>
+                    <span
+                      v-if="opt.indicatorClass"
+                      class="size-1.5 shrink-0 rounded-full"
+                      :class="opt.indicatorClass"
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ opt.label }}</span>
+                  </template>
+                  <span v-if="opt.inactive" class="rounded-pill bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">已停用</span>
+                </span>
+                <Check
+                  v-if="String(opt.value) === String(modelValue ?? '')"
+                  class="size-icon-xs shrink-0 text-brand"
+                  aria-hidden="true"
+                />
+              </button>
             </div>
             <button
-              v-for="opt in normalizedOptions"
-              v-else
-              :key="String(opt.value)"
+              v-if="clearable && hasNonEmptyModelValue"
               type="button"
-              role="option"
-              :aria-selected="String(opt.value) === String(modelValue ?? '')"
-              :disabled="opt.disabled || isSaving"
-              class="flex min-h-control w-full cursor-pointer items-center justify-between gap-space-2 rounded-sm border-0 bg-transparent px-space-2 py-space-1 text-left text-control-sm text-foreground transition-colors hover:enabled:bg-wash-hover"
-              :class="{
-                '!bg-brand/10 font-semibold !text-brand': String(opt.value) === String(modelValue ?? ''),
-                'cursor-not-allowed !text-muted-foreground': opt.inactive,
-              }"
-              :data-testid="testId ? `${testId}-option-${opt.value}` : undefined"
-              @click.stop="handleSelectOption(opt)"
+              :disabled="isSaving"
+              class="flex h-control-sm w-full cursor-pointer items-center gap-space-2 border-t border-hairline bg-transparent px-space-2 pt-space-1 text-left text-caption text-muted-foreground transition-colors hover:enabled:bg-wash-hover hover:enabled:text-foreground disabled:pointer-events-none disabled:opacity-50"
+              :data-testid="testId ? `${testId}-clear` : undefined"
+              @click.stop="handleClearSelect"
             >
-              <span class="inline-flex min-w-0 items-center gap-space-1 truncate">
-                {{ opt.label }}
-                <span v-if="opt.inactive" class="rounded-pill bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">已停用</span>
-              </span>
-              <Check
-                v-if="String(opt.value) === String(modelValue ?? '')"
-                class="size-icon-xs shrink-0 text-brand"
-                aria-hidden="true"
-              />
+              <X class="size-3 shrink-0" aria-hidden="true" />
+              <span>{{ clearLabel }}</span>
             </button>
           </div>
 

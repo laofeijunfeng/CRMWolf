@@ -81,6 +81,10 @@ interface Props {
   filterFields?: ListFilterField[] | undefined
   /** 新建自定义视图按钮文案（默认「新增自定义视图」，看板可覆盖为「新建看板」） */
   addViewLabel?: string
+  /** 新建按钮图标（默认 list-plus） */
+  addViewIcon?: 'list-plus' | 'plus'
+  /** 新建按钮测试定位标识 */
+  addViewTestId?: string | undefined
   /** 模板下拉中空白项标题 */
   blankViewTitle?: string
   /** 模板下拉中空白项说明 */
@@ -96,6 +100,8 @@ const props = withDefaults(defineProps<Props>(), {
   viewTemplates: undefined,
   filterFields: undefined,
   addViewLabel: '新增自定义视图',
+  addViewIcon: 'list-plus',
+  addViewTestId: undefined,
   blankViewTitle: '空白视图',
   blankViewDescription: '从空白筛选条件开始创建',
   class: '',
@@ -176,7 +182,7 @@ function shouldShowDividerBefore(tabs: readonly TabItem[], index: number): boole
   const prev = tabs[index - 1]
   const curr = tabs[index]
   if (prev === undefined || curr === undefined) return false
-  return getTabScope(prev) !== getTabScope(curr)
+  return curr.dividerBefore === true || getTabScope(prev) !== getTabScope(curr)
 }
 
 function handleTabChange(key: string): void {
@@ -185,8 +191,10 @@ function handleTabChange(key: string): void {
   emit('change', key)
 }
 
-function hasBadge(badge: number | string | undefined): boolean {
-  return badge !== undefined && badge !== '' && badge !== 0
+function hasBadge(tab: TabItem): boolean {
+  if (tab.badge === undefined || tab.badge === '') return false
+  if (tab.badgeTone === 'muted') return true
+  return tab.badge !== 0
 }
 
 function hasCustomMenu(tab: TabItem): boolean {
@@ -490,7 +498,7 @@ onBeforeUnmount(() => {
               aria-hidden="true"
             />
             {{ tab.label }}
-            <span v-if="hasBadge(tab.badge)" class="tab-badge ml-1">{{ tab.badge }}</span>
+            <span v-if="hasBadge(tab)" :class="tab.badgeTone === 'muted' ? 'text-caption font-normal tabular-nums opacity-70' : 'tab-badge ml-1'">{{ tab.badge }}</span>
           </span>
         </span>
       </template>
@@ -523,6 +531,7 @@ onBeforeUnmount(() => {
                   <TabsTrigger
                     :value="tab.key"
                     :disabled="tab.disabled ?? false"
+                    :data-testid="tab.testId"
                     class="tabs-trigger-underline"
                   >
                     <span class="tab-trigger-content">
@@ -537,8 +546,14 @@ onBeforeUnmount(() => {
                         aria-hidden="true"
                       />
                       {{ tab.label }}
+                      <span
+                        v-if="hasBadge(tab) && tab.badgeTone === 'muted'"
+                        class="text-caption font-normal tabular-nums opacity-70"
+                      >
+                        {{ tab.badge }}
+                      </span>
                       <Badge
-                        v-if="hasBadge(tab.badge)"
+                        v-else-if="hasBadge(tab)"
                         variant="destructive"
                         class="ml-1 tab-badge"
                       >
@@ -727,6 +742,7 @@ onBeforeUnmount(() => {
                 v-else
                 :value="tab.key"
                 :disabled="tab.disabled ?? false"
+                :data-testid="tab.testId"
                 class="tabs-trigger-underline"
               >
                 <span class="tab-trigger-content">
@@ -741,8 +757,14 @@ onBeforeUnmount(() => {
                     aria-hidden="true"
                   />
                   {{ tab.label }}
+                  <span
+                    v-if="hasBadge(tab) && tab.badgeTone === 'muted'"
+                    class="text-caption font-normal tabular-nums opacity-70"
+                  >
+                    {{ tab.badge }}
+                  </span>
                   <Badge
-                    v-if="hasBadge(tab.badge)"
+                    v-else-if="hasBadge(tab)"
                     variant="destructive"
                     class="ml-1 tab-badge"
                   >
@@ -814,8 +836,14 @@ onBeforeUnmount(() => {
               />
               <span class="tabs-overflow-item-label">{{ tab.label }}</span>
               <span v-if="isTeamView(tab)" class="tabs-overflow-item-badge">团队共享</span>
+              <span
+                v-if="hasBadge(tab) && tab.badgeTone === 'muted'"
+                class="shrink-0 text-caption font-normal tabular-nums text-muted-foreground"
+              >
+                {{ tab.badge }}
+              </span>
               <Badge
-                v-if="hasBadge(tab.badge)"
+                v-else-if="hasBadge(tab)"
                 variant="destructive"
                 class="tab-badge"
               >
@@ -962,8 +990,10 @@ onBeforeUnmount(() => {
               type="button"
               class="tabs-add-view-btn"
               :aria-label="props.addViewLabel"
+              :data-testid="props.addViewTestId"
             >
-              <ListPlus class="size-4" aria-hidden="true" />
+              <Plus v-if="props.addViewIcon === 'plus'" class="size-4" aria-hidden="true" />
+              <ListPlus v-else class="size-4" aria-hidden="true" />
             </button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -1007,9 +1037,11 @@ onBeforeUnmount(() => {
           type="button"
           class="tabs-add-view-btn"
           :aria-label="props.addViewLabel"
+          :data-testid="props.addViewTestId"
           @click="emit('add-view')"
         >
-          <ListPlus class="size-4" aria-hidden="true" />
+          <Plus v-if="props.addViewIcon === 'plus'" class="size-4" aria-hidden="true" />
+          <ListPlus v-else class="size-4" aria-hidden="true" />
         </button>
       </TooltipTrigger>
       <TooltipContent>{{ props.addViewLabel }}</TooltipContent>

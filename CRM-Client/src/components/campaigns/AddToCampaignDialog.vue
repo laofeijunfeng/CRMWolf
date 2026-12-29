@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * AddToCampaignDialog - 加入或新建专题作战清单弹窗（CRM-320，对齐图 4 左侧）
+ * AddToCampaignDialog - 加入或新建专题清单弹窗
  * 自动锁定并高亮当前对象类型，只列匹配类型的进行中清单，支持自动去重或顺手新建并加入。
  */
 import { computed, ref, watch } from 'vue'

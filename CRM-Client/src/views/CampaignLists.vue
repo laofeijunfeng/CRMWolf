@@ -1,24 +1,23 @@
 <script setup lang="ts">
 /**
- * CampaignLists.vue - 专题作战清单工作台（CRM-320，对齐图 5）
- * - 左半：线索/客户/商机实时同步主数据（只读，点名称滑出原有详情抽屉）
- * - 右半：本清单 1–5 个专属列（桌面点格子行内即改，归档只读，移动端只读）
- * - 底部：权限内全量汇总条（翻页不变）
- * - 行末：详情 + 协作待办 + 移出本清单
+ * CampaignLists.vue - 专题清单工作台
+ * 复用全站 TopBarTabs + DataTable + CampaignInlineCell(InlineEditCell) + DesktopTableRowActions 体系。
+ * - 左侧系统列：线索 / 客户 / 商机实时主数据（点击行或名称打开原有详情抽屉）
+ * - 右侧专属列：本清单 1–5 个专属列（虚线分隔，桌面端行内即改，已归档与移动端只读）
+ * - 底部吸底汇总条：权限内全量汇总（翻页不变）+ 标准分页栏
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Archive,
   ArchiveRestore,
   Download,
-  ExternalLink,
   Filter,
   ListChecks,
   MoreHorizontal,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
+  Settings2,
   Trash2,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -40,12 +39,18 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import {
+  DataTable,
   ErrorState,
-  InputField,
   PersonAvatar,
   SelectField,
   StatusBadge,
+  TableRowActions,
+  TableToolbarButton,
+  TopBarTabs,
+  type ActionConfig,
+  type TableRowActionSet,
 } from '@/components/crmwolf'
+import type { ListFieldColumnConfig, ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import { campaignListApi } from '@/api/campaignList'
 import type {
   CampaignColumn,
@@ -73,14 +78,18 @@ import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
 import LeadDetailSheet from '@/components/panels/LeadDetailSheet.vue'
 import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
-import { useHeaderStore } from '@/stores/header'
+import { useHeaderStore, type TabItem } from '@/stores/header'
+import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useMobileViewport } from '@/composables/useMobileViewport'
+import type { EmptyStateReason, FeedbackError } from '@/types/feedback'
 import { confirmDialog } from '@/utils/confirmDialog'
 import { buildDataTableExportFileName, downloadBlob } from '@/utils/downloadBlob'
 import { handleApiError } from '@/utils/errorHandler'
 
 usePageTitle()
+
+const ARCHIVED_TAB_KEY = '__ARCHIVED__'
 
 const route = useRoute()
 const router = useRouter()
@@ -135,6 +144,7 @@ const activeOpportunityId = ref<string | null>(null)
 let listsReqSeq = 0
 let itemsReqSeq = 0
 let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
 const displayedSectionLists = computed(() =>
   viewSection.value === 'ACTIVE' ? activeLists.value : archivedLists.value,
 )
@@ -153,34 +163,47 @@ const canInlineEdit = computed(
   () => !isMobile.value && currentList.value !== null && currentList.value.can_edit_cells && !isArchivedList.value,
 )
 
-const activeFilterCount = computed(() => {
-  let count = searchKeyword.value.trim() !== '' ? 1 : 0
+const activeColumnFilterCount = computed(() => {
+  let count = 0
   for (const val of Object.values(columnFilters.value)) {
     if (val && val.trim() !== '') count += 1
   }
   return count
 })
 
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
-
-const pageNumbers = computed<number[]>(() => {
-  const max = totalPages.value
-  const cur = page.value
-  const nums: number[] = []
-  const start = Math.max(1, cur - 2)
-  const end = Math.min(max, start + 4)
-  for (let i = start; i <= end; i += 1) {
-    nums.push(i)
-  }
-  return nums
-})
-
-const pageRangeStart = computed(() => (total.value === 0 ? 0 : (page.value - 1) * pageSize.value + 1))
-const pageRangeEnd = computed(() => Math.min(total.value, page.value * pageSize.value))
+const activeFilterCount = computed(
+  () => activeColumnFilterCount.value + (searchKeyword.value.trim() !== '' ? 1 : 0),
+)
 
 const primarySelectColumn = computed<CampaignColumn | null>(
   () => currentList.value?.columns.find((col) => col.field_type === 'SINGLE_SELECT') ?? null,
 )
+
+const showReplacementState = computed(
+  () => listsError.value !== null || (!listsLoading.value && displayedSectionLists.value.length === 0),
+)
+
+const showSummaryDock = computed(
+  () => currentList.value !== null && summary.value !== null && !showReplacementState.value,
+)
+
+const tableLoadError = computed<FeedbackError | null>(() => {
+  if (itemsError.value === null) return null
+  return {
+    title: '清单数据加载失败',
+    description: itemsError.value,
+    variant: 'error',
+    retryable: true,
+  }
+})
+
+const tableEmptyReason = computed<EmptyStateReason>(() => {
+  if (activeFilterCount.value > 0) return 'filtered'
+  if (summary.value && summary.value.total_raw_count > 0 && summary.value.total_visible_count === 0) {
+    return 'forbidden'
+  }
+  return 'no-data'
+})
 
 const emptyStateMessage = computed(() => {
   if (activeFilterCount.value > 0) {
@@ -192,16 +215,153 @@ const emptyStateMessage = computed(() => {
   if (summary.value && summary.value.total_raw_count > 0 && summary.value.total_visible_count === 0) {
     return {
       title: '当前权限范围内暂无可见记录',
-      description: '团队共享清单严格按你的业务查看权限展示记录，暂不含你可见的对象。',
+      description: '团队共享清单按你的业务查看权限展示记录，暂不含可见对象。',
     }
   }
   return {
     title: `本专题清单暂无${activeEntityLabel.value}`,
     description: currentList.value?.can_add_items === true
-      ? `点击右上角「+ 添加${activeEntityLabel.value}」，或从${activeEntityLabel.value}管理列表批量勾选拉入。`
+      ? `点击右上角「+ 添加${activeEntityLabel.value}」，或从${activeEntityLabel.value}管理列表批量加入。`
       : '暂无可展示的清单记录。',
   }
 })
+
+// ==================== TopBarTabs Registration ====================
+const topBarTabs = computed<TabItem[]>(() => {
+  const items: TabItem[] = activeLists.value.map((item) => ({
+    key: item.public_id,
+    label: item.name,
+    badge: item.visible_item_count,
+    badgeTone: 'muted',
+    testId: `campaign-tab-${item.public_id}`,
+  }))
+  items.push({
+    key: ARCHIVED_TAB_KEY,
+    label: '已归档',
+    badge: archivedLists.value.length,
+    badgeTone: 'muted',
+    dividerBefore: activeLists.value.length > 0,
+    testId: 'campaign-archived-tab',
+  })
+  return items
+})
+
+const topBarActiveTab = computed<string>(() => {
+  if (viewSection.value === 'ARCHIVED') return ARCHIVED_TAB_KEY
+  return selectedListId.value ?? activeLists.value[0]?.public_id ?? ARCHIVED_TAB_KEY
+})
+
+useTopBarRegistration({
+  tabs: topBarTabs,
+  activeTab: topBarActiveTab,
+  actions: () => [],
+})
+
+watch(
+  () => headerStore.activeTab,
+  (nextKey) => {
+    if (!nextKey || nextKey === topBarActiveTab.value) return
+    handleTopBarTabChange(nextKey)
+  },
+)
+
+// ==================== DataTable Field Catalog ====================
+const CAMPAIGN_FILTER_DISABLED_REASON = '专题清单通过工具栏专属列筛选弹层筛选'
+const CAMPAIGN_SORT_DISABLED_REASON = '专题清单按清单内顺序展示'
+
+function createCampaignField(key: string, label: string, column: ListFieldColumnConfig): ListFieldDefinition {
+  return {
+    key,
+    label,
+    column,
+    filter: false,
+    sort: false,
+    export: false,
+    summary: false,
+    filterDisabledReason: CAMPAIGN_FILTER_DISABLED_REASON,
+    sortDisabledReason: CAMPAIGN_SORT_DISABLED_REASON,
+  }
+}
+
+const tableFields = computed<ListFieldDefinition[]>(() => {
+  const list = currentList.value
+  if (!list) {
+    return [createCampaignField('entity_name', '名称', { width: '196px', fixed: 'left' })]
+  }
+
+  const systemFields: ListFieldDefinition[] =
+    list.entity_type === 'CUSTOMER'
+      ? [
+          createCampaignField('entity_name', '客户名称', { width: '196px', fixed: 'left' }),
+          createCampaignField('owner', '负责人', { width: '116px' }),
+          createCampaignField('license_expiry', '授权到期', { width: '98px' }),
+          createCampaignField('open_opportunity_amount', '在跟商机额', { width: '116px', align: 'right' }),
+        ]
+      : list.entity_type === 'LEAD'
+        ? [
+            createCampaignField('entity_name', '线索名称', { width: '196px', fixed: 'left' }),
+            createCampaignField('contact', '联系人 / 手机', { width: '128px' }),
+            createCampaignField('source_status', '来源与状态', { width: '150px' }),
+            createCampaignField('owner', '负责人', { width: '116px' }),
+          ]
+        : [
+            createCampaignField('entity_name', '商机与客户', { width: '196px', fixed: 'left' }),
+            createCampaignField('owner', '负责人', { width: '116px' }),
+            createCampaignField('stage_win', '阶段与赢率', { width: '124px' }),
+            createCampaignField('amount_close', '预计金额 / 成交日', { width: '136px', align: 'right' }),
+          ]
+
+  const customFields: ListFieldDefinition[] = list.columns.map((col, idx) =>
+    createCampaignField(`col_${col.column_key}`, col.name, {
+      width: col.field_type === 'SHORT_TEXT' ? '196px' : '118px',
+      inlineEditable: canInlineEdit.value,
+      headerClass: idx === 0 ? '!text-brand !border-l ![border-left-style:dashed] !border-l-brand/25' : '!text-brand',
+      cellClass: idx === 0 ? '!border-l ![border-left-style:dashed] !border-l-brand/25' : undefined,
+    }),
+  )
+
+  return [...systemFields, ...customFields]
+})
+
+function getRowActions(row: CampaignListItemRow): TableRowActionSet {
+  const secondaryActions: ActionConfig[] = []
+  if (currentList.value?.can_manage === true && !isArchivedList.value) {
+    secondaryActions.push({
+      id: 'delete',
+      label: '移出本清单',
+      icon: Trash2 as Component,
+      destructive: true,
+      risk: 'destructive',
+      resultType: 'entity-deleted',
+      handler: (): void => {
+        void handleRemoveRow(row)
+      },
+    })
+  }
+  return {
+    primaryActions: [
+      {
+        id: 'add-follow-up',
+        label: '协作待办',
+        desktopPrimary: true,
+        icon: ListChecks as Component,
+        resultType: 'entity-created',
+        handler: (): void => {
+          openCreateCollaborationTodo(row)
+        },
+      },
+    ],
+    secondaryActions,
+  }
+}
+
+function getRowLabel(row: CampaignListItemRow): string {
+  return `${activeEntityLabel.value} ${row.entity.name}`
+}
+
+function getRowTestId(row: CampaignListItemRow): string {
+  return `campaign-row-${row.entity_public_id}`
+}
 
 // ==================== Data Fetching ====================
 async function loadLists(preferredListId?: string | null): Promise<void> {
@@ -253,6 +413,7 @@ async function loadLists(preferredListId?: string | null): Promise<void> {
     if (seq === listsReqSeq) listsLoading.value = false
   }
 }
+
 async function loadItems(options?: { focusEntityId?: string | null; resetPage?: boolean }): Promise<void> {
   const listId = selectedListId.value
   if (listId === null || listId === '') {
@@ -294,7 +455,6 @@ async function loadItems(options?: { focusEntityId?: string | null; resetPage?: 
     total.value = res.total
     page.value = res.page
 
-    // Sync visible count back onto tab pill
     syncTabListMetadata(res.campaign_list)
 
     if (res.focus_found && res.focus_item_id !== null && res.focus_item_id !== undefined && res.focus_item_id !== '') {
@@ -334,7 +494,7 @@ function triggerRowHighlight(itemPublicId: string): void {
   }
   highlightedItemId.value = itemPublicId
   void nextTick(() => {
-    const el = window.document.querySelector<HTMLElement>(`[data-campaign-row-id="${itemPublicId}"]`)
+    const el = window.document.querySelector<HTMLElement>(`[data-row-key="${itemPublicId}"]`)
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   })
   highlightTimer = setTimeout(() => {
@@ -344,6 +504,18 @@ function triggerRowHighlight(itemPublicId: string): void {
 }
 
 // ==================== Interactions ====================
+function handleTopBarTabChange(key: string): void {
+  headerStore.setActiveTab(key)
+  if (key === ARCHIVED_TAB_KEY) {
+    switchSection('ARCHIVED')
+    return
+  }
+  const target = activeLists.value.find((item) => item.public_id === key)
+  if (target) {
+    selectList(target)
+  }
+}
+
 function selectList(list: CampaignList): void {
   if (selectedListId.value === list.public_id && viewSection.value === list.status) return
   viewSection.value = list.status
@@ -434,8 +606,8 @@ async function handleRemoveRow(row: CampaignListItemRow): Promise<void> {
   if (!currentList.value) return
   const targetListId = currentList.value.public_id
   const confirmed = await confirmDialog(
-    `确定将「${row.entity.name}」移出「${currentList.value.name}」吗？移出仅解除清单关联，绝不会删除原${activeEntityLabel.value}主档案。`,
-    '移出本专题清单',
+    `确定将「${row.entity.name}」移出「${currentList.value.name}」吗？移出仅解除清单关联，不会删除原${activeEntityLabel.value}记录。`,
+    '移出专题清单',
     {
       confirmText: '确认移出',
       cancelText: '取消',
@@ -455,11 +627,12 @@ async function handleRemoveRow(row: CampaignListItemRow): Promise<void> {
     handleApiError(error, '移出清单记录')
   }
 }
+
 async function handleArchiveCurrent(): Promise<void> {
   if (!currentList.value) return
   const target = currentList.value
   const confirmed = await confirmDialog(
-    `归档后「${target.name}」将移入「已归档」区变为只读留存（可查阅、可导出、可随时恢复），并自动撤下${activeEntityLabel.value}详情顶部的进行中专题提示条。`,
+    `归档后「${target.name}」将移入「已归档」区变为只读留存，支持查阅、导出与随时恢复。`,
     '归档专题清单',
     {
       confirmText: '确认归档',
@@ -515,6 +688,16 @@ async function handleExportCurrent(): Promise<void> {
   }
 }
 
+function handleSearchApply(value: string): void {
+  searchKeyword.value = value
+  void loadItems({ resetPage: true })
+}
+
+function handleSearchClear(): void {
+  searchKeyword.value = ''
+  void loadItems({ resetPage: true })
+}
+
 function toggleStatusChipFilter(value: string): void {
   const col = primarySelectColumn.value
   if (!col) return
@@ -528,7 +711,13 @@ function toggleStatusChipFilter(value: string): void {
   void loadItems({ resetPage: true })
 }
 
-function applyFilters(): void {
+function applyColumnFilters(): void {
+  filterOpen.value = false
+  void loadItems({ resetPage: true })
+}
+
+function resetColumnFilters(): void {
+  columnFilters.value = {}
   filterOpen.value = false
   void loadItems({ resetPage: true })
 }
@@ -540,9 +729,16 @@ function resetFilters(): void {
   void loadItems({ resetPage: true })
 }
 
-function goToPage(nextPage: number): void {
-  if (nextPage < 1 || nextPage > totalPages.value || nextPage === page.value) return
+function handlePageChange(nextPage: number): void {
+  if (nextPage === page.value) return
   page.value = nextPage
+  void loadItems()
+}
+
+function handlePageSizeChange(nextSize: number): void {
+  if (nextSize === pageSize.value) return
+  pageSize.value = nextSize
+  page.value = 1
   void loadItems()
 }
 
@@ -622,7 +818,6 @@ async function syncFromRoute(): Promise<void> {
 }
 
 onMounted(() => {
-  headerStore.clear()
   void syncFromRoute()
 })
 
@@ -647,100 +842,78 @@ watch(
 </script>
 
 <template>
-  <div class="campaigns-page flex h-full min-h-0 flex-col gap-space-4 px-space-6 py-space-4 max-sm:px-space-4">
-    <!-- ==================== 顶栏：左侧进行中/已归档分段胶囊 + 右侧工具栏 ==================== -->
-    <header class="flex flex-wrap items-center justify-between gap-space-3" data-testid="campaign-workbench-header">
-      <div class="flex min-w-0 flex-1 flex-wrap items-center gap-space-2">
-        <div
-          class="inline-flex max-w-full flex-wrap items-center gap-space-1 rounded-pill bg-muted/80 p-space-1 max-sm:w-full max-sm:flex-nowrap max-sm:overflow-x-auto"
-          role="tablist"
-          aria-label="专题作战清单切换"
-        >
-          <!-- 进行中专题页签 -->
-          <button
-            v-for="item in activeLists"
-            :key="item.public_id"
-            type="button"
-            role="tab"
-            :aria-selected="viewSection === 'ACTIVE' && selectedListId === item.public_id"
-            class="inline-flex h-control-sm shrink-0 max-w-full items-center gap-space-2 rounded-pill px-space-3 text-caption transition-colors"
-            :class="
-              viewSection === 'ACTIVE' && selectedListId === item.public_id
-                ? 'bg-card font-semibold text-foreground shadow-1'
-                : 'text-muted-foreground hover:text-foreground'
-            "
-            :data-testid="`campaign-tab-${item.public_id}`"
-            @click="selectList(item)"
-          >
-            <span class="rounded bg-muted px-space-1 text-caption font-medium text-muted-foreground">
-              {{ item.entity_type_label }}
-            </span>
-            <span class="max-w-44 truncate">{{ item.name }}</span>
-            <span class="tabular-nums text-muted-foreground">{{ item.visible_item_count }}</span>
-          </button>
+  <div class="flex min-h-0 flex-1 flex-col gap-space-6 p-[var(--page-padding)] max-sm:gap-space-3 max-sm:pt-space-2">
+    <DataTable
+      :fields="tableFields"
+      :data="rows"
+      row-key="public_id"
+      :loading="listsLoading || itemsLoading"
+      :load-error="tableLoadError"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      height="calc(100vh - 65px)"
+      height-strategy="fill"
+      scroll-mode="contained"
+      compact-pagination
+      row-interactive
+      detail-column-key="entity_name"
+      :get-row-label="getRowLabel"
+      :get-row-actions="getRowActions"
+      :get-row-test-id="getRowTestId"
+      :highlighted-row-key="highlightedItemId"
+      :empty-reason="tableEmptyReason"
+      :empty-title="emptyStateMessage.title"
+      :empty-description="emptyStateMessage.description"
+      :filtered-empty-title="emptyStateMessage.title"
+      :filtered-empty-description="emptyStateMessage.description"
+      v-model:search="searchKeyword"
+      :search-enabled="Boolean(currentList) && !showReplacementState"
+      search-placeholder="搜索名称、负责人、卡点…"
+      :search-loading="itemsLoading"
+      :summary-enabled="showSummaryDock"
+      :summary-unit="activeUnitLabel"
+      @update:page="handlePageChange"
+      @update:page-size="handlePageSizeChange"
+      @search-apply="handleSearchApply"
+      @search-clear="handleSearchClear"
+      @filter-reset="resetFilters"
+      @row-click="openEntityDetail"
+      @retry="void loadItems()"
+    >
+      <!-- 顶栏清单切换（复用全站 TopBarTabs） -->
+      <template #toolbarLeft>
+        <TopBarTabs
+          :tabs="topBarTabs"
+          :active-tab="topBarActiveTab"
+          :show-tab-popover="false"
+          :can-add-view="!isMobile && allowedEntityTypes.length > 0"
+          add-view-icon="plus"
+          add-view-label="新建专题清单"
+          add-view-test-id="campaign-create-btn"
+          @change="handleTopBarTabChange"
+          @add-view="openCreateDialog"
+        />
+      </template>
 
-          <span
-            v-if="activeLists.length > 0"
-            class="mx-space-1 h-4 w-px shrink-0 bg-border"
-            aria-hidden="true"
-          />
-
-          <!-- 已归档切换 -->
-          <button
-            type="button"
-            role="tab"
-            :aria-selected="viewSection === 'ARCHIVED'"
-            class="inline-flex h-control-sm shrink-0 items-center gap-space-1 rounded-pill px-space-3 text-caption transition-colors"
-            :class="
-              viewSection === 'ARCHIVED'
-                ? 'bg-card font-semibold text-foreground shadow-1'
-                : 'text-muted-foreground hover:text-foreground'
-            "
-            data-testid="campaign-archived-tab"
-            @click="switchSection('ARCHIVED')"
-          >
-            <span>已归档</span>
-            <span class="tabular-nums text-muted-foreground">{{ archivedLists.length }}</span>
-          </button>
-
-          <!-- 桌面端新建清单 + 按钮 -->
-          <button
-            v-if="!isMobile && allowedEntityTypes.length > 0"
-            type="button"
-            class="inline-flex size-control-sm items-center justify-center rounded-pill text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-            aria-label="新建专题清单"
-            data-testid="campaign-create-btn"
-            @click="openCreateDialog"
-          >
-            <Plus class="size-4" aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      <!-- 右侧工具栏（桌面端） -->
-      <div v-if="!isMobile && currentList" class="flex shrink-0 flex-wrap items-center gap-space-2">
-        <!-- 筛选 -->
-        <Popover v-model:open="filterOpen">
+      <!-- 右侧图标工具栏（对齐全站图标按钮体系） -->
+      <template v-if="currentList && !showReplacementState" #tableToolsIcons>
+        <!-- 专属列筛选 -->
+        <Popover v-if="currentList.columns.length > 0" v-model:open="filterOpen">
           <PopoverTrigger as-child>
-            <Button variant="outline" size="sm" class="rounded-pill" data-testid="campaign-filter-btn">
-              <Filter class="size-3.5" aria-hidden="true" />
-              筛选
-              <span
-                v-if="activeFilterCount > 0"
-                class="ml-space-1 inline-flex size-4 items-center justify-center rounded-full bg-brand text-caption font-semibold text-brand-foreground"
-              >
-                {{ activeFilterCount }}
-              </span>
-            </Button>
+            <TableToolbarButton
+              icon-only
+              :active="activeColumnFilterCount > 0"
+              :count="activeColumnFilterCount"
+              tooltip="筛选专属列"
+              aria-label="筛选专属列"
+              data-testid="campaign-filter-btn"
+            >
+              <Filter class="size-icon-sm" aria-hidden="true" />
+            </TableToolbarButton>
           </PopoverTrigger>
           <PopoverContent align="end" class="w-popover-md space-y-3 p-space-4">
             <div class="text-control-sm font-semibold text-foreground">筛选当前专题清单</div>
-            <InputField
-              id="campaign-filter-search"
-              v-model="searchKeyword"
-              label="关键词"
-              placeholder="搜索名称、负责人、卡点…"
-            />
             <div v-for="col in currentList.columns" :key="col.column_key">
               <SelectField
                 :id="`campaign-filter-col-${col.column_key}`"
@@ -751,211 +924,427 @@ watch(
               />
             </div>
             <div class="flex items-center justify-end gap-space-2 pt-space-2">
-              <Button type="button" variant="ghost" size="sm" @click="resetFilters">重置</Button>
-              <Button type="button" size="sm" @click="applyFilters">应用筛选</Button>
+              <Button type="button" variant="ghost" size="sm" @click="resetColumnFilters">重置</Button>
+              <Button type="button" size="sm" @click="applyColumnFilters">应用筛选</Button>
             </div>
           </PopoverContent>
         </Popover>
 
         <!-- 专属列设置 -->
-        <Button
+        <TableToolbarButton
           v-if="currentList.can_manage && !isArchivedList"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="rounded-pill"
+          icon-only
+          tooltip="专属列设置"
+          aria-label="专属列设置"
           data-testid="campaign-column-settings-btn"
           @click="openColumnSettingsDialog"
         >
-          <SlidersHorizontal class="size-3.5" aria-hidden="true" />
-          专属列设置
-        </Button>
+          <Settings2 class="size-icon-sm" aria-hidden="true" />
+        </TableToolbarButton>
 
         <!-- 导出（进行中与已归档均支持） -->
-        <Button
+        <TableToolbarButton
           v-if="currentList.can_export"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="rounded-pill"
-          :loading="exporting"
+          icon-only
+          :disabled="exporting"
+          tooltip="导出专题清单"
+          aria-label="导出专题清单"
           data-testid="campaign-export-btn"
           @click="handleExportCurrent"
         >
-          <Download class="size-3.5" aria-hidden="true" />
-          导出
-        </Button>
+          <Download class="size-icon-sm" aria-hidden="true" />
+        </TableToolbarButton>
 
-        <!-- 归档 / 恢复 -->
-        <Button
-          v-if="currentList.can_manage && !isArchivedList"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="rounded-pill"
-          data-testid="campaign-archive-btn"
-          @click="handleArchiveCurrent"
-        >
-          <Archive class="size-3.5" aria-hidden="true" />
-          归档清单
-        </Button>
-        <Button
-          v-else-if="currentList.can_manage && isArchivedList"
-          type="button"
-          variant="outline"
-          size="sm"
-          class="rounded-pill"
-          data-testid="campaign-restore-btn"
-          @click="handleRestoreCurrent"
-        >
-          <ArchiveRestore class="size-3.5" aria-hidden="true" />
-          恢复为进行中
-        </Button>
+        <!-- 更多操作（归档 / 恢复） -->
+        <DropdownMenu v-if="currentList.can_manage">
+          <DropdownMenuTrigger as-child>
+            <TableToolbarButton
+              icon-only
+              tooltip="更多操作"
+              aria-label="更多操作"
+              data-testid="campaign-more-actions-btn"
+            >
+              <MoreHorizontal class="size-icon-sm" aria-hidden="true" />
+            </TableToolbarButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" class="min-w-menu">
+            <template v-if="!isArchivedList">
+              <DropdownMenuItem @select="openColumnSettingsDialog">
+                <Settings2 class="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>专属列设置</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                data-testid="campaign-archive-btn"
+                @select="void handleArchiveCurrent()"
+              >
+                <Archive class="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>归档清单</span>
+              </DropdownMenuItem>
+            </template>
+            <DropdownMenuItem
+              v-else
+              data-testid="campaign-restore-btn"
+              @select="void handleRestoreCurrent()"
+            >
+              <ArchiveRestore class="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>恢复为进行中</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </template>
 
-        <!-- 添加记录 -->
+      <!-- 单一主操作按钮 -->
+      <template v-if="!isMobile && currentList?.can_add_items && !showReplacementState" #tableTools>
         <Button
-          v-if="currentList.can_add_items"
           type="button"
-          size="sm"
-          class="rounded-pill"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           data-testid="campaign-add-items-btn"
           @click="addItemsDialogOpen = true"
         >
           <Plus class="size-3.5" aria-hidden="true" />
           添加{{ activeEntityLabel }}
         </Button>
-      </div>
-    </header>
+      </template>
 
-    <!-- 已归档子选择条 -->
-    <div
-      v-if="viewSection === 'ARCHIVED' && archivedLists.length > 0"
-      class="flex flex-wrap items-center gap-space-2 rounded-xl border border-hairline bg-card px-space-4 py-space-2"
-      data-testid="campaign-archived-selector"
-    >
-      <span class="text-caption font-medium text-muted-foreground">已归档清单（只读留存）：</span>
-      <button
-        v-for="item in archivedLists"
-        :key="item.public_id"
-        type="button"
-        class="inline-flex h-control-sm items-center gap-space-2 rounded-pill border px-space-3 text-caption transition-colors"
-        :class="
-          selectedListId === item.public_id
-            ? 'border-brand bg-brand/10 font-semibold text-brand'
-            : 'border-hairline bg-muted/40 text-muted-foreground hover:text-foreground'
-        "
-        :data-testid="`campaign-archived-item-${item.public_id}`"
-        @click="selectList(item)"
-      >
-        <span>{{ item.entity_type_label }}</span>
-        <span>{{ item.name }}</span>
-        <span class="tabular-nums">{{ item.visible_item_count }}</span>
-      </button>
-    </div>
-
-    <!-- ==================== 主体状态处理 ==================== -->
-    <div v-if="listsError" class="flex flex-1 items-center justify-center rounded-xl border border-hairline bg-card p-space-8 shadow-1">
-      <ErrorState variant="error" title="专题清单加载失败" :description="listsError">
-        <template #action>
-          <Button type="button" variant="outline" @click="void syncFromRoute()">
-            <RotateCcw class="size-3.5" aria-hidden="true" />
-            重新加载
-          </Button>
-        </template>
-      </ErrorState>
-    </div>
-
-    <div
-      v-else-if="!listsLoading && displayedSectionLists.length === 0"
-      class="flex flex-1 items-center justify-center rounded-xl border border-hairline bg-card p-space-8 shadow-1"
-      data-testid="campaign-empty-lists"
-    >
-      <Empty class="border-0">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <ListChecks class="size-5" aria-hidden="true" />
-          </EmptyMedia>
-          <EmptyTitle>{{ viewSection === 'ARCHIVED' ? '暂无已归档专题清单' : '还没有进行中的专题作战清单' }}</EmptyTitle>
-          <EmptyDescription>
-            {{
-              viewSection === 'ARCHIVED'
-                ? '活动结束后将清单归档，历史记录会在此只读留存并支持随时恢复或导出。'
-                : '可按线索、客户或商机创建专项清单，或直接从列表页批量勾选拉人入队。'
-            }}
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent v-if="viewSection === 'ACTIVE' && !isMobile && allowedEntityTypes.length > 0">
-          <Button type="button" data-testid="campaign-empty-create-btn" @click="openCreateDialog">
-            <Plus class="size-4" aria-hidden="true" />
-            新建专题清单
-          </Button>
-        </EmptyContent>
-      </Empty>
-    </div>
-
-    <!-- ==================== 选中清单工作台 ==================== -->
-    <template v-else-if="currentList && summary">
-      <!-- 次级状态分布栏 -->
-      <div class="flex flex-wrap items-center justify-between gap-space-2 text-caption" data-testid="campaign-status-summary-bar">
-        <div class="flex flex-wrap items-center gap-space-2">
-          <span class="text-muted-foreground">清单类型</span>
-          <span class="font-semibold text-foreground">
-            {{ currentList.entity_type_label }}清单（{{ summary.total_visible_count }} {{ activeUnitLabel }} · {{ currentList.scope_label }}）
-          </span>
-          <span
-            v-if="isArchivedList"
-            class="tone-surface rounded-pill px-space-2 py-space-1 font-medium"
-            data-tone="warning"
-            data-testid="campaign-archived-readonly-badge"
+      <!-- 轻量状态快筛条 + 已归档清单切换（零横幅） -->
+      <template v-if="(viewSection === 'ARCHIVED' && archivedLists.length > 0) || (currentList && summary && !showReplacementState)" #subToolbar>
+        <div class="flex flex-col gap-space-2">
+          <!-- 已归档子切换 -->
+          <div
+            v-if="viewSection === 'ARCHIVED' && archivedLists.length > 0"
+            class="flex flex-wrap items-center gap-space-2"
+            data-testid="campaign-archived-selector"
           >
-            已归档 · 只读
-          </span>
-          <template v-if="primarySelectColumn && summary.status_chips.length > 0">
+            <span class="text-caption text-muted-foreground">已归档清单</span>
             <button
-              v-for="chip in summary.status_chips"
-              :key="chip.value"
+              v-for="item in archivedLists"
+              :key="item.public_id"
               type="button"
-              class="inline-flex rounded-pill focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-              @click="toggleStatusChipFilter(chip.value)"
+              class="inline-flex h-control-sm items-center gap-space-2 rounded-pill border px-space-3 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :class="
+                selectedListId === item.public_id
+                  ? 'border-brand bg-brand/10 font-semibold text-brand'
+                  : 'border-hairline bg-card text-muted-foreground hover:border-border hover:text-foreground'
+              "
+              :data-testid="`campaign-archived-item-${item.public_id}`"
+              @click="selectList(item)"
             >
-              <span
-                class="tone-surface inline-flex items-center gap-space-1 rounded-pill border px-space-2 py-space-1 text-caption font-medium transition-colors"
+              <span class="max-w-44 truncate">{{ item.name }}</span>
+              <span class="tabular-nums opacity-70">{{ item.visible_item_count }}</span>
+            </button>
+          </div>
+
+          <!-- 清单元信息 + 状态快筛胶囊 -->
+          <div
+            v-if="currentList && summary && !showReplacementState"
+            class="flex flex-wrap items-center gap-space-2 text-caption"
+            data-testid="campaign-status-summary-bar"
+          >
+            <span class="text-muted-foreground">
+              {{ currentList.entity_type_label }}清单 · {{ currentList.scope_label }}
+            </span>
+            <span
+              v-if="isArchivedList"
+              class="tone-surface rounded-pill px-space-2 py-0.5 font-medium"
+              data-tone="warning"
+              data-testid="campaign-archived-readonly-badge"
+            >
+              已归档 · 只读
+            </span>
+            <template v-if="primarySelectColumn && summary.status_chips.length > 0">
+              <button
+                v-for="chip in summary.status_chips"
+                :key="chip.value"
+                type="button"
+                class="inline-flex h-control-sm items-center gap-space-1 rounded-pill border px-space-3 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 :class="
                   columnFilters[primarySelectColumn.column_key] === chip.value
-                    ? 'border-brand ring-1 ring-brand/40'
-                    : 'border-transparent hover:border-border'
+                    ? 'border-brand bg-brand/10 text-brand'
+                    : 'border-hairline bg-card text-foreground hover:border-border'
                 "
-                :data-tone="normalizeCampaignTone(chip.tone)"
+                :data-testid="`campaign-status-chip-${chip.value}`"
+                @click="toggleStatusChipFilter(chip.value)"
               >
-                <span class="size-1.5 rounded-full" :class="campaignIndicatorBgClass(chip.tone)" aria-hidden="true" />
-                <span>{{ chip.label }} {{ chip.count }}</span>
-              </span>
+                <span class="size-1.5 shrink-0 rounded-full" :class="campaignIndicatorBgClass(chip.tone)" aria-hidden="true" />
+                <span>{{ chip.label }}</span>
+                <span class="tabular-nums text-muted-foreground">{{ chip.count }}</span>
+              </button>
+            </template>
+            <button
+              v-if="activeFilterCount > 0"
+              type="button"
+              class="rounded-sm px-space-1 text-caption font-medium text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="campaign-clear-filters-btn"
+              @click="resetFilters"
+            >
+              清空筛选
             </button>
-          </template>
-          <button
-            v-if="activeFilterCount > 0"
-            type="button"
-            class="text-caption font-medium text-brand hover:underline"
-            @click="resetFilters"
+          </div>
+        </div>
+      </template>
+
+      <!-- 清单级错误或无清单空态（保持 TopBarTabs 常驻可切换/新建） -->
+      <template v-if="showReplacementState" #replacement>
+        <div
+          v-if="listsError"
+          class="flex h-full min-h-60 items-center justify-center rounded-xl border border-hairline bg-card p-space-8 shadow-1"
+        >
+          <ErrorState variant="error" title="专题清单加载失败" :description="listsError">
+            <template #action>
+              <Button type="button" variant="outline" @click="void syncFromRoute()">
+                <RotateCcw class="size-3.5" aria-hidden="true" />
+                重新加载
+              </Button>
+            </template>
+          </ErrorState>
+        </div>
+
+        <div
+          v-else
+          class="flex h-full min-h-60 items-center justify-center rounded-xl border border-hairline bg-card p-space-8 shadow-1"
+          data-testid="campaign-empty-lists"
+        >
+          <Empty class="border-0">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <ListChecks class="size-5" aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>{{ viewSection === 'ARCHIVED' ? '暂无已归档专题清单' : '暂无进行中的专题清单' }}</EmptyTitle>
+              <EmptyDescription>
+                {{
+                  viewSection === 'ARCHIVED'
+                    ? '已归档的专题清单会在此只读留存，并支持随时恢复或导出。'
+                    : '按线索、客户或商机创建专题清单，或从对应列表批量加入。'
+                }}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent v-if="viewSection === 'ACTIVE' && !isMobile && allowedEntityTypes.length > 0">
+              <Button type="button" data-testid="campaign-empty-create-btn" @click="openCreateDialog">
+                <Plus class="size-4" aria-hidden="true" />
+                新建专题清单
+              </Button>
+            </EmptyContent>
+          </Empty>
+        </div>
+      </template>
+
+      <!-- 空清单 CTA -->
+      <template v-if="currentList?.can_add_items && tableEmptyReason === 'no-data'" #empty-actions>
+        <Button type="button" data-testid="campaign-empty-add-items-btn" @click="addItemsDialogOpen = true">
+          <Plus class="size-4" aria-hidden="true" />
+          添加{{ activeEntityLabel }}
+        </Button>
+      </template>
+
+      <!-- ==================== 系统列单元格 ==================== -->
+      <template #cell-entity_name="{ row }">
+        <div
+          class="data-table-stacked-cell cursor-pointer"
+          :data-testid="`campaign-open-entity-${row.entity_public_id}`"
+          @click.stop="openEntityDetail(row)"
+        >
+          <div class="flex min-w-0 items-center gap-space-2">
+            <span class="min-w-0 truncate font-semibold text-foreground transition-colors hover:text-brand">
+              {{ row.entity.name }}
+            </span>
+            <span
+              v-if="row.entity_type === 'LEAD' && row.entity.is_converted"
+              class="tone-surface shrink-0 rounded-pill px-space-2 py-0.5 text-caption font-medium"
+              data-tone="success"
+            >
+              已转化
+            </span>
+          </div>
+          <span
+            v-if="row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle"
+            class="min-w-0 truncate text-caption text-muted-foreground"
           >
-            清空筛选
-          </button>
+            {{ row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle }}
+          </span>
         </div>
+      </template>
 
-        <span class="hidden text-caption text-muted-foreground lg:inline">
-          专属列变动同步在{{ activeEntityLabel }}详情顶部反显；活动结束一键归档，主档案零污染
+      <template #cell-owner="{ row }">
+        <PersonAvatar
+          v-if="row.entity.owner_name"
+          :name="row.entity.owner_name"
+          :avatar-url="row.entity.owner_avatar_url"
+          :seed="row.entity.owner_id ?? row.entity.owner_name"
+          size="xs"
+          tone="auto"
+        />
+        <span v-else class="text-caption text-muted-foreground">
+          {{ currentList?.entity_type === 'CUSTOMER' ? '公海未分配' : currentList?.entity_type === 'LEAD' ? '公海池' : '—' }}
         </span>
-      </div>
+      </template>
 
-      <!-- 移动端只读卡片列表 -->
-      <div v-if="isMobile" class="flex-1 space-y-3 overflow-y-auto pb-space-6" data-testid="campaign-mobile-readonly-list">
-        <div class="rounded-lg border border-hairline bg-muted/50 px-space-3 py-space-2 text-caption text-muted-foreground">
-          手机端支持只读浏览专题清单与汇总；创建清单、编辑专属列请在电脑端操作。
+      <template #cell-license_expiry="{ row }">
+        <span
+          class="inline-flex items-center gap-space-2 whitespace-nowrap text-caption font-semibold tabular-nums"
+          :class="campaignTextToneClass(row.entity.license_expiry_tone)"
+        >
+          <span
+            class="h-3.5 w-1 rounded-pill"
+            :class="campaignIndicatorBgClass(row.entity.license_expiry_tone)"
+            aria-hidden="true"
+          />
+          {{ row.entity.license_expiry_label || '未授权' }}
+        </span>
+      </template>
+
+      <template #cell-open_opportunity_amount="{ row }">
+        <span
+          v-if="row.entity.open_opportunity_amount_masked"
+          class="text-caption text-muted-foreground"
+          data-testid="campaign-masked-opp-amount"
+        >
+          无商机权限
+        </span>
+        <span
+          v-else
+          class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground"
+        >
+          {{ formatCampaignCurrency(row.entity.open_opportunity_amount ?? 0) }}
+        </span>
+      </template>
+
+      <template #cell-contact="{ row }">
+        <div class="data-table-stacked-cell">
+          <span class="truncate text-caption font-medium text-foreground">{{ row.entity.contact_name || '—' }}</span>
+          <span class="truncate text-caption tabular-nums text-muted-foreground">{{ row.entity.contact_phone || '—' }}</span>
         </div>
+      </template>
 
-        <!-- 移动端全量汇总卡（翻页不变） -->
+      <template #cell-source_status="{ row }">
+        <div class="flex min-w-0 items-center gap-space-2">
+          <StatusBadge type="lead" :status="mapLeadStatusBadge(row.entity.status)" />
+          <span v-if="row.entity.source" class="min-w-0 truncate text-caption text-muted-foreground">
+            {{ row.entity.source }}
+          </span>
+        </div>
+      </template>
+
+      <template #cell-stage_win="{ row }">
+        <div class="data-table-stacked-cell">
+          <span class="truncate text-caption font-medium text-foreground">
+            {{ row.entity.stage_name || row.entity.status_label || '—' }}
+          </span>
+          <span
+            v-if="row.entity.win_probability !== null && row.entity.win_probability !== undefined"
+            class="truncate text-caption tabular-nums text-muted-foreground"
+          >
+            赢率 {{ row.entity.win_probability }}%
+          </span>
+        </div>
+      </template>
+
+      <template #cell-amount_close="{ row }">
+        <div class="data-table-stacked-cell items-end">
+          <span class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
+            {{ formatCampaignCurrency(row.entity.total_amount ?? 0) }}
+          </span>
+          <span
+            v-if="row.entity.expected_closing_date"
+            class="whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+          >
+            {{ row.entity.expected_closing_date }}
+          </span>
+        </div>
+      </template>
+
+      <!-- ==================== 动态专属列单元格 ==================== -->
+      <template
+        v-for="col in currentList?.columns ?? []"
+        :key="col.column_key"
+        #[`cell-col_${col.column_key}`]="{ row }"
+      >
+        <CampaignInlineCell
+          :column="col"
+          :value="row.custom_values[col.column_key]"
+          :display="row.custom_displays[col.column_key] ?? null"
+          :editable="canInlineEdit"
+          :team-members="teamMembers"
+          :disabled-reason="isArchivedList ? '已归档清单为只读状态，恢复后可继续编辑' : '当前不可编辑'"
+          :test-id="`campaign-cell-${row.entity_public_id}-${col.column_key}`"
+          :on-save="(val) => handleCellSave(row, col, val)"
+        />
+      </template>
+
+      <!-- ==================== 桌面端吸底全量汇总条 ==================== -->
+      <template #summary-dock>
         <section
-          class="space-y-2 rounded-xl border border-hairline bg-card px-space-4 py-space-3 shadow-1"
+          v-if="currentList && summary"
+          class="flex min-h-touch-target flex-wrap items-center justify-between gap-space-4 rounded-lg border border-hairline bg-card px-space-4 py-space-2 shadow-1"
+          aria-label="全量汇总"
+          data-testid="campaign-summary-bar"
+        >
+          <div class="flex flex-wrap items-center gap-space-6">
+            <div class="inline-flex items-center gap-space-2 text-control-sm font-semibold text-foreground">
+              <span class="size-2 rounded-full bg-brand" aria-hidden="true" />
+              <span data-testid="campaign-summary-total">
+                全部 {{ summary.total_visible_count }} {{ activeUnitLabel }}汇总
+              </span>
+            </div>
+
+            <template v-if="currentList.entity_type === 'CUSTOMER'">
+              <span class="text-caption font-semibold tabular-nums text-tone-warning" data-testid="campaign-summary-expiring">
+                30天内到期 {{ summary.expiring_30d_count ?? 0 }} 家
+              </span>
+              <span
+                v-if="summary.open_opportunity_amount_masked"
+                class="text-caption text-muted-foreground"
+                data-testid="campaign-summary-opp-masked"
+              >
+                在跟商机额无查看权限
+              </span>
+              <span
+                v-else
+                class="text-control-sm font-semibold tabular-nums text-foreground"
+                data-testid="campaign-summary-opp-amount"
+              >
+                在跟商机额合计 {{ formatCampaignCurrency(summary.open_opportunity_amount_total) }}
+              </span>
+            </template>
+
+            <template v-else-if="currentList.entity_type === 'LEAD'">
+              <span class="text-caption font-semibold tabular-nums text-tone-success" data-testid="campaign-summary-converted">
+                已转化 {{ summary.converted_count ?? 0 }} 条
+              </span>
+              <span class="text-caption font-medium tabular-nums text-muted-foreground">
+                待推进 {{ summary.active_lead_count ?? 0 }} 条
+              </span>
+            </template>
+
+            <template v-else>
+              <span class="text-caption font-semibold tabular-nums text-brand">
+                跟进中 {{ summary.open_opportunity_count ?? 0 }} 个
+              </span>
+              <span class="text-control-sm font-semibold tabular-nums text-foreground" data-testid="campaign-summary-opp-total">
+                预计金额合计 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}
+              </span>
+            </template>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-space-4">
+            <span
+              v-for="col in currentList.columns"
+              :key="col.column_key"
+              class="text-caption font-semibold tabular-nums"
+              :class="campaignTextToneClass(summaryForColumn(col.column_key)?.highlight_tone)"
+              :data-testid="`campaign-summary-col-${col.column_key}`"
+            >
+              {{ summaryForColumn(col.column_key)?.highlight_label }}
+            </span>
+          </div>
+        </section>
+      </template>
+
+      <!-- ==================== 移动端全量汇总与卡片 ==================== -->
+      <template #mobile-summary>
+        <section
+          v-if="currentList && summary"
+          class="space-y-2 rounded-lg border border-hairline bg-card px-space-4 py-space-3 shadow-1"
           aria-label="全量汇总"
           data-testid="campaign-mobile-summary-bar"
         >
@@ -995,517 +1384,51 @@ watch(
             </span>
           </div>
         </section>
+      </template>
 
-        <div v-if="itemsError" class="rounded-xl border border-hairline bg-card p-space-6 shadow-1">
-          <ErrorState variant="error" title="清单数据加载失败" :description="itemsError">
-            <template #action>
-              <Button type="button" variant="outline" size="sm" @click="void loadItems()">重试</Button>
-            </template>
-          </ErrorState>
-        </div>
-
-        <Empty v-else-if="!itemsLoading && rows.length === 0" class="rounded-xl border border-hairline bg-card shadow-1">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ListChecks class="size-5" aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>{{ emptyStateMessage.title }}</EmptyTitle>
-            <EmptyDescription>{{ emptyStateMessage.description }}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-
-        <template v-else>
-          <article
-            v-for="row in rows"
-            :key="row.public_id"
-            class="rounded-xl border border-hairline bg-card p-space-4 shadow-1"
-            :class="highlightedItemId === row.public_id ? 'ring-2 ring-brand bg-brand/5' : ''"
-            :data-campaign-row-id="row.public_id"
-            @click="openEntityDetail(row)"
-          >
-            <div class="flex items-start justify-between gap-space-2">
-              <div class="min-w-0 flex-1">
-                <div class="truncate text-body font-semibold text-foreground">{{ row.entity.name }}</div>
-                <div v-if="row.entity.subtitle" class="mt-space-1 truncate text-caption text-muted-foreground">
-                  {{ row.entity.subtitle }}
-                </div>
+      <template #mobile-card="{ row }">
+        <div class="flex flex-col gap-space-2">
+          <div class="flex items-start justify-between gap-space-2">
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-body font-semibold text-foreground">{{ row.entity.name }}</div>
+              <div
+                v-if="row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle"
+                class="mt-space-1 truncate text-caption text-muted-foreground"
+              >
+                {{ row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle }}
               </div>
-              <span v-if="row.entity.owner_name" class="shrink-0 text-caption text-muted-foreground">
-                {{ row.entity.owner_name }}
-              </span>
             </div>
-
-            <div class="mt-space-3 flex flex-wrap items-center gap-space-2">
-              <span
-                v-for="col in currentList.columns"
-                :key="col.column_key"
-                class="tone-surface rounded-pill px-space-2 py-space-1 text-caption"
-                :data-tone="normalizeCampaignTone(row.custom_displays[col.column_key]?.tone)"
-              >
-                {{ col.name }}：{{ row.custom_displays[col.column_key]?.label || '未填' }}
-              </span>
-            </div>
-          </article>
-
-          <footer
-            v-if="totalPages > 1"
-            class="flex items-center justify-between gap-space-2 rounded-xl border border-hairline bg-card px-space-3 py-space-2 text-caption text-muted-foreground"
-            data-testid="campaign-mobile-pagination"
-          >
-            <span>第 {{ page }} / {{ totalPages }} 页（共 {{ total }} {{ activeUnitLabel }}）</span>
-            <div class="flex items-center gap-space-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                :disabled="page <= 1"
-                @click="goToPage(page - 1)"
-              >
-                上一页
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                :disabled="page >= totalPages"
-                @click="goToPage(page + 1)"
-              >
-                下一页
-              </Button>
-            </div>
-          </footer>
-        </template>
-      </div>
-      <!-- 桌面端左右分区卡片表工作台（对齐图 5） -->
-      <div v-else class="flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="campaign-desktop-table-area">
-        <!-- 左右分区引导条 -->
-        <div class="mb-space-2 grid grid-cols-12 items-center gap-space-3">
-          <div class="col-span-6 rounded-lg bg-muted/60 px-space-3 py-space-1 text-caption text-muted-foreground">
-            系统实时数据 · 与{{ activeEntityLabel }}管理自动同步，点名称滑出原有详情抽屉
-          </div>
-          <div class="col-span-6 rounded-lg border border-brand/20 bg-brand/5 px-space-3 py-space-1 text-caption font-medium text-brand">
-            {{
-              isArchivedList
-                ? '本清单专属列（已归档只读 · 恢复为进行中后可继续行内编辑）'
-                : '本清单专属列（点格子行内即改 · 最多 5 列，仅保存在当前清单）'
-            }}
-          </div>
-        </div>
-
-        <!-- 滚动表格区 -->
-        <div class="min-h-0 flex-1 overflow-auto pr-space-1">
-          <div v-if="itemsError" class="flex h-60 items-center justify-center rounded-xl border border-hairline bg-card shadow-1">
-            <ErrorState variant="error" title="清单数据加载失败" :description="itemsError">
-              <template #action>
-                <Button type="button" variant="outline" @click="void loadItems()">重试</Button>
-              </template>
-            </ErrorState>
+            <PersonAvatar
+              v-if="row.entity.owner_name"
+              :name="row.entity.owner_name"
+              :avatar-url="row.entity.owner_avatar_url"
+              :seed="row.entity.owner_id ?? row.entity.owner_name"
+              size="xs"
+              tone="auto"
+            />
           </div>
 
-          <div
-            v-else-if="!itemsLoading && rows.length === 0"
-            class="flex h-64 items-center justify-center rounded-xl border border-hairline bg-card shadow-1"
-            data-testid="campaign-empty-items"
-          >
-            <Empty class="border-0">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <ListChecks class="size-5" aria-hidden="true" />
-                </EmptyMedia>
-                <EmptyTitle>{{ emptyStateMessage.title }}</EmptyTitle>
-                <EmptyDescription>{{ emptyStateMessage.description }}</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent v-if="activeFilterCount > 0">
-                <Button type="button" variant="outline" @click="resetFilters">清空筛选</Button>
-              </EmptyContent>
-              <EmptyContent v-else-if="currentList.can_add_items">
-                <Button type="button" @click="addItemsDialogOpen = true">
-                  <Plus class="size-4" aria-hidden="true" />
-                  添加{{ activeEntityLabel }}
-                </Button>
-              </EmptyContent>
-            </Empty>
-          </div>
-
-          <table v-else class="campaign-bento-table w-full min-w-[860px] border-separate border-spacing-y-2 text-left">
-            <thead>
-              <tr class="text-caption font-medium text-muted-foreground">
-                <!-- 左半：4 个系统实时列（按对象类型定制，Q4=A） -->
-                <template v-if="currentList.entity_type === 'CUSTOMER'">
-                  <th class="px-space-4 py-space-1">客户名称</th>
-                  <th class="px-space-3 py-space-1">负责人</th>
-                  <th class="px-space-3 py-space-1">授权到期</th>
-                  <th class="px-space-3 py-space-1 text-right">在跟商机额</th>
-                </template>
-                <template v-else-if="currentList.entity_type === 'LEAD'">
-                  <th class="px-space-4 py-space-1">线索名称</th>
-                  <th class="px-space-3 py-space-1">联系人 / 手机</th>
-                  <th class="px-space-3 py-space-1">来源与状态</th>
-                  <th class="px-space-3 py-space-1">负责人</th>
-                </template>
-                <template v-else>
-                  <th class="px-space-4 py-space-1">商机与客户</th>
-                  <th class="px-space-3 py-space-1">负责人</th>
-                  <th class="px-space-3 py-space-1">阶段与赢率</th>
-                  <th class="px-space-3 py-space-1 text-right">预计金额 / 成交日</th>
-                </template>
-
-                <!-- 右半：1–5 个专属列 -->
-                <th
-                  v-for="col in currentList.columns"
-                  :key="col.column_key"
-                  class="px-space-3 py-space-1 text-foreground"
-                >
-                  {{ col.name }}
-                </th>
-
-                <th class="px-space-3 py-space-1 text-right">操作</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              <tr
-                v-for="row in rows"
-                :key="row.public_id"
-                class="group transition-colors"
-                :data-campaign-row-id="row.public_id"
-                :data-entity-public-id="row.entity_public_id"
-                :data-testid="`campaign-row-${row.entity_public_id}`"
-              >
-                <!-- CUSTOMER 系统列 -->
-                <template v-if="currentList.entity_type === 'CUSTOMER'">
-                  <td class="rounded-l-md border-y border-l px-space-4 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <button
-                      type="button"
-                      class="block max-w-48 text-left hover:text-brand focus-visible:outline-none"
-                      :data-testid="`campaign-open-entity-${row.entity_public_id}`"
-                      @click="openEntityDetail(row)"
-                    >
-                      <div class="truncate text-control-sm font-semibold text-foreground transition-colors hover:text-brand">
-                        {{ row.entity.name }}
-                      </div>
-                      <div v-if="row.entity.subtitle" class="mt-space-1 truncate text-caption text-muted-foreground">
-                        {{ row.entity.subtitle }}
-                      </div>
-                    </button>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <PersonAvatar
-                      v-if="row.entity.owner_name"
-                      :name="row.entity.owner_name"
-                      :avatar="row.entity.owner_avatar_url ?? undefined"
-                      size="sm"
-                    />
-                    <span v-else class="text-caption text-muted-foreground">公海未分配</span>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <span
-                      class="inline-flex items-center gap-space-2 whitespace-nowrap text-caption font-semibold tabular-nums"
-                      :class="campaignTextToneClass(row.entity.license_expiry_tone)"
-                    >
-                      <span
-                        class="h-3.5 w-1 rounded-pill"
-                        :class="campaignIndicatorBgClass(row.entity.license_expiry_tone)"
-                      />
-                      {{ row.entity.license_expiry_label || '未授权' }}
-                    </span>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 text-right align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <span
-                      v-if="row.entity.open_opportunity_amount_masked"
-                      class="text-caption text-muted-foreground"
-                      data-testid="campaign-masked-opp-amount"
-                    >
-                      无商机权限
-                    </span>
-                    <span
-                      v-else
-                      class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground"
-                    >
-                      {{ formatCampaignCurrency(row.entity.open_opportunity_amount ?? 0) }}
-                    </span>
-                  </td>
-                </template>
-
-                <!-- LEAD 系统列 -->
-                <template v-else-if="currentList.entity_type === 'LEAD'">
-                  <td class="rounded-l-md border-y border-l px-space-4 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <button
-                      type="button"
-                      class="block max-w-60 text-left hover:text-brand focus-visible:outline-none"
-                      :data-testid="`campaign-open-entity-${row.entity_public_id}`"
-                      @click="openEntityDetail(row)"
-                    >
-                      <div class="flex items-center gap-space-2">
-                        <span class="truncate text-control-sm font-semibold text-foreground transition-colors hover:text-brand">
-                          {{ row.entity.name }}
-                        </span>
-                        <span
-                          v-if="row.entity.is_converted"
-                          class="tone-surface shrink-0 rounded-pill px-space-2 py-0.5 text-caption font-medium"
-                          data-tone="success"
-                        >
-                          已转化
-                        </span>
-                      </div>
-                      <div v-if="row.entity.subtitle" class="mt-space-1 truncate text-caption text-muted-foreground">
-                        {{ row.entity.subtitle }}
-                      </div>
-                    </button>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <div class="text-caption font-medium text-foreground">{{ row.entity.contact_name || '-' }}</div>
-                    <div class="mt-space-1 text-caption tabular-nums text-muted-foreground">{{ row.entity.contact_phone || '-' }}</div>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <div class="flex items-center gap-space-2">
-                      <StatusBadge type="lead" :status="mapLeadStatusBadge(row.entity.status)" />
-                      <span v-if="row.entity.source" class="truncate text-caption text-muted-foreground">{{ row.entity.source }}</span>
-                    </div>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <PersonAvatar
-                      v-if="row.entity.owner_name"
-                      :name="row.entity.owner_name"
-                      :avatar="row.entity.owner_avatar_url ?? undefined"
-                      size="sm"
-                    />
-                    <span v-else class="text-caption text-muted-foreground">公海池</span>
-                  </td>
-                </template>
-
-                <!-- OPPORTUNITY 系统列 -->
-                <template v-else>
-                  <td class="rounded-l-md border-y border-l px-space-4 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <button
-                      type="button"
-                      class="block max-w-60 text-left hover:text-brand focus-visible:outline-none"
-                      :data-testid="`campaign-open-entity-${row.entity_public_id}`"
-                      @click="openEntityDetail(row)"
-                    >
-                      <div class="truncate text-control-sm font-semibold text-foreground transition-colors hover:text-brand">
-                        {{ row.entity.name }}
-                      </div>
-                      <div v-if="row.entity.customer_name" class="mt-space-1 truncate text-caption text-muted-foreground">
-                        {{ row.entity.customer_name }}
-                      </div>
-                    </button>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <PersonAvatar
-                      v-if="row.entity.owner_name"
-                      :name="row.entity.owner_name"
-                      :avatar="row.entity.owner_avatar_url ?? undefined"
-                      size="sm"
-                    />
-                    <span v-else class="text-caption text-muted-foreground">-</span>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <div class="text-caption font-medium text-foreground">{{ row.entity.stage_name || row.entity.status_label || '-' }}</div>
-                    <div v-if="row.entity.win_probability !== null && row.entity.win_probability !== undefined" class="mt-space-1 text-caption tabular-nums text-muted-foreground">
-                      赢率 {{ row.entity.win_probability }}%
-                    </div>
-                  </td>
-                  <td class="border-y px-space-3 py-space-3 text-right align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                    <span class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
-                      {{ formatCampaignCurrency(row.entity.total_amount ?? 0) }}
-                    </span>
-                    <div v-if="row.entity.expected_closing_date" class="mt-space-1 text-caption tabular-nums text-muted-foreground">
-                      {{ row.entity.expected_closing_date }}
-                    </div>
-                  </td>
-                </template>
-
-                <!-- 右半：1–5 个专属列（行内即改） -->
-                <td
-                  v-for="(col, colIdx) in currentList.columns"
-                  :key="col.column_key"
-                  class="border-y px-space-2 py-space-3 align-middle transition-colors"
-                  :class="[
-                    highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset',
-                    colIdx === 0 ? 'border-l border-dashed border-l-brand/25' : '',
-                    col.field_type === 'SHORT_TEXT' ? 'max-w-52' : 'whitespace-nowrap',
-                  ]"
-                >
-                  <CampaignInlineCell
-                    :column="col"
-                    :value="row.custom_values[col.column_key]"
-                    :display="row.custom_displays[col.column_key] ?? null"
-                    :editable="canInlineEdit"
-                    :team-members="teamMembers"
-                    :disabled-reason="isArchivedList ? '已归档清单为只读状态，恢复后可继续编辑' : '当前不可编辑'"
-                    :test-id="`campaign-cell-${row.entity_public_id}-${col.column_key}`"
-                    :on-save="(val) => handleCellSave(row, col, val)"
-                  />
-                </td>
-
-                <!-- 行末操作：详情 + ··· -->
-                <td class="rounded-r-md border-y border-r px-space-3 py-space-3 text-right align-middle transition-colors" :class="highlightedItemId === row.public_id ? 'border-brand/50 bg-brand/5' : 'border-hairline bg-card group-hover:bg-surface-inset'">
-                  <div class="inline-flex items-center justify-end gap-space-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      class="rounded-pill bg-muted/60 px-space-3 text-caption font-medium text-foreground hover:bg-muted"
-                      @click="openEntityDetail(row)"
-                    >
-                      详情
-                    </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger as-child>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
-                          :aria-label="`更多操作：${row.entity.name}`"
-                          :data-testid="`campaign-row-menu-${row.entity_public_id}`"
-                        >
-                          <MoreHorizontal class="size-4" aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" class="min-w-menu">
-                        <DropdownMenuItem
-                          :data-testid="`campaign-row-create-todo-${row.entity_public_id}`"
-                          @select="openCreateCollaborationTodo(row)"
-                        >
-                          <ListChecks class="size-4 text-brand" aria-hidden="true" />
-                          <span class="text-brand font-medium">新建协作待办</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem @select="openEntityDetail(row)">
-                          <ExternalLink class="size-4 text-muted-foreground" aria-hidden="true" />
-                          打开{{ activeEntityLabel }}详情
-                        </DropdownMenuItem>
-                        <template v-if="currentList.can_manage && !isArchivedList">
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            class="text-tone-danger"
-                            :data-testid="`campaign-row-remove-${row.entity_public_id}`"
-                            @select="void handleRemoveRow(row)"
-                          >
-                            <Trash2 class="size-4" aria-hidden="true" />
-                            移出本清单
-                          </DropdownMenuItem>
-                        </template>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- ==================== 底部全量汇总条（翻页不变，对齐图 5） ==================== -->
-        <section
-          class="mt-space-3 flex flex-wrap items-center justify-between gap-space-4 rounded-xl border border-hairline bg-card px-space-4 py-space-3 shadow-1"
-          aria-label="全量汇总"
-          data-testid="campaign-summary-bar"
-        >
-          <div class="flex flex-wrap items-center gap-space-6">
-            <div class="inline-flex items-center gap-space-2 text-control-sm font-semibold text-foreground">
-              <span class="size-2 rounded-full bg-brand" aria-hidden="true" />
-              <span data-testid="campaign-summary-total">
-                全部 {{ summary.total_visible_count }} {{ activeUnitLabel }}汇总
-              </span>
-            </div>
-
-            <!-- 客户汇总指标 -->
-            <template v-if="currentList.entity_type === 'CUSTOMER'">
-              <span class="text-caption font-semibold tabular-nums text-tone-warning" data-testid="campaign-summary-expiring">
-                30天内 {{ summary.expiring_30d_count ?? 0 }} 家
-              </span>
-              <span
-                v-if="summary.open_opportunity_amount_masked"
-                class="text-caption text-muted-foreground"
-                data-testid="campaign-summary-opp-masked"
-              >
-                在跟商机额无查看权限
-              </span>
-              <span
-                v-else
-                class="text-control-sm font-semibold tabular-nums text-foreground"
-                data-testid="campaign-summary-opp-amount"
-              >
-                合计 {{ formatCampaignCurrency(summary.open_opportunity_amount_total) }}
-              </span>
-            </template>
-
-            <!-- 线索汇总指标 -->
-            <template v-else-if="currentList.entity_type === 'LEAD'">
-              <span class="text-caption font-semibold tabular-nums text-tone-success" data-testid="campaign-summary-converted">
-                已转化 {{ summary.converted_count ?? 0 }} 条
-              </span>
-              <span class="text-caption font-medium tabular-nums text-muted-foreground">
-                待推进 {{ summary.active_lead_count ?? 0 }} 条
-              </span>
-            </template>
-
-            <!-- 商机汇总指标 -->
-            <template v-else>
-              <span class="text-caption font-semibold tabular-nums text-brand">
-                跟进中 {{ summary.open_opportunity_count ?? 0 }} 个
-              </span>
-              <span class="text-control-sm font-semibold tabular-nums text-foreground" data-testid="campaign-summary-opp-total">
-                合计 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}
-              </span>
-            </template>
-          </div>
-
-          <!-- 专属列全量汇总 -->
-          <div class="flex flex-wrap items-center gap-space-4">
+          <div v-if="currentList && currentList.columns.length > 0" class="flex flex-wrap items-center gap-space-2">
             <span
               v-for="col in currentList.columns"
               :key="col.column_key"
-              class="text-caption font-semibold tabular-nums"
-              :class="campaignTextToneClass(summaryForColumn(col.column_key)?.highlight_tone)"
-              :data-testid="`campaign-summary-col-${col.column_key}`"
+              class="tone-surface rounded-pill px-space-2 py-0.5 text-caption"
+              :data-tone="normalizeCampaignTone(row.custom_displays[col.column_key]?.tone)"
             >
-              {{ summaryForColumn(col.column_key)?.highlight_label }}
+              {{ col.name }}：{{ row.custom_displays[col.column_key]?.label || '未填' }}
             </span>
           </div>
-        </section>
+        </div>
+      </template>
 
-        <!-- ==================== 底部分页栏 ==================== -->
-        <footer class="mt-space-2 flex flex-wrap items-center justify-between gap-space-2 text-caption text-muted-foreground">
-          <span>
-            显示第 {{ pageRangeStart }}–{{ pageRangeEnd }} 条，共 {{ total }} {{ activeUnitLabel }}{{ activeEntityLabel }} · 清单专属列实时保存并同步详情反显
-          </span>
-          <div v-if="totalPages > 1" class="flex items-center gap-space-1" data-testid="campaign-pagination">
-            <button
-              v-for="num in pageNumbers"
-              :key="num"
-              type="button"
-              class="inline-flex size-control-sm items-center justify-center rounded-pill text-caption font-medium tabular-nums transition-colors"
-              :class="
-                num === page
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              "
-              :data-testid="`campaign-page-${num}`"
-              @click="goToPage(num)"
-            >
-              {{ num }}
-            </button>
-          </div>
-        </footer>
-      </div>
-    </template>
-
-    <div
-      v-else-if="itemsError"
-      class="flex flex-1 items-center justify-center rounded-xl border border-hairline bg-card p-space-8 shadow-1"
-      data-testid="campaign-items-error-fallback"
-    >
-      <ErrorState variant="error" title="清单数据加载失败" :description="itemsError">
-        <template #action>
-          <Button type="button" variant="outline" @click="void loadItems()">
-            <RotateCcw class="size-3.5" aria-hidden="true" />
-            重试
-          </Button>
-        </template>
-      </ErrorState>
-    </div>
+      <template #mobile-actions="{ row }">
+        <TableRowActions
+          :row="row"
+          v-bind="getRowActions(row)"
+          size="lg"
+        />
+      </template>
+    </DataTable>
 
     <!-- ==================== 弹窗与原地详情抽屉 ==================== -->
     <CampaignListFormDialog
@@ -1526,7 +1449,6 @@ watch(
       :entity-type="currentList.entity_type"
       @added="void handleItemsAdded()"
     />
-
 
     <CollaborationTodoCreateDialog
       v-model:open="todoDialogOpen"

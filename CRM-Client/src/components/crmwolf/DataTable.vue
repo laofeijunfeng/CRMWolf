@@ -260,6 +260,10 @@ interface Props {
   summaryUnit?: string | undefined
   /** 移动端顶部汇总条指标配置 */
   mobileSummaryMetrics?: readonly MobileSummaryMetricConfig[] | undefined
+  /** 高亮行标识（如专题清单定位聚焦行） */
+  highlightedRowKey?: string | number | null | undefined
+  /** 可选自定义行 data-testid 生成器 */
+  getRowTestId?: ((row: T, index: number) => string | undefined) | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -342,6 +346,8 @@ const props = withDefaults(defineProps<Props>(), {
   summaryPreferences: undefined,
   summaryUnit: '条',
   mobileSummaryMetrics: () => [],
+  highlightedRowKey: null,
+  getRowTestId: undefined,
 })
 
   // ==================== Emits ====================
@@ -689,17 +695,23 @@ const hasVisibleNumericSummaryColumn = computed(() => {
 })
 
 const slots = useSlots()
+const hasCustomSummaryDock = computed(() => Boolean(slots['summary-dock']))
 const isSummaryRowVisible = computed(() =>
   props.summaryEnabled === true
   && !props.embedded
   && !listBodyHidden.value
   && !isInitialLoading.value
   && !hasBlockingError.value
-  && hasVisibleNumericSummaryColumn.value
   && (
-    props.summaryLoading === true
-    || Boolean(props.summaryError)
-    || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
+    hasCustomSummaryDock.value
+    || (
+      hasVisibleNumericSummaryColumn.value
+      && (
+        props.summaryLoading === true
+        || Boolean(props.summaryError)
+        || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
+      )
+    )
   )
 )
 const isBatchBarVisible = computed(() =>
@@ -1396,7 +1408,7 @@ function syncSummaryLayout(): void {
     scrollLeft.value = contentEl.scrollLeft
   }
 
-  if (!isSummaryRowVisible.value) return
+  if (!isSummaryRowVisible.value || hasCustomSummaryDock.value) return
 
   const summaryEl = summaryScrollerRef.value
   const contentGutter = Math.max(0, contentEl.offsetWidth - contentEl.clientWidth)
@@ -1610,7 +1622,7 @@ onBeforeUnmount(() => {
         </ContextMenuContent>
       </ContextMenu>
       <div
-        v-if="hasTableTools || $slots['tableTools'] || $slots['tableToolsBefore'] || $slots['toolbarLeft']"
+        v-if="hasTableTools || $slots['tableTools'] || $slots['tableToolsBefore'] || $slots['tableToolsIcons'] || $slots['toolbarLeft']"
         class="data-table-tools"
         :class="{ 'data-table-tools--desktop-only': !props.searchEnabled }"
       >
@@ -1668,14 +1680,19 @@ onBeforeUnmount(() => {
             @column-config-save="handleColumnConfigSave"
             @column-config-reset="handleColumnConfigReset(activeColumnConfigScope)"
           />
+          <slot name="tableToolsIcons" />
           <span
-            v-if="hasTableTools && $slots['tableTools']"
+            v-if="(hasTableTools || $slots['tableToolsIcons']) && $slots['tableTools']"
             class="data-table-tools-divider"
             aria-hidden="true"
           />
           <slot name="tableTools" />
           </div>
         </div>
+      </div>
+
+      <div v-if="!embedded && $slots['subToolbar']" class="mb-space-2 shrink-0">
+        <slot name="subToolbar" />
       </div>
 
       <ListViewStateSummary
@@ -1793,8 +1810,9 @@ onBeforeUnmount(() => {
           </Button>
         </div>
         <div v-if="resolvedMobileMode === 'card'" class="data-table-mobile-list">
+          <slot v-if="props.summaryEnabled && !props.embedded && $slots['mobile-summary']" name="mobile-summary" />
           <MobileListSummaryBar
-            v-if="props.summaryEnabled && !props.embedded"
+            v-else-if="props.summaryEnabled && !props.embedded"
             :summary-data="props.summaryData ?? null"
             :loading="props.summaryLoading ?? false"
             :error="props.summaryError ?? null"
@@ -1806,8 +1824,13 @@ onBeforeUnmount(() => {
           <div
             v-for="(row, index) in data"
             :key="getRowKey(row, index)"
+            :data-row-key="String(getRowKey(row, index))"
+            :data-testid="props.getRowTestId?.(row, index)"
             class="data-table-mobile-card"
-            :class="{ 'is-interactive': rowInteractive }"
+            :class="{
+              'is-interactive': rowInteractive,
+              'border-brand bg-brand/5': highlightedRowKey !== null && highlightedRowKey !== undefined && getRowKey(row, index) === highlightedRowKey,
+            }"
             @click="handleCardClick($event, row, index)"
             @keydown="handleCardKeydown($event, row, index)"
           >
@@ -1871,6 +1894,9 @@ onBeforeUnmount(() => {
                   清除筛选
                 </Button>
               </EmptyContent>
+              <EmptyContent v-else-if="$slots['empty-actions']">
+                <slot name="empty-actions" />
+              </EmptyContent>
             </Empty>
           </div>
           <MobileInfiniteSentinel
@@ -1904,7 +1930,8 @@ onBeforeUnmount(() => {
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
-                  col.fixed === 'right' && showRightShadow ? 'has-shadow' : ''
+                  col.fixed === 'right' && showRightShadow ? 'has-shadow' : '',
+                  col.headerClass ?? '',
                 ]"
                 :style="{
                   width: col.width,
@@ -1917,7 +1944,7 @@ onBeforeUnmount(() => {
               >
                 <span v-if="col.inlineEditable" class="inline-flex items-center gap-space-1">
                   <span>{{ col.title }}</span>
-                  <Pencil class="data-table-header-edit-icon h-3 w-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
+                  <Pencil class="data-table-header-edit-icon h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
                 </span>
                 <template v-else>{{ col.title }}</template>
               </th>
@@ -1935,12 +1962,15 @@ onBeforeUnmount(() => {
             <tr
               v-for="(row, index) in data"
               :key="getRowKey(row, index)"
+              :data-row-key="String(getRowKey(row, index))"
+              :data-testid="props.getRowTestId?.(row, index)"
               class="data-table-row"
               :tabindex="rowInteractive ? -1 : undefined"
               :class="{
                 'is-interactive': rowInteractive,
                 'is-context-open': rowMenuOpen && rowMenuRow === row,
                 'is-selected': isRowSelected(row, index),
+                'is-highlighted': highlightedRowKey !== null && highlightedRowKey !== undefined && getRowKey(row, index) === highlightedRowKey,
                 'has-multiline': hasMultilineColumn
               }"
               @click="handleRowClick(row, index, $event)"
@@ -1994,7 +2024,8 @@ onBeforeUnmount(() => {
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
-                  col.fixed === 'right' && showRightShadow ? 'has-shadow' : ''
+                  col.fixed === 'right' && showRightShadow ? 'has-shadow' : '',
+                  col.cellClass ?? '',
                 ]"
                 :style="{
                   ...(col.fixed ? {
@@ -2047,6 +2078,9 @@ onBeforeUnmount(() => {
                       清除筛选
                     </Button>
                   </EmptyContent>
+                  <EmptyContent v-else-if="$slots['empty-actions']">
+                    <slot name="empty-actions" />
+                  </EmptyContent>
                 </Empty>
               </td>
             </tr>
@@ -2073,12 +2107,15 @@ onBeforeUnmount(() => {
         :class="[
           {
             'has-mobile-cards': resolvedMobileMode === 'card',
+            '!mx-0 !mt-space-2 !mb-0 !pr-0': hasCustomSummaryDock,
           },
           `data-table-summary-dock--${effectiveScrollMode}`
         ]"
-        :style="summaryDockStyle"
+        :style="hasCustomSummaryDock ? undefined : summaryDockStyle"
       >
+        <slot v-if="hasCustomSummaryDock" name="summary-dock" />
         <div
+          v-else
           ref="summaryScrollerRef"
           class="data-table-summary-scroller w-full overflow-x-auto overflow-y-auto"
           @scroll="handleSummaryScroll"
@@ -3105,7 +3142,7 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         }
       }
 
-      &.is-selected {
+      &.is-selected, &.is-highlighted {
         > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
         > .data-table-cell.fixed-left, > .data-table-cell.fixed-right,
         > .data-table-selection-cell, > .data-table-actions-cell {

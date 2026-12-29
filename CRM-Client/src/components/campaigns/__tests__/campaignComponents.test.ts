@@ -199,4 +199,124 @@ describe('CampaignInlineCell', () => {
     expect(onSave).toHaveBeenCalledTimes(1)
     expect(toastErrorMock).toHaveBeenCalledWith('已归档的专题清单为只读状态，不可修改专属列')
   })
+
+  it('supports SINGLE_SELECT option picking and clearing through InlineEditCell', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(CampaignInlineCell, {
+      attachTo: document.body,
+      props: {
+        column: {
+          id: 'cmc_select',
+          column_key: 'renewal_intent',
+          name: '续费意向',
+          field_type: 'SINGLE_SELECT',
+          sort_order: 0,
+          options: [
+            { value: 'risk', label: '有风险', tone: 'danger' },
+            { value: 'locked', label: '已锁定续费', tone: 'success' },
+          ],
+        },
+        value: 'risk',
+        display: { label: '有风险', tone: 'danger', is_legacy_option: false },
+        editable: true,
+        onSave,
+        testId: 'cell-intent',
+      },
+    })
+    wrappers.push(wrapper)
+
+    await wrapper.get('[data-testid="cell-intent-trigger"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector<HTMLButtonElement>('[data-testid="cell-intent-opt-locked"]')?.click()
+    await flushPromises()
+    expect(onSave).toHaveBeenCalledWith('locked')
+
+    await wrapper.get('[data-testid="cell-intent-trigger"]').trigger('click')
+    await flushPromises()
+    document.body.querySelector<HTMLButtonElement>('[data-testid="cell-intent-clear"]')?.click()
+    await flushPromises()
+    expect(onSave).toHaveBeenCalledWith(null)
+  })
+
+  it('renders PersonAvatar with real avatarUrl and supports member search for TEAM_MEMBER columns', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(CampaignInlineCell, {
+      attachTo: document.body,
+      props: {
+        column: {
+          id: 'cmc_member',
+          column_key: 'support_owner',
+          name: '协同支持',
+          field_type: 'TEAM_MEMBER',
+          sort_order: 1,
+          options: [],
+        },
+        value: 'u_1',
+        display: {
+          label: '周明哲',
+          tone: 'neutral',
+          is_legacy_option: false,
+          member: {
+            id: 'u_1',
+            name: '周明哲',
+            avatar_url: 'https://cdn.example.com/zhou.png',
+            is_active: true,
+          },
+        },
+        teamMembers: [
+          { id: 'u_1', name: '周明哲', avatar_url: 'https://cdn.example.com/zhou.png', is_active: true },
+          { id: 'u_2', name: '苏晚晴', avatar_url: 'https://cdn.example.com/su.png', is_active: true },
+        ],
+        editable: true,
+        onSave,
+        testId: 'cell-support',
+      },
+    })
+    wrappers.push(wrapper)
+
+    const avatarComp = wrapper.findComponent({ name: 'PersonAvatar' })
+    expect(avatarComp.exists()).toBe(true)
+    expect(avatarComp.props('avatarUrl')).toBe('https://cdn.example.com/zhou.png')
+
+    await wrapper.get('[data-testid="cell-support-trigger"]').trigger('click')
+    await flushPromises()
+    const searchInput = document.body.querySelector<HTMLInputElement>('[data-testid="cell-support-search"]')
+    expect(searchInput).not.toBeNull()
+    if (searchInput) {
+      searchInput.value = '苏晚晴'
+      searchInput.dispatchEvent(new Event('input'))
+    }
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="cell-support-member-u_1"]')).toBeNull()
+    document.body.querySelector<HTMLButtonElement>('[data-testid="cell-support-member-u_2"]')?.click()
+    await flushPromises()
+    expect(onSave).toHaveBeenCalledWith('u_2')
+  })
+
+  it('keeps archived/readonly cells non-editable without firing onSave', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(CampaignInlineCell, {
+      props: {
+        column: {
+          id: 'cmc_select',
+          column_key: 'renewal_intent',
+          name: '续费意向',
+          field_type: 'SINGLE_SELECT',
+          sort_order: 0,
+          options: [{ value: 'risk', label: '有风险', tone: 'danger' }],
+        },
+        value: 'risk',
+        display: { label: '有风险', tone: 'danger', is_legacy_option: false },
+        editable: false,
+        disabledReason: '已归档清单为只读状态，恢复后可继续编辑',
+        onSave,
+        testId: 'cell-readonly',
+      },
+    })
+    wrappers.push(wrapper)
+
+    expect(wrapper.find('[data-testid="cell-readonly-trigger"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cell-readonly-readonly"]').exists()).toBe(true)
+    expect(onSave).not.toHaveBeenCalled()
+  })
 })

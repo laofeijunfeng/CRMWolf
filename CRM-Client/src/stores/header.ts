@@ -36,6 +36,12 @@ export interface TabItem {
   disabled?: boolean
   /** 徽标内容（如待办数量） */
   badge?: number | string
+  /** 徽标视觉语义：destructive（待办红点，默认）| muted（轻量计数） */
+  badgeTone?: 'destructive' | 'muted'
+  /** 是否在该页签前显示竖向分隔线 */
+  dividerBefore?: boolean
+  /** 可选测试定位标识 */
+  testId?: string
   /** 是否为用户自定义视图 */
   isCustomView?: boolean
   /** 视图来源，用于区分系统预设与用户保存的视图 */
@@ -86,6 +92,9 @@ const areTabsEqual = (left: TabItem[] | null, right: TabItem[] | null): boolean 
       tab.label === nextTab.label &&
       tab.disabled === nextTab.disabled &&
       tab.badge === nextTab.badge &&
+      tab.badgeTone === nextTab.badgeTone &&
+      tab.dividerBefore === nextTab.dividerBefore &&
+      tab.testId === nextTab.testId &&
       tab.isCustomView === nextTab.isCustomView &&
       tab.viewKind === nextTab.viewKind &&
       tab.customViewId === nextTab.customViewId &&

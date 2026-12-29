@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * EntityCampaignBacklinkBar - 详情抽屉顶部「进行中专题清单」轻量只读反显条（CRM-320，对齐图 4 右侧）
+ * EntityCampaignBacklinkBar - 详情抽屉顶部「所属专题清单」轻量只读展示条
  * - 仅展示当前登录人可见的进行中专题清单与核心状态/卡点摘要；
  * - 已归档清单自动撤下，不常驻打扰；
  * - 审批只读下钻（readonly）或嵌入模式（embedded）下严格隐藏。

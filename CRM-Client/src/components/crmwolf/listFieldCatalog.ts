@@ -43,6 +43,8 @@ export interface ListFieldColumnConfig {
   visible?: boolean | undefined
   multiline?: boolean | undefined
   inlineEditable?: boolean | undefined
+  headerClass?: string | undefined
+  cellClass?: string | undefined
 }
 
 export interface ListFieldQueryConfig {
@@ -135,6 +137,8 @@ export interface DataTableColumn {
   visible?: boolean | undefined
   multiline?: boolean | undefined
   inlineEditable?: boolean | undefined
+  headerClass?: string | undefined
+  cellClass?: string | undefined
   summary?: DataTableColumnSummary
 }
 
@@ -397,6 +401,8 @@ export function projectListFieldCatalog(
       if (column.visible !== undefined) projected.visible = column.visible
       if (column.multiline !== undefined) projected.multiline = column.multiline
       if (column.inlineEditable !== undefined) projected.inlineEditable = column.inlineEditable
+      if (column.headerClass !== undefined) projected.headerClass = column.headerClass
+      if (column.cellClass !== undefined) projected.cellClass = column.cellClass
       const summary = resolveListFieldSummary(field)
       if (summary !== undefined) projected.summary = summary
       columns.push(projected)

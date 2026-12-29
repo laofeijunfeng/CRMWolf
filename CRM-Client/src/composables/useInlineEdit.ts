@@ -12,6 +12,9 @@ export interface InlineEditOption {
   label: string
   disabled?: boolean
   inactive?: boolean
+  indicatorClass?: string
+  avatarUrl?: string | null | undefined
+  avatarSeed?: string | number | null | undefined
 }
 
 export interface InlineEditCoordinator {
