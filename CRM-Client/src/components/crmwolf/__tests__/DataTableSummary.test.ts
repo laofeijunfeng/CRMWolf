@@ -485,6 +485,182 @@ describe('DataTable summary integration', () => {
     const summaryChanges = wrapper.emitted('summary-change')
     expect(summaryChanges?.[summaryChanges.length - 1]).toEqual([{ total_amount: 'sum' }])
   })
+
+  it('docks the summary bar outside the main scrolling table between scroll stage and footer, with batch bar above it', () => {
+    const wrapper = trackMount(
+      mount(DataTable, {
+        props: {
+          fields: tableFields,
+          data: tableRows,
+          rowKey: 'id',
+          selectable: true,
+          selectedRowKeys: [1],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          summaryEnabled: true,
+          summaryData: { ...sampleSummaryData, total: 1 },
+        },
+        slots: {
+          'batch-bar': '<div data-testid="batch-bar-stub">已选 1 条</div>',
+        },
+      }),
+    )
+
+    // Main scrolling table must NOT contain the summary row (no sticky tfoot)
+    expect(wrapper.get('table.data-table').find('[data-testid="data-table-summary-row"]').exists()).toBe(false)
+
+    // Three-tier structure: scroll-stage -> summary-dock -> footer
+    const cardChildren = Array.from(wrapper.get('.data-table-card').element.children)
+    const stageIdx = cardChildren.findIndex((el) => el.classList.contains('data-table-scroll-stage'))
+    const summaryIdx = cardChildren.findIndex((el) => el.classList.contains('data-table-summary-dock'))
+    const footerIdx = cardChildren.findIndex((el) => el.classList.contains('data-table-footer'))
+    expect(stageIdx).toBeGreaterThanOrEqual(0)
+    expect(summaryIdx).toBe(stageIdx + 1)
+    expect(footerIdx).toBe(summaryIdx + 1)
+
+    // Summary row lives inside the dedicated docked table
+    expect(wrapper.find('.data-table-summary-dock [data-testid="data-table-summary-row"]').exists()).toBe(true)
+
+    // Batch action bar lives inside scroll-stage (above summary dock, never between summary and footer)
+    expect(wrapper.find('.data-table-scroll-stage .data-table-batch-bar [data-testid="batch-bar-stub"]').exists()).toBe(true)
+    expect(wrapper.get('.data-table-summary-dock').find('[data-testid="batch-bar-stub"]').exists()).toBe(false)
+  })
+
+  it('synchronizes horizontal scrollLeft bidirectionally between body and docked summary scroller', async () => {
+    const wrapper = trackMount(
+      mount(DataTable, {
+        props: {
+          fields: tableFields,
+          data: tableRows,
+          rowKey: 'id',
+          total: 120,
+          page: 1,
+          pageSize: 20,
+          summaryEnabled: true,
+          summaryData: sampleSummaryData,
+          getRowActions: () => ({
+            primaryActions: [{ label: '编辑', handler: vi.fn() }],
+            secondaryActions: [],
+          }),
+        },
+      }),
+    )
+    await flushPromises()
+
+    const contentEl = wrapper.get('.data-table-content').element as HTMLElement
+    const summaryEl = wrapper.get('.data-table-summary-scroller').element as HTMLElement
+    Object.defineProperty(contentEl, 'scrollWidth', { configurable: true, value: 1200 })
+    Object.defineProperty(contentEl, 'clientWidth', { configurable: true, value: 800 })
+
+    // Body scroll -> summary scroll + left/right fixed shadows
+    contentEl.scrollLeft = 180
+    await wrapper.get('.data-table-content').trigger('scroll')
+    expect(summaryEl.scrollLeft).toBe(180)
+    expect(wrapper.get('.data-table-summary-cell--first').classes()).toContain('has-shadow')
+    expect(wrapper.get('.data-table-summary-actions-cell').classes()).toContain('has-shadow')
+
+    // Summary scroll -> body scroll + clear right shadow at max scroll
+    summaryEl.scrollLeft = 400
+    await wrapper.get('.data-table-summary-scroller').trigger('scroll')
+    expect(contentEl.scrollLeft).toBe(400)
+    expect(wrapper.get('.data-table-summary-cell--first').classes()).toContain('has-shadow')
+    expect(wrapper.get('.data-table-summary-actions-cell').classes()).not.toContain('has-shadow')
+  })
+
+  it('syncs summary colgroup widths and scrollbar gutter width from rendered header cells', async () => {
+    const resizeCallbacks: ResizeObserverCallback[] = []
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb)
+      }
+      observe = vi.fn()
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    try {
+      const wrapper = trackMount(
+        mount(DataTable, {
+          props: {
+            fields: tableFields,
+            data: tableRows,
+            rowKey: 'id',
+            selectable: true,
+            total: 120,
+            page: 1,
+            pageSize: 20,
+            summaryEnabled: true,
+            summaryData: sampleSummaryData,
+            getRowActions: () => ({
+              primaryActions: [{ label: '编辑', handler: vi.fn() }],
+              secondaryActions: [],
+            }),
+          },
+        }),
+      )
+      await flushPromises()
+
+      const contentEl = wrapper.get('.data-table-content').element as HTMLElement
+      const tableEl = wrapper.get('table.data-table').element as HTMLTableElement
+      const headerCells = Array.from(tableEl.querySelectorAll<HTMLTableCellElement>('thead > tr > th'))
+      const measuredWidths = [40, 210.5, 145.25, 160, 176]
+      expect(headerCells).toHaveLength(measuredWidths.length)
+
+      Object.defineProperty(contentEl, 'offsetWidth', { configurable: true, value: 808 })
+      Object.defineProperty(contentEl, 'clientWidth', { configurable: true, value: 800 })
+      vi.spyOn(tableEl, 'getBoundingClientRect').mockReturnValue({
+        width: 731.75,
+        height: 120,
+        top: 0,
+        left: 0,
+        right: 731.75,
+        bottom: 120,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      headerCells.forEach((cell, idx) => {
+        const width = measuredWidths[idx] ?? 100
+        vi.spyOn(cell, 'getBoundingClientRect').mockReturnValue({
+          width,
+          height: 36,
+          top: 0,
+          left: 0,
+          right: width,
+          bottom: 36,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        })
+      })
+
+      expect(resizeCallbacks.length).toBeGreaterThan(0)
+      resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver))
+      await flushPromises()
+
+      expect(wrapper.get('.data-table-summary-dock').attributes('style')).toContain('--data-table-scrollbar-width: 8px')
+      // When the summary scroller already reserves its own scrollbar-gutter, avoid double padding
+      const summaryEl = wrapper.get('.data-table-summary-scroller').element as HTMLElement
+      Object.defineProperty(summaryEl, 'offsetWidth', { configurable: true, value: 808 })
+      Object.defineProperty(summaryEl, 'clientWidth', { configurable: true, value: 800 })
+      resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver))
+      await flushPromises()
+      expect(wrapper.get('.data-table-summary-dock').attributes('style')).toContain('--data-table-scrollbar-width: 0px')
+      expect(wrapper.get('.data-table-summary-table').attributes('style')).toContain('width: 731.75px')
+      const colWidths = wrapper.findAll('.data-table-summary-table colgroup col').map((col) => col.attributes('style'))
+      expect(colWidths).toEqual([
+        'width: 40px;',
+        'width: 210.5px;',
+        'width: 145.25px;',
+        'width: 160px;',
+        'width: 176px;',
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('useListSummary', () => {

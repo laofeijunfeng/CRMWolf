@@ -559,11 +559,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 }
 
 .data-table-summary-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 28;
   transition: opacity var(--duration-base) var(--ease-standard);
-
   &.is-refreshing {
     opacity: 0.72;
   }
@@ -582,9 +578,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 }
 
 .data-table-summary-cell {
-  position: sticky;
-  bottom: 0;
-  z-index: 28;
   height: 44px;
   padding: 0 6px;
   vertical-align: middle;
@@ -640,7 +633,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 .data-table-summary-selection-cell {
   position: sticky;
   left: 0;
-  bottom: 0;
   z-index: 32;
   width: 40px;
   min-width: 40px;
@@ -651,7 +643,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 .data-table-summary-actions-cell {
   position: sticky;
   right: 0;
-  bottom: 0;
   z-index: 32;
   width: var(--data-table-actions-width);
   min-width: var(--data-table-actions-width);

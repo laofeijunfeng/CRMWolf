@@ -9,7 +9,7 @@
  * - 桌面行操作采用“主操作 + 更多菜单”，右键作为快捷入口
  * - 统一样式（行高 44px、语义表头背景等）
  */
-import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, useSlots, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   Pagination,
@@ -688,6 +688,7 @@ const hasVisibleNumericSummaryColumn = computed(() => {
   })
 })
 
+const slots = useSlots()
 const isSummaryRowVisible = computed(() =>
   props.summaryEnabled === true
   && !props.embedded
@@ -701,6 +702,14 @@ const isSummaryRowVisible = computed(() =>
     || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
   )
 )
+const isBatchBarVisible = computed(() =>
+  Boolean(slots['batch-bar'])
+  && selectedRowsOnPage.value.length > 0
+  && !listBodyHidden.value
+  && !props.embedded
+  && !isInitialLoading.value
+  && !hasBlockingError.value
+)
 const tableCardClass = computed(() => ({
   'data-table-card--fill': props.heightStrategy === 'fill',
   'data-table-card--page': effectiveScrollMode.value === 'page',
@@ -710,6 +719,7 @@ const tableCardClass = computed(() => ({
   'data-table-card--embedded': props.embedded,
   'data-table-card--compact': props.density === 'compact',
   'data-table-card--has-summary': isSummaryRowVisible.value,
+  'data-table-card--has-batch-bar': isBatchBarVisible.value,
   'has-desktop-row-actions': hasDesktopRowActions.value
 }))
 const primaryColumnKey = computed(() =>
@@ -856,6 +866,61 @@ const showRightShadow = computed(() => scrollLeft.value < maxScrollLeft.value - 
 
 // 是否已向下滚动（用于增强吸顶表头磨砂分离感）
 const isScrolledVertically = computed(() => scrollTop.value > 2)
+
+// 独立吸底汇总条 DOM 引用与列宽 / 滚动条占位同步状态
+const tableContentRef = ref<HTMLElement | null>(null)
+const tableRef = ref<HTMLTableElement | null>(null)
+const summaryScrollerRef = ref<HTMLElement | null>(null)
+const summaryColumnWidths = ref<number[]>([])
+const summaryTableWidth = ref<number | null>(null)
+const summaryScrollbarWidth = ref(0)
+
+let summaryLayoutRaf: number | null = null
+let scrollSyncLock: 'content' | 'summary' | null = null
+let scrollSyncUnlockRaf: number | null = null
+let lastSyncedSummaryScrollLeft = 0
+let lastSyncedContentScrollLeft = 0
+
+const summaryColStyles = computed<{ width?: string }[]>(() => {
+  const expectedCount =
+    processedColumns.value.length
+    + (props.selectable ? 1 : 0)
+    + (hasDesktopRowActions.value ? 1 : 0)
+
+  if (summaryColumnWidths.value.length === expectedCount) {
+    return summaryColumnWidths.value.map((width) => ({ width: `${width}px` }))
+  }
+
+  const fallback: { width?: string }[] = []
+  if (props.selectable) {
+    fallback.push({ width: '40px' })
+  }
+  for (const col of processedColumns.value) {
+    fallback.push(col.width !== undefined ? { width: col.width } : {})
+  }
+  if (hasDesktopRowActions.value) {
+    fallback.push({ width: 'var(--data-table-actions-width)' })
+  }
+  return fallback
+})
+
+const summaryDockStyle = computed<Record<string, string>>(() => ({
+  '--data-table-scrollbar-width': `${summaryScrollbarWidth.value}px`,
+}))
+
+const summaryTableStyle = computed<Record<string, string>>(() => {
+  if (summaryTableWidth.value === null) return {}
+  const widthPx = `${summaryTableWidth.value}px`
+  return {
+    width: widthPx,
+    minWidth: widthPx,
+    maxWidth: widthPx,
+  }
+})
+
+const summaryLayoutSignature = computed(() =>
+  processedColumns.value.map((col) => `${col.key}:${col.width ?? ''}:${col.fixed ?? ''}`).join('|')
+)
 // ==================== Methods ====================
 function handlePageChange(p: number): void {
   emit('update:page', p)
@@ -1301,18 +1366,180 @@ function getFallbackValue(row: T, key?: string): unknown {
   return row[key] ?? '-'
 }
 
-// 监听滚动位置
-function handleScroll(event: Event): void {
-  const target = event.target as HTMLElement
-  scrollLeft.value = target.scrollLeft
-  maxScrollLeft.value = target.scrollWidth - target.clientWidth
-  scrollTop.value = target.scrollTop
+function lockScrollSync(source: 'content' | 'summary'): void {
+  scrollSyncLock = source
+  if (typeof requestAnimationFrame === 'undefined') {
+    scrollSyncLock = null
+    return
+  }
+  if (scrollSyncUnlockRaf !== null) {
+    cancelAnimationFrame(scrollSyncUnlockRaf)
+  }
+  scrollSyncUnlockRaf = requestAnimationFrame(() => {
+    scrollSyncUnlockRaf = requestAnimationFrame(() => {
+      scrollSyncLock = null
+      scrollSyncUnlockRaf = null
+    })
+  })
 }
 
-// 监听数据变化，重置滚动位置
+function syncSummaryLayout(): void {
+  const contentEl = tableContentRef.value
+  const tableEl = tableRef.value
+  if (contentEl === null || tableEl === null) return
+
+  const nextMaxScrollLeft = Math.max(0, contentEl.scrollWidth - contentEl.clientWidth)
+  if (maxScrollLeft.value !== nextMaxScrollLeft) {
+    maxScrollLeft.value = nextMaxScrollLeft
+  }
+  if (scrollLeft.value !== contentEl.scrollLeft) {
+    scrollLeft.value = contentEl.scrollLeft
+  }
+
+  if (!isSummaryRowVisible.value) return
+
+  const summaryEl = summaryScrollerRef.value
+  const contentGutter = Math.max(0, contentEl.offsetWidth - contentEl.clientWidth)
+  const summaryGutter = summaryEl === null ? 0 : Math.max(0, summaryEl.offsetWidth - summaryEl.clientWidth)
+  const nextScrollbarWidth = Math.max(0, contentGutter - summaryGutter)
+  if (summaryScrollbarWidth.value !== nextScrollbarWidth) {
+    summaryScrollbarWidth.value = nextScrollbarWidth
+  }
+
+  const headerCells = tableEl.querySelectorAll<HTMLTableCellElement>('thead > tr > th')
+  const expectedCount =
+    processedColumns.value.length
+    + (props.selectable ? 1 : 0)
+    + (hasDesktopRowActions.value ? 1 : 0)
+
+  const tableWidth = Math.round(tableEl.getBoundingClientRect().width * 100) / 100
+  if (tableWidth > 0 && headerCells.length === expectedCount) {
+    const nextWidths: number[] = []
+    let allPositive = true
+    for (const cell of headerCells) {
+      const width = Math.round(cell.getBoundingClientRect().width * 100) / 100
+      if (width <= 0) {
+        allPositive = false
+        break
+      }
+      nextWidths.push(width)
+    }
+
+    if (allPositive) {
+      const prevWidths = summaryColumnWidths.value
+      const widthsChanged =
+        prevWidths.length !== nextWidths.length
+        || nextWidths.some((width, idx) => Math.abs((prevWidths[idx] ?? 0) - width) > 0.05)
+      if (widthsChanged) {
+        summaryColumnWidths.value = nextWidths
+      }
+      if (summaryTableWidth.value === null || Math.abs(summaryTableWidth.value - tableWidth) > 0.05) {
+        summaryTableWidth.value = tableWidth
+      }
+    }
+  }
+
+  if (summaryEl !== null && Math.abs(summaryEl.scrollLeft - contentEl.scrollLeft) > 0.5) {
+    lockScrollSync('content')
+    summaryEl.scrollLeft = contentEl.scrollLeft
+    lastSyncedSummaryScrollLeft = summaryEl.scrollLeft
+  }
+}
+
+function scheduleSummaryLayoutSync(): void {
+  if (typeof requestAnimationFrame === 'undefined') {
+    syncSummaryLayout()
+    return
+  }
+  if (summaryLayoutRaf !== null) {
+    cancelAnimationFrame(summaryLayoutRaf)
+  }
+  summaryLayoutRaf = requestAnimationFrame(() => {
+    summaryLayoutRaf = null
+    syncSummaryLayout()
+  })
+}
+
+// 监听滚动位置并双向同步底部固定汇总条横向滚动
+function handleScroll(event: Event): void {
+  const target = event.target as HTMLElement
+  scrollTop.value = target.scrollTop
+  maxScrollLeft.value = Math.max(0, target.scrollWidth - target.clientWidth)
+
+  if (scrollSyncLock === 'summary' && Math.abs(target.scrollLeft - lastSyncedContentScrollLeft) <= 1) {
+    scrollLeft.value = target.scrollLeft
+    return
+  }
+
+  scrollLeft.value = target.scrollLeft
+  const summaryEl = summaryScrollerRef.value
+  if (summaryEl !== null && Math.abs(summaryEl.scrollLeft - target.scrollLeft) > 0.5) {
+    lockScrollSync('content')
+    summaryEl.scrollLeft = target.scrollLeft
+    lastSyncedSummaryScrollLeft = summaryEl.scrollLeft
+  }
+}
+
+function handleSummaryScroll(event: Event): void {
+  const target = event.target as HTMLElement
+  if (scrollSyncLock === 'content' && Math.abs(target.scrollLeft - lastSyncedSummaryScrollLeft) <= 1) {
+    return
+  }
+
+  const contentEl = tableContentRef.value
+  scrollLeft.value = target.scrollLeft
+  if (contentEl !== null) {
+    maxScrollLeft.value = Math.max(0, contentEl.scrollWidth - contentEl.clientWidth)
+    if (Math.abs(contentEl.scrollLeft - target.scrollLeft) > 0.5) {
+      lockScrollSync('summary')
+      contentEl.scrollLeft = target.scrollLeft
+      lastSyncedContentScrollLeft = contentEl.scrollLeft
+    }
+  }
+}
+
+watch(
+  [tableContentRef, tableRef, summaryScrollerRef],
+  ([contentEl, tableEl, summaryEl], _prev, onCleanup) => {
+    if (contentEl === null || tableEl === null) return
+    syncSummaryLayout()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      syncSummaryLayout()
+    })
+    observer.observe(contentEl)
+    observer.observe(tableEl)
+    if (summaryEl !== null) observer.observe(summaryEl)
+    onCleanup(() => {
+      observer.disconnect()
+    })
+  },
+  { immediate: true, flush: 'post' }
+)
+
+watch(
+  () => [
+    isSummaryRowVisible.value,
+    summaryLayoutSignature.value,
+    props.selectable,
+    hasDesktopRowActions.value,
+    props.density,
+    props.data.length,
+  ] as const,
+  () => {
+    syncSummaryLayout()
+    scheduleSummaryLayoutSync()
+  },
+  { flush: 'post' }
+)
+
+// 监听数据变化，重置滚动状态并重新同步汇总列宽
 watch(() => props.data, () => {
-  scrollLeft.value = 0
-  scrollTop.value = 0
+  scrollLeft.value = tableContentRef.value?.scrollLeft ?? 0
+  scrollTop.value = tableContentRef.value?.scrollTop ?? 0
+  void nextTick(() => {
+    syncSummaryLayout()
+  })
 })
 
 watch(
@@ -1343,6 +1570,14 @@ watch(
 onBeforeUnmount(() => {
   if (ignoreRowClickTimer !== null) {
     clearTimeout(ignoreRowClickTimer)
+  }
+  if (summaryLayoutRaf !== null) {
+    cancelAnimationFrame(summaryLayoutRaf)
+    summaryLayoutRaf = null
+  }
+  if (scrollSyncUnlockRaf !== null) {
+    cancelAnimationFrame(scrollSyncUnlockRaf)
+    scrollSyncUnlockRaf = null
   }
 })
 </script>
@@ -1513,17 +1748,26 @@ onBeforeUnmount(() => {
       </div>
       <div
         v-else
-        class="data-table-content"
-        :class="[
-          {
-            'has-mobile-cards': resolvedMobileMode === 'card',
-            'is-scrolled-y': isScrolledVertically,
-            'has-summary-row': isSummaryRowVisible,
-          },
-          `data-table-content--${effectiveScrollMode}`
-        ]"
-        @scroll="handleScroll"
+        class="data-table-scroll-stage relative flex min-h-0 flex-1 flex-col"
+        :class="{
+          'has-mobile-cards': resolvedMobileMode === 'card',
+          'has-summary-row': isSummaryRowVisible,
+          'has-batch-bar': isBatchBarVisible,
+        }"
       >
+        <div
+          ref="tableContentRef"
+          class="data-table-content"
+          :class="[
+            {
+              'has-mobile-cards': resolvedMobileMode === 'card',
+              'is-scrolled-y': isScrolledVertically,
+              'has-summary-row': isSummaryRowVisible,
+            },
+            `data-table-content--${effectiveScrollMode}`
+          ]"
+          @scroll="handleScroll"
+        >
         <RefreshProgressBar
           :active="isRefreshing"
           label="正在刷新列表…"
@@ -1639,7 +1883,7 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <table class="data-table">
+        <table ref="tableRef" class="data-table">
           <thead class="data-table-header">
             <tr>
               <th v-if="selectable" class="data-table-header-cell data-table-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !overflow-visible !pl-space-4 !pr-space-1 text-left !text-clip">
@@ -1807,35 +2051,72 @@ onBeforeUnmount(() => {
               </td>
             </tr>
           </tbody>
-          <DataTableSummaryRow
-            v-if="isSummaryRowVisible"
-            :columns="processedColumns"
-            :selectable="selectable ?? false"
-            :has-desktop-row-actions="hasDesktopRowActions"
-            :show-left-shadow="showLeftShadow"
-            :show-right-shadow="showRightShadow"
-            :get-fixed-offset="getSummaryFixedOffset"
-            :summary-data="props.summaryData ?? null"
-            :loading="props.summaryLoading ?? false"
-            :error="props.summaryError ?? null"
-            :summary-preferences="effectiveSummaryPreferences"
-            :total="total"
-            :unit="props.summaryUnit ?? '条'"
-            :selected-rows="selectedRowsOnPage"
-            @select-metric="handleSelectSummaryMetric"
-            @retry="emit('summary-retry')"
-          />
         </table>
       </div>
 
-      <!-- 分页区（固定在卡片底部） -->
       <div
-        v-if="$slots['batch-bar'] && selectedRowsOnPage.length > 0 && !$slots['replacement'] && !embedded"
-        class="pointer-events-none sticky bottom-[52px] z-[65] my-space-2 hidden justify-center sm:flex"
+        v-if="isBatchBarVisible"
+        class="data-table-batch-bar pointer-events-none z-[65] hidden justify-center sm:flex"
+        :class="[
+          effectiveScrollMode === 'contained' ? 'absolute inset-x-0 bottom-1' : 'sticky bottom-[52px] my-space-2',
+          { 'data-table-batch-bar--above-floating-footer': !isSummaryRowVisible && effectiveScrollMode === 'contained' },
+        ]"
       >
         <slot name="batch-bar" :selected-rows="selectedRowsOnPage" />
       </div>
+      </div>
 
+      <!-- 固定吸底汇总条（脱离主滚动 table，固定于 .data-table-content 下方、分页条正上方） -->
+      <div
+        v-if="isSummaryRowVisible"
+        class="data-table-summary-dock relative z-40 shrink-0"
+        :class="[
+          {
+            'has-mobile-cards': resolvedMobileMode === 'card',
+          },
+          `data-table-summary-dock--${effectiveScrollMode}`
+        ]"
+        :style="summaryDockStyle"
+      >
+        <div
+          ref="summaryScrollerRef"
+          class="data-table-summary-scroller w-full overflow-x-auto overflow-y-auto"
+          @scroll="handleSummaryScroll"
+        >
+          <table
+            class="data-table-summary-table w-full table-fixed border-separate border-spacing-0"
+            :style="summaryTableStyle"
+            aria-label="列表汇总"
+          >
+            <colgroup>
+              <col
+                v-for="(colStyle, colIdx) in summaryColStyles"
+                :key="colIdx"
+                :style="colStyle"
+              />
+            </colgroup>
+            <DataTableSummaryRow
+              :columns="processedColumns"
+              :selectable="selectable ?? false"
+              :has-desktop-row-actions="hasDesktopRowActions"
+              :show-left-shadow="showLeftShadow"
+              :show-right-shadow="showRightShadow"
+              :get-fixed-offset="getSummaryFixedOffset"
+              :summary-data="props.summaryData ?? null"
+              :loading="props.summaryLoading ?? false"
+              :error="props.summaryError ?? null"
+              :summary-preferences="effectiveSummaryPreferences"
+              :total="total"
+              :unit="props.summaryUnit ?? '条'"
+              :selected-rows="selectedRowsOnPage"
+              @select-metric="handleSelectSummaryMetric"
+              @retry="emit('summary-retry')"
+            />
+          </table>
+        </div>
+      </div>
+
+      <!-- 分页区（固定在卡片底部） -->
       <div
         v-if="!$slots['replacement'] && !embedded && !isInitialLoading"
         class="data-table-footer"
@@ -2004,10 +2285,16 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 .data-table-content {
   position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: auto;  // 支持横向滚动（固定列模式）
 }
-
+.data-table-summary-scroller {
+  &::-webkit-scrollbar { width: 8px; height: 0; }
+  &::-webkit-scrollbar:horizontal { display: none; height: 0; }
+  &::-webkit-scrollbar-thumb { background: transparent; }
+  @supports not selector(::-webkit-scrollbar) { scrollbar-width: none; }
+}
 .data-table-content--replacement {
   flex: 1;
   min-height: 0;
@@ -2533,16 +2820,17 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     overflow: visible;
   }
 
+  .data-table-scroll-stage.has-mobile-cards,
   .data-table-content.has-mobile-cards {
     overflow: visible;
     padding: 0;
     background: transparent;
   }
 
-  .data-table-content.has-mobile-cards .data-table {
+  .data-table-content.has-mobile-cards .data-table,
+  .data-table-summary-dock.has-mobile-cards {
     display: none;
   }
-
   .data-table-content.has-mobile-cards .data-table-mobile-list {
     display: flex;
     flex-direction: column;
@@ -2658,41 +2946,28 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         padding-bottom: 76px;
       }
 
-      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before,
-      &.has-summary-row:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::after {
+      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
         content: '';
         display: block;
         position: sticky;
+        top: 0;
         left: 0;
+        z-index: 55;
         width: 100%;
         height: var(--radius-lg);
         margin-top: calc(var(--radius-lg) * -1);
+        opacity: 0;
         pointer-events: none;
         background: var(--canvas-ambient);
         background-attachment: fixed;
         mask-size: var(--radius-lg) var(--radius-lg);
         mask-repeat: no-repeat;
-        -webkit-mask-size: var(--radius-lg) var(--radius-lg);
-        -webkit-mask-repeat: no-repeat;
-      }
-
-      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
-        top: 0;
-        z-index: 55;
-        opacity: 0;
         mask-image: radial-gradient(circle at 100% 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
         mask-position: left top, right top;
+        -webkit-mask-size: var(--radius-lg) var(--radius-lg);
+        -webkit-mask-repeat: no-repeat;
         -webkit-mask-image: radial-gradient(circle at 100% 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
         -webkit-mask-position: left top, right top;
-      }
-
-      &.has-summary-row:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::after {
-        bottom: 0;
-        z-index: 33;
-        mask-image: radial-gradient(circle at 100% 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
-        mask-position: left bottom, right bottom;
-        -webkit-mask-image: radial-gradient(circle at 100% 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
-        -webkit-mask-position: left bottom, right bottom;
       }
 
       &.is-scrolled-y {
@@ -2704,6 +2979,20 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
           box-shadow: 0 6px 16px -8px hsl(var(--foreground) / 0.1), inset 0 1px 0 var(--surface-glass-border);
         }
       }
+    }
+
+    .data-table-batch-bar--above-floating-footer { bottom: 68px; }
+    .data-table-summary-dock {
+      margin: 2px -4px -6px -4px;
+      &:not(.data-table-summary-dock--page):not(.data-table-summary-dock--none) {
+        margin-right: -12px;
+        padding-right: var(--data-table-scrollbar-width, 0px);
+        .data-table-summary-scroller { scrollbar-gutter: stable; }
+      }
+    }
+    .data-table-summary-scroller { padding: 6px 4px; }
+    &.data-table-card--has-batch-bar:not(.data-table-card--has-summary) .data-table-content:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
+      padding-bottom: 128px;
     }
 
     .data-table {
@@ -2920,20 +3209,15 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     }
 
     &.data-table-card--has-summary {
-      .data-table-content {
+      .data-table-content,
+      .data-table-content:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
         flex: 1;
         min-height: 0;
-        padding-bottom: 0;
-
-        &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
-          padding-bottom: 0;
-        }
+        padding-bottom: 4px;
       }
-
-      .data-table {
-        margin-bottom: -8px;
+      &.data-table-card--has-batch-bar .data-table-content:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
+        padding-bottom: 68px;
       }
-
       > .data-table-footer {
         position: relative;
         left: auto;
