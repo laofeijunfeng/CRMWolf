@@ -18,6 +18,7 @@ FOLLOW_UP_TASK_LLM_MATCHER_RUN_PUBLIC_ID_PATTERN = re.compile(r"^tlm_[0-9a-f]{32
 FOLLOW_UP_TASK_RECONCILIATION_EVALUATION_RUN_PUBLIC_ID_PATTERN = re.compile(r"^ter_[0-9a-f]{32}$")
 INTERNAL_DISCUSSION_PUBLIC_ID_PATTERN = re.compile(r"^dsc_[0-9a-f]{32}$")
 DISCUSSION_NOTIFICATION_PUBLIC_ID_PATTERN = re.compile(r"^dsn_[0-9a-f]{32}$")
+COLLABORATION_NOTE_PUBLIC_ID_PATTERN = re.compile(r"^cnt_[0-9a-f]{32}$")
 
 
 def generate_public_id(prefix: str) -> str:
@@ -106,3 +107,9 @@ def is_discussion_notification_public_id(value: object) -> bool:
     if not isinstance(value, str):
         return False
     return bool(DISCUSSION_NOTIFICATION_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_collaboration_note_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(COLLABORATION_NOTE_PUBLIC_ID_PATTERN.fullmatch(value))

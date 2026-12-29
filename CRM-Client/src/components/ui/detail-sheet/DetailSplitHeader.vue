@@ -62,6 +62,9 @@ const emit = defineEmits<{
         <ChevronRight v-if="index < path.length - 1" class="split-head__sep" aria-hidden="true" />
       </template>
     </nav>
+    <div v-else-if="$slots['title']" class="split-head__custom-title">
+      <slot name="title" />
+    </div>
     <div v-if="$slots['extra']" class="split-head__extra">
       <slot name="extra" />
     </div>
@@ -93,6 +96,15 @@ const emit = defineEmits<{
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.split-head__custom-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .split-head__back {

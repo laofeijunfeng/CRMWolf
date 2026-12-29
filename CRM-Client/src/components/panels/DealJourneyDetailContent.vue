@@ -69,6 +69,9 @@ import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaboration
 import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
+import RecentFormalActivitiesSection from '@/components/notes/RecentFormalActivitiesSection.vue'
+import { collaborationNoteApi, type CollaborationNoteResponse } from '@/api/collaborationNote'
 import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -142,6 +145,8 @@ interface Props {
   activeRecord?: JourneyActiveRecord | null
   /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
   hideFooter?: boolean
+  /** 右栏正在编辑或查看当前旅程的大单协作笔记时高亮左栏卡片 */
+  noteActiveInSplit?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -153,7 +158,8 @@ const props = withDefaults(defineProps<Props>(), {
   canEditCustomerBilling: null,
   customerMemberLevel: undefined,
   activeRecord: null,
-  hideFooter: false
+  hideFooter: false,
+  noteActiveInSplit: false,
 })
 
 const emit = defineEmits<{
@@ -169,6 +175,7 @@ const emit = defineEmits<{
   'view-invoice': [application: InvoiceApplicationResponse]
   'view-license': [application: LicenseApplicationResponse]
   'view-opportunity': [opportunity: Opportunity]
+  'open-note': [note: CollaborationNoteResponse | null]
   'create-contract': [{
     opportunityId: string
     customerId: string
@@ -217,6 +224,42 @@ const stageWinProbability = ref(0)
 const approvedContractStatuses: readonly ContractStatus[] = ['SIGNED']
 const journeyTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
 const journeyTodoCounts = ref<{ openCount: number; overdueCount: number }>({ openCount: 0, overdueCount: 0 })
+const dealNote = ref<CollaborationNoteResponse | null>(null)
+const dealNoteLoading = ref(false)
+const dealNoteError = ref<string | null>(null)
+let dealNoteRequestId = 0
+
+async function loadDealNote(): Promise<void> {
+  const jid = props.journeyId
+  if (!jid) return
+  const reqId = ++dealNoteRequestId
+  dealNoteLoading.value = true
+  dealNoteError.value = null
+  try {
+    const resp = await collaborationNoteApi.get({
+      entityType: 'DEAL_JOURNEY',
+      entityId: jid,
+      includeRecentActivities: true,
+    })
+    if (reqId !== dealNoteRequestId) return
+    dealNote.value = resp
+  } catch {
+    if (reqId !== dealNoteRequestId) return
+    dealNoteError.value = '加载大单协作笔记失败'
+  } finally {
+    if (reqId === dealNoteRequestId) {
+      dealNoteLoading.value = false
+    }
+  }
+}
+
+function syncDealNote(saved: CollaborationNoteResponse): void {
+  const existingActivities = dealNote.value?.recent_activities ?? []
+  dealNote.value = {
+    ...saved,
+    recent_activities: saved.recent_activities.length > 0 ? saved.recent_activities : existingActivities,
+  }
+}
 
 // Edge case 2: 挂靠单据下拉只包含当前用户有权查看的链上单据，防止探测无权单据
 const journeyChainTodoEntities = computed<TodoEntityOption[]>(() => {
@@ -1452,7 +1495,12 @@ function retryFetchJourneyDetail(): void {
 }
 
 defineExpose({
-  refresh: fetchJourneyDetail,
+  refresh: async (): Promise<boolean> => {
+    void loadDealNote()
+    return fetchJourneyDetail()
+  },
+  refreshNote: loadDealNote,
+  syncDealNote,
   canDeleteLicenseApplication,
   /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
   journeyName: displayJourneyName
@@ -1514,6 +1562,8 @@ watch(() => [props.customerId, props.journeyId] as const, () => {
   stageWinProbability.value = 0
   isStageComplete.value = false
   fetchJourneyDetail()
+  dealNote.value = null
+  void loadDealNote()
   focusBackButton()
 }, { immediate: true })
 
@@ -2086,6 +2136,25 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </EntryRow>
             </section>
 
+            <!-- 大单协作笔记（CRM-325：与主商机共用同一份，右栏对照编辑） -->
+            <CollaborationNoteCard
+              v-if="journeyId"
+              :note="dealNote"
+              :loading="dealNoteLoading"
+              :error="dealNoteError"
+              :active-in-split="noteActiveInSplit"
+              scope-hint="deal"
+              @open="emit('open-note', dealNote)"
+              @retry="loadDealNote"
+            />
+
+            <!-- 最近正式客户跟进（对照只读，Q5=A） -->
+            <RecentFormalActivitiesSection
+              v-if="journeyId"
+              :activities="dealNote?.recent_activities ?? []"
+              :loading="dealNoteLoading"
+            />
+
             <!-- 交易链协作待办（CRM-319：实时聚合旅程及链上商机/合同/回款/发票待办，支持原地建单与跨角色权限防死链） -->
             <EntityCollaborationTodosGroup
               ref="journeyTodosGroupRef"
@@ -2131,6 +2200,16 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
           <!-- 手机（< 768px）：沿用原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板），皮肤不变 -->
           <div v-else class="deal-journey-mobile-groups">
+            <CollaborationNoteCard
+              v-if="journeyId"
+              compact-mobile
+              :note="dealNote"
+              :loading="dealNoteLoading"
+              :error="dealNoteError"
+              scope-hint="deal"
+              @open="emit('open-note', dealNote)"
+              @retry="loadDealNote"
+            />
             <EntityCollaborationTodosGroup
               ref="journeyTodosGroupRef"
               entity-type="DEAL_JOURNEY"

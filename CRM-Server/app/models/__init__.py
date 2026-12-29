@@ -38,6 +38,10 @@ from app.models.automation import (
     AutomationTriggerKind,
     AutomationVersion,
 )
+from app.models.collaboration_note import (
+    CollaborationNote,
+    CollaborationNoteScopeType,
+)
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
 from app.models.contract_change import ContractChangeRequest
@@ -239,6 +243,8 @@ __all__ = [
     "AutomationVersion",
     "ChartTemplate",
     "ChartTemplateScope",
+    "CollaborationNote",
+    "CollaborationNoteScopeType",
     "CommandExecution",
     "CommandExecutionStatus",
     "CompanyScale",

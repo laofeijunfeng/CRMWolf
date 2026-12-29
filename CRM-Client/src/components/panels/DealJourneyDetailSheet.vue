@@ -20,6 +20,7 @@ interface HostExpose {
   nodes: DetailContextNode[]
   back: () => Promise<void>
   splitMode: 'single' | 'split' | 'replace'
+  guardClose?: () => Promise<boolean>
 }
 
 interface Props {
@@ -44,10 +45,13 @@ const emit = defineEmits<{
   'view-customer': [customerId: string]
 }>()
 
-const visibleModel = computed<boolean>({
-  get: () => props.visible,
-  set: value => emit('update:visible', value),
-})
+async function handleVisibleChange(nextOpen: boolean): Promise<void> {
+  if (!nextOpen && hostRef.value?.guardClose) {
+    const allowed = await hostRef.value.guardClose()
+    if (!allowed) return
+  }
+  emit('update:visible', nextOpen)
+}
 
 function closeSheet(): void {
   emit('update:visible', false)
@@ -77,7 +81,7 @@ watch(
 </script>
 
 <template>
-  <DetailSheet v-if="visible" v-model:open="visibleModel">
+  <DetailSheet v-if="visible" :open="visible" @update:open="handleVisibleChange">
     <DetailSheetContent v-bind="elevated ? { elevated: true } : {}" :split="isSplit" @escape-key-down="handleEscapeKeyDown">
       <DetailSheetTitle class="sr-only">{{ journeyName || '业务旅程详情' }}</DetailSheetTitle>
       <DealJourneyDetailHost v-bind="elevated ? { elevated: true } : {}"

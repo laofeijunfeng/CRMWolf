@@ -73,6 +73,9 @@ import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vu
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
 import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
+import RecentFormalActivitiesSection from '@/components/notes/RecentFormalActivitiesSection.vue'
+import { collaborationNoteApi, type CollaborationNoteResponse } from '@/api/collaborationNote'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import approvalGenericApi from '@/api/approvalGeneric'
 import { usePermissionStore } from '@/stores/permissions'
@@ -113,6 +116,8 @@ interface Props {
   hideFooter?: boolean
   /** 从内部讨论直达（@提醒或 URL discussionId）打开时定位并高亮目标讨论 */
   targetDiscussionId?: string | null | undefined
+  /** 右栏正在编辑或查看当前商机的大单协作笔记时高亮左栏卡片 */
+  noteActiveInSplit?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -123,6 +128,7 @@ const props = withDefaults(defineProps<Props>(), {
   hideJourneyLink: false,
   hideFooter: false,
   targetDiscussionId: null,
+  noteActiveInSplit: false,
 })
 
 const emit = defineEmits<{
@@ -131,6 +137,7 @@ const emit = defineEmits<{
   'refresh': []
   'edit': [opportunityId: string]
   'view-journey': [link: DealJourneyLink]
+  'open-note': [note: CollaborationNoteResponse | null]
 }>()
 
 const permissionStore = usePermissionStore()
@@ -151,6 +158,44 @@ const loseDialogOpen = ref(false)
 const editDialogOpen = ref(false)
 const copyDialogOpen = ref(false)
 const editMode = ref<'normal' | 'resubmit'>('normal')
+const dealNote = ref<CollaborationNoteResponse | null>(null)
+const dealNoteLoading = ref(false)
+const dealNoteError = ref<string | null>(null)
+let dealNoteRequestId = 0
+
+async function loadDealNote(entityId?: string): Promise<void> {
+  const targetId = (entityId !== undefined && entityId !== '')
+    ? entityId
+    : (opportunity.value?.public_id ?? props.opportunityId)
+  if (targetId === '') return
+  const reqId = ++dealNoteRequestId
+  dealNoteLoading.value = true
+  dealNoteError.value = null
+  try {
+    const resp = await collaborationNoteApi.get({
+      entityType: 'OPPORTUNITY',
+      entityId: targetId,
+      includeRecentActivities: true,
+    })
+    if (reqId !== dealNoteRequestId) return
+    dealNote.value = resp
+  } catch {
+    if (reqId !== dealNoteRequestId) return
+    dealNoteError.value = '加载大单协作笔记失败'
+  } finally {
+    if (reqId === dealNoteRequestId) {
+      dealNoteLoading.value = false
+    }
+  }
+}
+
+function syncDealNote(saved: CollaborationNoteResponse): void {
+  const existingActivities = dealNote.value?.recent_activities ?? []
+  dealNote.value = {
+    ...saved,
+    recent_activities: saved.recent_activities.length > 0 ? saved.recent_activities : existingActivities,
+  }
+}
 const pendingResubmitAfterEdit = ref(false)
 const approvalProcessReloadKey = ref(0)
 
@@ -280,6 +325,7 @@ async function fetchOpportunityDetail(): Promise<boolean> {
     const data = await opportunityApi.getOpportunity(props.opportunityId)
     opportunity.value = data
     syncStageStateFromOpportunity(data)
+    void loadDealNote(data.public_id || data.id)
     return true
   } catch (error) {
     loadError.value = true
@@ -436,6 +482,8 @@ const title = computed<string>(() => opportunity.value?.opportunity_name?.trim()
 
 defineExpose({
   refresh: fetchOpportunityDetail,
+  refreshNote: () => loadDealNote(),
+  syncDealNote,
   title
 })
 
@@ -472,6 +520,7 @@ function getLicenseTypeText(type: string | undefined): string {
 
 watch(() => props.opportunityId, () => {
   opportunity.value = null
+  dealNote.value = null
   stageWinProbability.value = 0
   isStageComplete.value = false
   fetchOpportunityDetail()
@@ -873,6 +922,17 @@ function handleOpportunityMobileAddSelect(id: string): void {
               <template v-else>未填写</template>
             </template>
           </MobileAttributeCard>
+          <CollaborationNoteCard
+            v-if="isMobile && opportunity"
+            compact-mobile
+            :note="dealNote"
+            :loading="dealNoteLoading"
+            :error="dealNoteError"
+            :force-readonly="readonly"
+            scope-hint="deal"
+            @open="emit('open-note', dealNote)"
+            @retry="loadDealNote()"
+          />
           <EntityCollaborationTodosGroup
             v-if="isMobile && opportunity"
             ref="opportunityTodosGroupRef"
@@ -924,6 +984,24 @@ function handleOpportunityMobileAddSelect(id: string): void {
                   </template>
                 </DetailFieldTable>
               </DetailGroup>
+
+              <!-- 大单协作笔记（CRM-325：与所属业务旅程共用同一份） -->
+              <CollaborationNoteCard
+                :note="dealNote"
+                :loading="dealNoteLoading"
+                :error="dealNoteError"
+                :active-in-split="noteActiveInSplit"
+                :force-readonly="readonly"
+                scope-hint="deal"
+                @open="emit('open-note', dealNote)"
+                @retry="loadDealNote()"
+              />
+
+              <!-- 最近正式客户跟进（对照只读，Q5=A） -->
+              <RecentFormalActivitiesSection
+                :activities="dealNote?.recent_activities ?? []"
+                :loading="dealNoteLoading"
+              />
 
               <EntityCollaborationTodosGroup
                 ref="opportunityTodosGroupRef"

@@ -13,6 +13,7 @@ export type DetailObjectType =
   | 'payment-record'
   | 'invoice'
   | 'license'
+  | 'deal-note'
 
 export type DetailContextSource =
   | 'list'
