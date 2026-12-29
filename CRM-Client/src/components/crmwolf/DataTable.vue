@@ -805,7 +805,7 @@ const fallbackMetaColumns = computed(() => {
 const getFixedOffset = (col: { index: number; width?: string; fixed?: 'left' | 'right' | undefined }): string | undefined => {
   if (col.fixed === 'left') {
     // 累加前面所有左侧固定列的宽度
-    let offset = props.selectable ? 44 : 0
+    let offset = props.selectable ? 40 : 0
     for (let i = 0; i < col.index; i++) {
       const prevCol = processedColumns.value[i]
       if (!prevCol) continue
@@ -1642,9 +1642,8 @@ onBeforeUnmount(() => {
         <table class="data-table">
           <thead class="data-table-header">
             <tr>
-              <th v-if="selectable" class="data-table-header-cell data-table-selection-cell !w-[44px] !min-w-[44px] !max-w-[44px] !overflow-visible !px-space-2 text-center !text-clip">
+              <th v-if="selectable" class="data-table-header-cell data-table-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !overflow-visible !pl-space-4 !pr-space-1 text-left !text-clip">
                 <Checkbox
-                  class="mx-auto"
                   :checked="allSelectableRowsSelected"
                   :indeterminate="someSelectableRowsSelected"
                   :disabled="selectableRows.length === 0"
@@ -1653,10 +1652,11 @@ onBeforeUnmount(() => {
                 />
               </th>
               <th
-                v-for="col in processedColumns"
+                v-for="(col, colIndex) in processedColumns"
                 :key="col.key"
                 class="data-table-header-cell"
                 :class="[
+                  selectable && colIndex === 0 ? '!pl-space-2' : '',
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
@@ -1703,7 +1703,7 @@ onBeforeUnmount(() => {
               @contextmenu="handleRowContextMenu($event, row, index)"
               @keydown="handleRowKeydown($event, row, index)"
             >
-              <td v-if="selectable" class="data-table-cell data-table-selection-cell !w-[44px] !min-w-[44px] !max-w-[44px] !overflow-visible !px-space-2 text-center !text-clip" @click.stop>
+              <td v-if="selectable" class="data-table-cell data-table-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !overflow-visible !pl-space-4 !pr-space-1 text-left !text-clip" @click.stop>
                 <TooltipProvider
                   v-if="!isRowSelectable(row, index) && getRowDisabledReason(row, index)"
                   :delay-duration="150"
@@ -1711,13 +1711,13 @@ onBeforeUnmount(() => {
                   <Tooltip>
                     <TooltipTrigger as-child>
                       <span
-                        class="inline-flex cursor-not-allowed items-center justify-center rounded-sm p-space-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
+                        class="flex w-fit cursor-not-allowed items-center justify-center rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
                         tabindex="0"
                         :aria-label="getRowDisabledReason(row, index)"
                         :data-testid="`row-select-disabled-${getRowKey(row, index)}`"
                       >
                         <Checkbox
-                          class="mx-auto pointer-events-none"
+                          class="pointer-events-none"
                           :checked="false"
                           :disabled="true"
                           :aria-label="`第 ${index + 1} 行不可选择`"
@@ -1731,7 +1731,6 @@ onBeforeUnmount(() => {
                 </TooltipProvider>
                 <Checkbox
                   v-else
-                  class="mx-auto"
                   :checked="isRowSelected(row, index)"
                   :disabled="!isRowSelectable(row, index)"
                   :aria-label="`选择第 ${index + 1} 行`"
@@ -1740,10 +1739,11 @@ onBeforeUnmount(() => {
                 />
               </td>
               <td
-                v-for="col in processedColumns"
+                v-for="(col, colIndex) in processedColumns"
                 :key="col.key"
                 class="data-table-cell has-[.inline-edit-cell.is-editing]:relative has-[.inline-edit-cell.is-editing]:z-[25] has-[.inline-edit-cell.is-editing]:overflow-visible"
                 :class="[
+                  selectable && colIndex === 0 ? '!pl-space-2' : '',
                   col.key === primaryColumnKey ? 'data-table-cell--primary' : '',
                   isDetailColumn(col) ? 'data-table-cell--detail' : '',
                   col.multiline ? 'data-table-cell--multiline' : '',
@@ -2109,11 +2109,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 }
 
 .data-table-selection-cell {
-  width: 44px;
-  min-width: 44px;
-  padding-left: $space-2;
-  padding-right: $space-2;
-  text-align: center;
+  width: 40px;
+  min-width: 40px;
+  padding-left: $space-4;
+  padding-right: $space-1;
+  text-align: left;
   vertical-align: middle;
 }
 

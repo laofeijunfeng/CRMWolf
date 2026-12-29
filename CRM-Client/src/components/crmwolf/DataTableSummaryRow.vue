@@ -113,7 +113,7 @@ function computeSelectedColumnStats(
   }
 }
 const errorColspan = computed(() => Math.max(props.columns.length, 1))
-const errorStickyLeft = computed(() => (props.selectable ? '44px' : '0px'))
+const errorStickyLeft = computed(() => (props.selectable ? '40px' : '0px'))
 
 function handlePopoverOpenChange(columnKey: string, open: boolean): void {
   if (open) {
@@ -262,6 +262,7 @@ function getCellClasses(col: DataTableColumn, index: number): string[] {
   const classes = [getAlignClass(col.align)]
   if (index === 0) {
     classes.push('data-table-summary-cell--first', 'fixed-left')
+    if (props.selectable) classes.push('!pl-space-2')
     if (props.showLeftShadow) classes.push('has-shadow')
     return classes
   }
@@ -280,7 +281,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
     const offset = props.getFixedOffset(col)
     return {
       position: 'sticky',
-      left: offset !== undefined && offset !== '' ? offset : (props.selectable ? '44px' : '0px'),
+      left: offset !== undefined && offset !== '' ? offset : (props.selectable ? '40px' : '0px'),
       zIndex: 32,
     }
   }
@@ -318,7 +319,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
     <tr v-if="isSkeletonState" class="data-table-summary-tr" aria-busy="true">
       <td
         v-if="selectable"
-        class="data-table-summary-cell data-table-summary-selection-cell"
+        class="data-table-summary-cell data-table-summary-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !pl-space-4 !pr-space-1"
         aria-hidden="true"
       />
       <td
@@ -356,12 +357,13 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
     <tr v-else-if="isErrorState" class="data-table-summary-tr" role="alert">
       <td
         v-if="selectable"
-        class="data-table-summary-cell data-table-summary-selection-cell"
+        class="data-table-summary-cell data-table-summary-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !pl-space-4 !pr-space-1"
         aria-hidden="true"
       />
       <td
         :colspan="errorColspan"
         class="data-table-summary-cell data-table-summary-cell--error"
+        :class="{ '!pl-space-2': selectable }"
       >
         <div class="summary-error-banner" :style="{ left: errorStickyLeft }">
           <AlertCircle class="summary-error-icon" aria-hidden="true" />
@@ -391,7 +393,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
     <tr v-else class="data-table-summary-tr">
       <td
         v-if="selectable"
-        class="data-table-summary-cell data-table-summary-selection-cell"
+        class="data-table-summary-cell data-table-summary-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !pl-space-4 !pr-space-1"
         aria-hidden="true"
       />
       <td
@@ -640,10 +642,10 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
   left: 0;
   bottom: 0;
   z-index: 32;
-  width: 44px;
-  min-width: 44px;
-  padding-left: $space-2;
-  padding-right: $space-2;
+  width: 40px;
+  min-width: 40px;
+  padding-left: $space-4;
+  padding-right: $space-1;
 }
 
 .data-table-summary-actions-cell {
