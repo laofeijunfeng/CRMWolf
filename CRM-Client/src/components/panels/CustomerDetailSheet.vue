@@ -66,6 +66,12 @@ import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDeta
 import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
 import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
+import CustomerDealNotesList from '@/components/notes/CustomerDealNotesList.vue'
+import CollaborationNoteSplitPane from '@/components/notes/CollaborationNoteSplitPane.vue'
+import CollaborationNoteHeaderBar from '@/components/notes/CollaborationNoteHeaderBar.vue'
+import type { CollaborationNotePaneHeaderRef } from '@/components/notes/noteFormat'
+import CollaborationNoteModal from '@/components/notes/CollaborationNoteModal.vue'
 
 // Dialogs
 import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
@@ -126,6 +132,12 @@ import { opportunityApi, PurchaseType, type Opportunity } from '@/api/opportunit
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
 import { internalDiscussionApi } from '@/api/internalDiscussion'
+import {
+  collaborationNoteApi,
+  type CollaborationNoteResponse,
+  type CustomerCollaborationOverviewResponse,
+  type CustomerDealNoteSummaryItem,
+} from '@/api/collaborationNote'
 
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
@@ -346,6 +358,38 @@ interface NavTabItem {
   count?: number
 }
 
+const collaborationOverview = ref<CustomerCollaborationOverviewResponse | null>(null)
+const collaborationOverviewLoading = ref(false)
+const collaborationOverviewError = ref<string | null>(null)
+let collaborationOverviewRequestId = 0
+
+const loadCollaborationOverview = async (customerPublicId?: string): Promise<void> => {
+  const targetId = customerPublicId ?? customer.value?.public_id
+  if (targetId === undefined || targetId === '') return
+  const reqId = ++collaborationOverviewRequestId
+  collaborationOverviewLoading.value = true
+  collaborationOverviewError.value = null
+  try {
+    const resp = await collaborationNoteApi.getCustomerOverview(targetId)
+    if (reqId !== collaborationOverviewRequestId) return
+    collaborationOverview.value = resp
+  } catch {
+    if (reqId !== collaborationOverviewRequestId) return
+    collaborationOverviewError.value = '加载客户协作笔记失败'
+  } finally {
+    if (reqId === collaborationOverviewRequestId) {
+      collaborationOverviewLoading.value = false
+    }
+  }
+}
+
+const collaborationTabCount = computed<number | undefined>(() => {
+  const disc = discussionCount.value
+  const notes = collaborationOverview.value?.existing_note_count
+  if (disc === undefined && notes === undefined) return undefined
+  return (disc ?? 0) + (notes ?? 0)
+})
+
 const navTabs = computed<NavTabItem[]>(() => [
   { key: 'customer-info', label: '客户信息' },
   { key: 'followup', label: '客户动态', count: timeline.unfilteredTotal.value },
@@ -353,7 +397,7 @@ const navTabs = computed<NavTabItem[]>(() => [
   {
     key: 'collaboration',
     label: '内部协作',
-    ...(discussionCount.value !== undefined ? { count: discussionCount.value } : {}),
+    ...(collaborationTabCount.value !== undefined ? { count: collaborationTabCount.value } : {}),
   },
 ])
 
@@ -437,15 +481,30 @@ type CustomerFocus =
   | { kind: 'journey'; journeyId: string }
   | { kind: 'list'; panel: CustomerInfoEntryKey }
   | { kind: 'reader' }
+  | {
+      kind: 'note'
+      entityType: 'CUSTOMER' | 'DEAL_JOURNEY'
+      entityId: string
+      initialNote: CollaborationNoteResponse | null
+      journeyPublicId?: string | null
+    }
 const isMobile = useMobileViewport()
-const splitHostRef = ref<SplitFocusHost | null>(null)
+const splitHostRef = ref<(SplitFocusHost & { guardClose?: () => Promise<boolean> }) | null>(null)
+const notePaneRef = ref<CollaborationNotePaneHeaderRef | null>(null)
+const noteModalOpen = ref(false)
+const noteModalTarget = ref<{
+  entityType: 'CUSTOMER' | 'DEAL_JOURNEY'
+  entityId: string
+  initialNote: CollaborationNoteResponse | null
+  showViewJourney: boolean
+} | null>(null)
 const customerLabel = (): string => {
   const accountName = customer.value?.account_name?.trim()
   return accountName === undefined || accountName === '' ? '客户详情' : accountName
 }
 /**
- * 一级打开 › 二级并排 › 三级下钻：客户页是一级（留作左栏目录），入口行 / 旅程 / 阅读是二级（右栏），
- * 旅程里的记录是三级（右栏下钻）。路径：旅程 = 客户 › 旅程 › 记录名；清单 / 阅读抬头只有自己那一段。
+ * 一级打开 › 二级并排 › 三级下钻：客户页是一级（留作左栏目录），入口行 / 旅程 / 阅读 / 协作笔记是二级（右栏），
+ * 旅程里的记录是三级（右栏下钻）。路径：旅程 = 客户 › 旅程 › 记录名；清单 / 阅读 / 笔记抬头只有自己那一段。
  */
 const split = useDetailSplitFocus<CustomerFocus>({
   disabled: () => isSourceMode.value,
@@ -456,11 +515,23 @@ const split = useDetailSplitFocus<CustomerFocus>({
       const title = CUSTOMER_INFO_PANEL_TITLES[current.panel]
       return leafSplitShape(null, count === null ? title : `${title} · ${count}`)
     }
+    if (current.kind === 'note') {
+      return leafSplitShape(null, current.entityType === 'CUSTOMER' ? '客户长期笔记' : '大单协作笔记')
+    }
     return leafSplitShape(null, '客户动态')
   },
   onClose: () => timelinePanelRef.value?.closeReading(),
 })
-const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack: handleSplitBack, handleNavigate: handleSplitNavigate, handleEscape: handleSplitEscape } = split
+const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack: handleSplitBack, handleNavigate: handleSplitNavigate } = split
+
+const isCustomerNoteActiveInSplit = computed(
+  () => splitMode.value !== 'single' && focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER',
+)
+const activeDealNoteJourneyId = computed(() => (
+  splitMode.value !== 'single' && focus.value?.kind === 'note' && focus.value.entityType === 'DEAL_JOURNEY'
+    ? focus.value.entityId
+    : null
+))
 
 /** 不还原焦点地清掉右栏（换客户、重置本地导航） */
 const resetFocus = (): void => {
@@ -472,6 +543,8 @@ const resetLocalNavigation = (): void => {
   selectedJourneyId.value = null
   highlightedJourneyId.value = null
   restoreFocusJourneyId.value = null
+  noteModalOpen.value = false
+  noteModalTarget.value = null
   resetFocus()
 }
 
@@ -483,8 +556,98 @@ const setActivePanel = (panel: string): void => {
   resetFocus()
 }
 
-const confirmDropQuickInputDraft = async (kind: 'close' | 'leave'): Promise<boolean> =>
-  !quickInputDirty.value || await confirmDiscardChanges(kind)
+const confirmDropQuickInputDraft = async (kind: 'close' | 'leave'): Promise<boolean> => {
+  if (quickInputDirty.value && !(await confirmDiscardChanges(kind))) return false
+  if (focus.value?.kind === 'note' && notePaneRef.value !== null) {
+    if (!(await notePaneRef.value.guardDiscard(kind))) return false
+  }
+  if (focus.value?.kind === 'journey' && splitHostRef.value?.guardClose) {
+    if (!(await splitHostRef.value.guardClose())) return false
+  }
+  return true
+}
+
+const handleGuardedSplitBack = async (): Promise<void> => {
+  if (focus.value?.kind === 'note' && notePaneRef.value !== null) {
+    if (!(await notePaneRef.value.guardDiscard('close'))) return
+  }
+  if (focus.value?.kind === 'journey' && splitHostRef.value?.guardClose) {
+    if (!(await splitHostRef.value.guardClose())) return
+  }
+  await handleSplitBack()
+}
+
+const handleGuardedSplitNavigate = async (index: number): Promise<void> => {
+  if (focus.value?.kind === 'note' && notePaneRef.value !== null) {
+    if (!(await notePaneRef.value.guardDiscard('leave'))) return
+  }
+  if (focus.value?.kind === 'journey' && splitHostRef.value?.guardClose) {
+    if (!(await splitHostRef.value.guardClose())) return
+  }
+  await handleSplitNavigate(index)
+}
+
+const handleGuardedSplitEscape = (event: KeyboardEvent): void => {
+  if (splitMode.value === 'single') return
+  event.preventDefault()
+  void handleGuardedSplitBack()
+}
+
+const handleOpenCustomerNote = async (): Promise<void> => {
+  const targetId = customer.value?.public_id
+  if (targetId === undefined || targetId === '') return
+  if (focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER') return
+  if (!(await confirmDropQuickInputDraft('leave'))) return
+  const snapshot = collaborationOverview.value?.customer_note ?? null
+  if (isMobile.value || isSourceMode.value) {
+    noteModalTarget.value = {
+      entityType: 'CUSTOMER',
+      entityId: targetId,
+      initialNote: snapshot,
+      showViewJourney: false,
+    }
+    noteModalOpen.value = true
+    return
+  }
+  openFocus({
+    kind: 'note',
+    entityType: 'CUSTOMER',
+    entityId: targetId,
+    initialNote: snapshot,
+  })
+}
+
+const handleOpenCustomerDealNote = async (item: CustomerDealNoteSummaryItem): Promise<void> => {
+  if (focus.value?.kind === 'note' && focus.value.entityType === 'DEAL_JOURNEY' && focus.value.entityId === item.deal_journey_public_id) {
+    return
+  }
+  if (!(await confirmDropQuickInputDraft('leave'))) return
+  if (isMobile.value || isSourceMode.value) {
+    noteModalTarget.value = {
+      entityType: 'DEAL_JOURNEY',
+      entityId: item.deal_journey_public_id,
+      initialNote: null,
+      showViewJourney: true,
+    }
+    noteModalOpen.value = true
+    return
+  }
+  openFocus({
+    kind: 'note',
+    entityType: 'DEAL_JOURNEY',
+    entityId: item.deal_journey_public_id,
+    initialNote: null,
+    journeyPublicId: item.deal_journey_public_id,
+  })
+}
+
+const handleCollaborationNoteSaved = (): void => {
+  void loadCollaborationOverview()
+}
+
+const handleNoteViewJourney = (journeyPublicId: string): void => {
+  handleViewJourney(journeyPublicId)
+}
 
 const handleTabChange = async (panel: string): Promise<void> => {
   if (panel === activePanel.value || !(await confirmDropQuickInputDraft('leave'))) return
@@ -758,6 +921,8 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (!props.embedded && props.sourceApproval === null) {
       reportRecentViewSilently('customer', customerDetailResult.value.public_id)
     }
+    collaborationOverview.value = null
+    void loadCollaborationOverview(customerDetailResult.value.public_id)
     if (!isSourceMode.value && activePanel.value !== 'collaboration') {
       const targetCustomerPublicId = customerDetailResult.value.public_id
       void internalDiscussionApi
@@ -1423,6 +1588,8 @@ watch(() => props.customerId, (customerId, previousCustomerId): void => {
     deploymentDialogOpen.value = false
     relationDialogOpen.value = false
     editingRelation.value = null
+    noteModalOpen.value = false
+    noteModalTarget.value = null
     clearFollowUpPollingTimer()
     discussionCount.value = undefined
   }
@@ -2083,7 +2250,7 @@ const focusAddLabel = computed<string>(() => {
     :split="splitMode === 'split'"
     :title="customer?.account_name || '客户详情'"
     @update:open="handleSurfaceOpenChange"
-    @escape-key-down="handleSplitEscape"
+    @escape-key-down="handleGuardedSplitEscape"
   >
       <ApprovalSourceHeader
         v-if="sourceApproval"
@@ -2097,8 +2264,8 @@ const focusAddLabel = computed<string>(() => {
         :path="splitPath"
         :drilled="splitDrilled"
         close-label="关闭客户详情"
-        @back="handleSplitBack"
-        @navigate="handleSplitNavigate"
+        @back="handleGuardedSplitBack"
+        @navigate="handleGuardedSplitNavigate"
         @close="handleSurfaceOpenChange(false)"
       >
       <!-- 抽屉级动作放关闭行行尾（审批来源模式只读，没有） -->
@@ -2142,6 +2309,7 @@ const focusAddLabel = computed<string>(() => {
           :customer-member-level="journeyHostCustomerMemberLevel"
           @close="handleContextClose"
           @refresh="handleJourneyDetailRefresh"
+          @note-saved="handleCollaborationNoteSaved"
           @view-customer="handleJourneyHostViewCustomer"
         />
       </Transition>
@@ -2880,16 +3048,37 @@ const focusAddLabel = computed<string>(() => {
                 @view="handleViewJourney($event.public_id)"
               />
             </template>
-            <EntityDiscussionSection
-              v-if="activePanel === 'collaboration' && customer"
-              entity-type="CUSTOMER"
-              :entity-id="customer.public_id"
-              :target-discussion-id="targetDiscussionId"
-              :embedded="false"
-              :readonly="isSourceMode"
-              @count-change="discussionCount = $event"
-              @collaborators-granted="handleDiscussionCollaboratorsGranted"
-            />
+            <div v-if="activePanel === 'collaboration' && customer" class="flex min-w-0 flex-col" data-testid="customer-collaboration-panel">
+              <CollaborationNoteCard
+                :note="collaborationOverview?.customer_note ?? null"
+                :loading="collaborationOverviewLoading"
+                :error="collaborationOverviewError"
+                :active-in-split="isCustomerNoteActiveInSplit"
+                :compact-mobile="isMobile"
+                :force-readonly="isSourceMode"
+                scope-hint="customer"
+                class="!border-t-0 !pt-0"
+                @open="handleOpenCustomerNote"
+                @retry="loadCollaborationOverview()"
+              />
+
+              <CustomerDealNotesList
+                :items="collaborationOverview?.deal_notes ?? []"
+                :loading="collaborationOverviewLoading"
+                :active-journey-public-id="activeDealNoteJourneyId"
+                @open="handleOpenCustomerDealNote"
+              />
+
+              <EntityDiscussionSection
+                entity-type="CUSTOMER"
+                :entity-id="customer.public_id"
+                :target-discussion-id="targetDiscussionId"
+                :embedded="false"
+                :readonly="isSourceMode"
+                @count-change="discussionCount = $event"
+                @collaborators-granted="handleDiscussionCollaboratorsGranted"
+              />
+            </div>
           </div>
         </ScrollArea>
 
@@ -2960,6 +3149,7 @@ const focusAddLabel = computed<string>(() => {
             :customer-member-level="journeyHostCustomerMemberLevel"
             @close="closeFocus"
             @refresh="handleJourneyDetailRefresh"
+            @note-saved="handleCollaborationNoteSaved"
             @view-customer="handleJourneyHostViewCustomer"
           />
 
@@ -3173,25 +3363,52 @@ const focusAddLabel = computed<string>(() => {
             @delete="timelinePanelRef?.deleteReading()"
             @view-journey="handleTimelineViewJourney"
           />
+
+          <CollaborationNoteSplitPane
+            v-else-if="focus?.kind === 'note'"
+            ref="notePaneRef"
+            :key="`customer-note-${focus.entityType}-${focus.entityId}`"
+            :entity-type="focus.entityType"
+            :entity-id="focus.entityId"
+            :initial-note="focus.initialNote"
+            :force-readonly="isSourceMode"
+            :elevated="elevated"
+            :show-view-journey-link="focus.entityType === 'DEAL_JOURNEY'"
+            @saved="handleCollaborationNoteSaved"
+            @close="handleSplitBack"
+            @view-journey="handleNoteViewJourney"
+          />
+        </template>
+
+        <template v-if="focus?.kind === 'note'" #focus-title>
+          <CollaborationNoteHeaderBar part="title" :pane="notePaneRef" />
         </template>
 
         <template #focus-extra>
-          <FieldHelpTip v-if="focusHelp" :label="focusHelp.label">{{ focusHelp.text }}</FieldHelpTip>
-          <Tooltip v-if="focusAddLabel !== ''">
-            <TooltipTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                :aria-label="focusAddLabel"
-                data-testid="customer-focus-add"
-                @click="focus?.kind === 'list' && handleInfoPanelAdd(focus.panel)"
-              >
-                <Plus class="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{{ focusAddLabel }}</TooltipContent>
-          </Tooltip>
+          <CollaborationNoteHeaderBar
+            v-if="focus?.kind === 'note'"
+            part="actions"
+            :pane="notePaneRef"
+            :show-view-journey="focus.entityType === 'DEAL_JOURNEY'"
+          />
+          <template v-else>
+            <FieldHelpTip v-if="focusHelp" :label="focusHelp.label">{{ focusHelp.text }}</FieldHelpTip>
+            <Tooltip v-if="focusAddLabel !== ''">
+              <TooltipTrigger as-child>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  :aria-label="focusAddLabel"
+                  data-testid="customer-focus-add"
+                  @click="focus?.kind === 'list' && handleInfoPanelAdd(focus.panel)"
+                >
+                  <Plus class="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{{ focusAddLabel }}</TooltipContent>
+            </Tooltip>
+          </template>
         </template>
       </DetailSplitSheet>
       <ApprovalSourceFooter v-if="isSourceMode" @back="emit('back')" />
@@ -3286,6 +3503,20 @@ const focusAddLabel = computed<string>(() => {
     :entity-ids="[customer.public_id || String(customerId ?? '')]"
     elevated
     @added="void campaignBacklinkRef?.refresh()"
+  />
+
+  <CollaborationNoteModal
+    v-if="noteModalTarget !== null"
+    :open="noteModalOpen"
+    :entity-type="noteModalTarget.entityType"
+    :entity-id="noteModalTarget.entityId"
+    :initial-note="noteModalTarget.initialNote"
+    :force-readonly="isSourceMode"
+    :show-view-journey-link="noteModalTarget.showViewJourney"
+    :elevated="true"
+    @update:open="noteModalOpen = $event"
+    @saved="handleCollaborationNoteSaved"
+    @view-journey="handleNoteViewJourney"
   />
 </template>
 

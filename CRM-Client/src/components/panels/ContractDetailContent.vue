@@ -96,6 +96,8 @@ import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
 import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
+import { collaborationNoteApi, type CollaborationNoteResponse } from '@/api/collaborationNote'
 import { DataViewStatePanel, FieldHelpTip, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
   type MobileAttributeAudit,
@@ -140,6 +142,8 @@ interface Props {
   hideFooter?: boolean
   /** 深链定位的内部讨论 ID */
   targetDiscussionId?: string | null | undefined
+  /** 右栏正在查看所属旅程的大单协作笔记时高亮左栏卡片 */
+  noteActiveInSplit?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -150,6 +154,7 @@ const props = withDefaults(defineProps<Props>(), {
   hideJourneyLink: false,
   hideFooter: false,
   targetDiscussionId: null,
+  noteActiveInSplit: false,
 })
 
 const emit = defineEmits<{
@@ -159,6 +164,7 @@ const emit = defineEmits<{
   'reject': [contractId: number]
   'view-journey': [link: DealJourneyLink]
   'refresh': []
+  'open-note': [note: CollaborationNoteResponse | null]
 }>()
 
 // ==================== State ====================
@@ -175,6 +181,31 @@ const loadError = ref<FeedbackError | null>(null)
 const activeRequestId = ref(0)
 const editDialogOpen = ref<boolean>(false)
 const contractFilePreviewUrl = ref<string>('')
+const dealNote = ref<CollaborationNoteResponse | null>(null)
+const dealNoteLoading = ref(false)
+const dealNoteError = ref<string | null>(null)
+let dealNoteRequestId = 0
+
+const loadDealNote = async (contractId: number): Promise<void> => {
+  const reqId = ++dealNoteRequestId
+  dealNoteLoading.value = true
+  dealNoteError.value = null
+  try {
+    const resp = await collaborationNoteApi.get({
+      entityType: 'CONTRACT',
+      entityId: String(contractId),
+    })
+    if (reqId !== dealNoteRequestId) return
+    dealNote.value = resp
+  } catch {
+    if (reqId !== dealNoteRequestId) return
+    dealNoteError.value = '加载大单协作笔记失败'
+  } finally {
+    if (reqId === dealNoteRequestId) {
+      dealNoteLoading.value = false
+    }
+  }
+}
 const contractFilePreviewLoading = ref<boolean>(false)
 const contractPreviewOpen = ref<boolean>(false)
 const contractPreviewFile = ref<FileAttachmentItem | null>(null)
@@ -521,6 +552,7 @@ const fetchContractDetail = async (contractId: number): Promise<boolean> => {
 
     contractInfo.value = data
     void loadContractFilePreviewUrl(data, requestId)
+    void loadDealNote(data.id)
     return true
   } catch (error) {
     if (requestId !== activeRequestId.value) return false
@@ -551,6 +583,8 @@ const resetState = (): void => {
   contractPreviewFile.value = null
   loading.value = false
   contractInfo.value = null
+  dealNote.value = null
+  dealNoteError.value = null
   errorMessage.value = ''
   loadError.value = null
   changeRequestId.value += 1
@@ -1165,6 +1199,18 @@ function handleContractMobileAddSelect(id: string): void {
                 </DetailFieldTable>
               </DetailGroup>
 
+              <!-- 大单协作笔记（CRM-325：来自所属旅程，合同抽屉严格只读） -->
+              <CollaborationNoteCard
+                :note="dealNote"
+                :loading="dealNoteLoading"
+                :error="dealNoteError"
+                :active-in-split="noteActiveInSplit"
+                force-readonly
+                scope-hint="contract"
+                @open="emit('open-note', dealNote)"
+                @retry="contractInfo && loadDealNote(contractInfo.id)"
+              />
+
               <!-- 协作待办（CRM-319：原地新建/勾选，跨角色防死链，不绕过审批改合同状态） -->
               <EntityCollaborationTodosGroup
                 ref="contractTodosGroupRef"
@@ -1374,6 +1420,16 @@ function handleContractMobileAddSelect(id: string): void {
 
           <!-- 移动端：分组卡皮肤与交互保持不变 -->
           <template v-else>
+            <CollaborationNoteCard
+              compact-mobile
+              :note="dealNote"
+              :loading="dealNoteLoading"
+              :error="dealNoteError"
+              force-readonly
+              scope-hint="contract"
+              @open="emit('open-note', dealNote)"
+              @retry="contractInfo && loadDealNote(contractInfo.id)"
+            />
             <section class="contract-mobile-card px-space-4 pb-space-4">
               <EntityDiscussionSection
                 entity-type="CONTRACT"

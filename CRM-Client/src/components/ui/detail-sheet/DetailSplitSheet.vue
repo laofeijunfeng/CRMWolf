@@ -88,6 +88,9 @@ defineExpose({ focusBackButton })
           @back="emit('back')"
           @navigate="emit('navigate', $event)"
         >
+          <template v-if="$slots['focus-title']" #title>
+            <slot name="focus-title" />
+          </template>
           <template v-if="$slots['focus-extra']" #extra>
             <slot name="focus-extra" />
           </template>

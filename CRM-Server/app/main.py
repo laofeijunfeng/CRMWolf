@@ -22,6 +22,7 @@ from app.api import (
     auth,
     business_journeys,
     campaign_lists,
+    collaboration_notes,
     contracts,
     customer_activities,
     customer_deal_journeys,
@@ -147,6 +148,7 @@ api_router.include_router(follow_up_tasks.projection_router)
 api_router.include_router(follow_up_tasks.observability_router)
 api_router.include_router(global_search.router)
 api_router.include_router(internal_discussions.router)
+api_router.include_router(collaboration_notes.router)
 api_router.include_router(business_journeys.router)
 api_router.include_router(system_configs.router)
 api_router.include_router(view_preferences.router)

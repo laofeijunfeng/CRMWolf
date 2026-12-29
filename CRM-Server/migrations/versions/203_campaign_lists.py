@@ -1,7 +1,7 @@
 """CRM-320: create campaign list tables and allow nullable customer_id on follow-up tasks for LEAD collaboration todos.
 
-Revision ID: 202_campaign_lists
-Revises: 201_internal_discussions
+Revision ID: 203_campaign_lists
+Revises: 202_collaboration_notes
 
 Upgrade:
 - Create ``crm_campaign_lists``, ``crm_campaign_list_columns``, and ``crm_campaign_list_items`` tables & indexes.
@@ -22,8 +22,8 @@ from alembic import op
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-revision: str = "202_campaign_lists"
-down_revision: str | None = "201_internal_discussions"
+revision: str = "203_campaign_lists"
+down_revision: str | None = "202_collaboration_notes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
