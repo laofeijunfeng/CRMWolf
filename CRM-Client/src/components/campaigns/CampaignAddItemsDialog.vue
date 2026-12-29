@@ -154,12 +154,10 @@ async function handleSubmit(): Promise<void> {
             未找到匹配的{{ entityLabel }}
           </div>
 
-          <div
+          <label
             v-for="item in candidates"
             :key="item.public_id"
-            role="button"
-            :tabindex="item.already_in_list ? -1 : 0"
-            :aria-disabled="item.already_in_list"
+            :for="`campaign-candidate-check-${item.public_id}`"
             class="flex w-full items-center gap-space-3 rounded-xl border px-space-3 py-space-2 text-left transition-colors"
             :class="
               item.already_in_list
@@ -169,16 +167,13 @@ async function handleSubmit(): Promise<void> {
                   : 'cursor-pointer border-hairline bg-card hover:border-border hover:bg-muted/30'
             "
             :data-testid="`campaign-candidate-${item.public_id}`"
-            @click="!item.already_in_list && togglePick(item)"
-            @keydown.enter.prevent="!item.already_in_list && togglePick(item)"
-            @keydown.space.prevent="!item.already_in_list && togglePick(item)"
           >
             <Checkbox
+              :id="`campaign-candidate-check-${item.public_id}`"
               :checked="item.already_in_list || selectedIds.includes(item.public_id)"
               :disabled="item.already_in_list"
               :aria-label="`选择 ${item.name}`"
               class="shrink-0"
-              @click.stop
               @update:checked="!item.already_in_list && togglePick(item)"
             />
             <div class="min-w-0 flex-1">
@@ -200,7 +195,7 @@ async function handleSubmit(): Promise<void> {
             >
               {{ item.status_label }}
             </span>
-          </div>
+          </label>
         </div>
       </div>
 

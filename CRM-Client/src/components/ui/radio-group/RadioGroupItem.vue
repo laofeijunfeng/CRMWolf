@@ -26,7 +26,7 @@ const forwardedProps = useForwardProps(delegatedProps)
     v-bind="omitUndefined(forwardedProps)"
     :class="
       cn(
-        variant === 'bare' ? 'peer' : 'peer aspect-square h-space-4 w-space-4 rounded-full border border-muted-foreground/45 bg-card text-brand transition-colors hover:border-brand/60 ring-offset-background focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-brand',
+        variant === 'bare' ? 'peer' : 'peer aspect-square h-space-4 w-space-4 min-h-0 min-w-0 shrink-0 rounded-full border border-muted-foreground/45 bg-card text-brand transition-colors hover:border-brand/60 ring-offset-background focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-brand',
         props.class,
       )
     "

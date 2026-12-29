@@ -12,6 +12,8 @@ describe('ui/Checkbox visual and indeterminate states', () => {
     expect(root.attributes('data-state')).toBe('indeterminate')
     expect(root.classes()).toContain('h-space-4')
     expect(root.classes()).toContain('w-space-4')
+    expect(root.classes()).toContain('min-h-0')
+    expect(root.classes()).toContain('min-w-0')
     expect(root.classes()).toContain('rounded-[4px]')
     expect(root.classes()).toContain('data-[state=indeterminate]:bg-brand')
     expect(wrapper.find('svg.lucide-minus').exists()).toBe(true)

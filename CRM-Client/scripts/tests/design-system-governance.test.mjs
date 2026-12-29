@@ -516,6 +516,12 @@ test('focus-ring-suppressed catches bare outline-none and allows paired focus ri
     "  :class=\"['focus-visible:outline-none',",
     "    'focus-visible:ring-2']\"",
     '>切换</button>',
+    '<button',
+    '  class="focus-visible:outline-none"',
+    '  :disabled="count > 0"',
+    '  @click="() => submit()"',
+    "  :class=\"['focus-visible:ring-2', 'focus-visible:ring-ring']\"",
+    '>提交</button>',
     '<input class="focus-visible:outline-none focus-visible:ring-0" />',
   ]), ['focus-ring-suppressed'])
 })

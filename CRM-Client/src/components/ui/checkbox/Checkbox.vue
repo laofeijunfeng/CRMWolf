@@ -51,7 +51,7 @@ const handleUpdate = (value: CheckedValue): void => {
     v-bind="omitUndefined(delegatedProps)"
     :model-value="modelValue"
     :class="
-      cn('grid place-content-center peer h-space-4 w-space-4 shrink-0 rounded-[4px] border border-muted-foreground/45 bg-card transition-colors ring-offset-background hover:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=checked]:text-brand-foreground data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand data-[state=indeterminate]:text-brand-foreground',
+      cn('grid place-content-center peer h-space-4 w-space-4 min-h-0 min-w-0 shrink-0 rounded-[4px] border border-muted-foreground/45 bg-card transition-colors ring-offset-background hover:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=checked]:text-brand-foreground data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand data-[state=indeterminate]:text-brand-foreground',
          props.class)"
     @update:model-value="handleUpdate"
   >

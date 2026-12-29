@@ -305,10 +305,11 @@ const RULES = [
       if (!/(?<![\w-])focus-visible:outline-none(?![\w-])/.test(text)) return false
       let tagBlock = text
       if (ctx.lines) {
+        const stripQuotes = (s) => s.replace(/"[^"]*"|'[^']*'/g, '')
         let start = ctx.index
-        while (start > 0 && !/<[A-Za-z]/.test(ctx.lines[start])) start -= 1
+        while (start > 0 && !/<[A-Za-z]/.test(stripQuotes(ctx.lines[start]))) start -= 1
         let end = ctx.index
-        while (end + 1 < ctx.lines.length && !/>/.test(ctx.lines[end])) end += 1
+        while (end + 1 < ctx.lines.length && !/>/.test(stripQuotes(ctx.lines[end]))) end += 1
         tagBlock = ctx.lines.slice(start, end + 1).join(' ')
       }
       if (/(?<![\w-])focus-visible:(?:ring-[124]|outline-[12])(?![\w-])/.test(tagBlock)) return false

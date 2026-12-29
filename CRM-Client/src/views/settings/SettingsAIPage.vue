@@ -469,7 +469,7 @@ watch(hasAccess, (ok) => {
                 data-assistant-verification-badge
               />
             </div>
-            <CardDescription class="sm:hidden">使用固定无害样例验证问答提名、完整会议流式输出与质量评估，自动探测关闭思考策略；不会写入 CRM。</CardDescription>
+            <CardDescription v-if="isMobile">使用固定无害样例验证问答提名、完整会议流式输出与质量评估，自动探测关闭思考策略；不会写入 CRM。</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <div class="text-sm" aria-live="polite">
@@ -518,7 +518,7 @@ watch(hasAccess, (ok) => {
               <CardTitle>连接测试</CardTitle>
               <FieldHelpTip v-if="!isMobile" label="连接测试说明">仅测接口连通性，不代表销售助手能力已就绪</FieldHelpTip>
             </div>
-            <CardDescription class="sm:hidden">仅测接口连通性，不代表销售助手能力已就绪</CardDescription>
+            <CardDescription v-if="isMobile">仅测接口连通性，不代表销售助手能力已就绪</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <InputField

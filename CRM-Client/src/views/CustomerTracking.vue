@@ -1938,18 +1938,21 @@ watchEffect(() => {
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
           <div class="flex items-start gap-2.5">
-            <div
+            <label
               v-if="isCollaborationTodo(row)"
+              :for="`mobile-tracking-todo-${row.public_id}`"
               class="-ml-1.5 -mt-1 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center"
+              :class="row.status !== 'OPEN' || row.can_operate === false || transitioningTaskIds.has(row.public_id) ? 'cursor-not-allowed' : 'cursor-pointer'"
               @click.stop
             >
               <Checkbox
+                :id="`mobile-tracking-todo-${row.public_id}`"
                 :checked="row.status === 'COMPLETED'"
                 :disabled="row.status !== 'OPEN' || row.can_operate === false || transitioningTaskIds.has(row.public_id)"
                 :aria-label="row.status === 'OPEN' ? `勾选完成：${row.tracking_content}` : row.tracking_content"
                 @update:checked="transitionTask(row, 'complete')"
               />
-            </div>
+            </label>
 
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">

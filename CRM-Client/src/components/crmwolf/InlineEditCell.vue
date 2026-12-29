@@ -435,7 +435,7 @@ onBeforeUnmount(() => {
             type="button"
             class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
             :class="[
-              align === 'right' ? '-mr-1.5 justify-end' : '-ml-1.5',
+              align === 'right' ? '-mr-1.5 justify-end' : align === 'center' ? '' : '-ml-1.5',
               {
                 '!border-brand !bg-brand/10 !text-brand': isEditing && popoverOpen,
                 '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt,
@@ -604,7 +604,7 @@ onBeforeUnmount(() => {
         type="button"
         class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
         :class="[
-          align === 'right' ? '-mr-1.5 justify-end' : '-ml-1.5',
+          align === 'right' ? '-mr-1.5 justify-end' : align === 'center' ? '' : '-ml-1.5',
           { '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt },
         ]"
         :disabled="isSaving"

@@ -437,18 +437,21 @@ defineExpose({
         class="ml-1 mt-2 h-1.5 w-1.5 shrink-0 rounded-pill bg-foreground"
         aria-hidden="true"
       />
-      <div
+      <label
         v-else-if="block.type === 'checklist'"
-        class="-my-2.5 -ml-3.5 -mr-2.5 inline-flex shrink-0 items-center justify-center md:m-0 md:mt-0.5"
+        :for="`note-checklist-${block.id}`"
+        class="-my-2.5 -ml-3.5 -mr-2.5 inline-flex h-touch-target min-w-touch-target shrink-0 items-center justify-center md:m-0 md:mt-0.5 md:h-auto md:min-w-0"
+        :class="readonly === true ? 'cursor-not-allowed' : 'cursor-pointer'"
       >
         <Checkbox
+          :id="`note-checklist-${block.id}`"
           :checked="block.checked"
           :disabled="readonly === true"
           :aria-label="block.checked ? '取消勾选此清单项' : '勾选此清单项'"
           data-testid="note-checklist-toggle"
           @update:checked="toggleChecklist(block)"
         />
-      </div>
+      </label>
 
       <div
         v-if="!readonly"

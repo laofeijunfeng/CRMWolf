@@ -558,6 +558,7 @@ watch(
                   entity-type="LEAD"
                   :entity-id="leadData.public_id || String(leadId ?? '')"
                   :entity-label="leadData.lead_name || '线索'"
+                  @changed="emit('refresh')"
                 />
 
                 <DetailGroup title="档案">
@@ -611,6 +612,7 @@ watch(
               entity-type="LEAD"
               :entity-id="leadData.public_id || String(leadId ?? '')"
               :entity-label="leadData.lead_name || '线索'"
+              @changed="emit('refresh')"
             />
           </template>
 

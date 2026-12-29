@@ -374,15 +374,20 @@ defineExpose({
         class="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
         :data-testid="`entity-todo-row-${item.public_id}`"
       >
-        <div class="-ml-1.5 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center">
+        <label
+          :for="`entity-todo-mobile-${item.public_id}`"
+          class="-ml-1.5 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center"
+          :class="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id) ? 'cursor-not-allowed' : 'cursor-pointer'"
+        >
           <Checkbox
+            :id="`entity-todo-mobile-${item.public_id}`"
             :checked="item.status === 'COMPLETED'"
             :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
             :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
             :data-testid="`entity-todo-check-${item.public_id}`"
             @update:checked="handleCompleteTask(item)"
           />
-        </div>
+        </label>
 
         <div class="min-w-0 flex-1 pt-2">
           <div class="flex flex-wrap items-center gap-1.5">
