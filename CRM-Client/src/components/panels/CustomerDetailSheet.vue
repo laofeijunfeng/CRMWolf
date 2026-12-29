@@ -2625,6 +2625,7 @@ const focusAddLabel = computed<string>(() => {
                 <CustomerLicensesPanel
                   :key="customerId ?? 'none'"
                   :customer-id="customerId ?? ''"
+                  :customer-name="customer?.account_name ?? null"
                   :licenses="customer?.licenses ?? []"
                   :can-create-opportunity="canCreateOpportunityForCustomer"
                   :can-edit-customer="canEditCurrentCustomer && !isSourceMode"
@@ -3160,6 +3161,7 @@ const focusAddLabel = computed<string>(() => {
               <CustomerLicensesPane
                 :key="customerId ?? 'none'"
                 :customer-id="customerId ?? ''"
+                :customer-name="customer?.account_name ?? null"
                 :licenses="customer?.licenses ?? []"
                 :can-create-opportunity="canCreateOpportunityForCustomer"
                 :can-edit-customer="canEditCurrentCustomer && !isSourceMode"

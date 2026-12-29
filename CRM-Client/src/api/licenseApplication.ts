@@ -1,4 +1,4 @@
-import request from '@/utils/request'
+import request, { type BlobDownloadResponse } from '@/utils/request'
 import { z } from 'zod'
 import {
   LicenseApplicationApproveFullSchema,
@@ -74,12 +74,9 @@ const licenseApplicationApi = {
     return LicenseApplicationSchema.parse(response)
   },
 
-  // 导出 Word 文档
-  exportDocument: (applicationId: number): Promise<Blob> => {
-    // eslint-disable-next-line crmwolf/require-zod-schema
-    return request.get(`/v1/license-applications/${applicationId}/export`, {
-      responseType: 'blob'
-    })
+  // 导出 Word 文档（保留 Content-Disposition 响应头供前端统一解析文件名）
+  exportDocument: (applicationId: number): Promise<BlobDownloadResponse> => {
+    return request.getBlob(`/v1/license-applications/${applicationId}/export`)
   },
 
   /**

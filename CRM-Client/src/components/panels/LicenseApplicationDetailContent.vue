@@ -34,7 +34,7 @@ import { useUserStore } from '@/stores/user'
 import licenseApplicationApi, { type LicenseApplicationResponse } from '@/api/licenseApplication'
 import { handleApiError } from '@/utils/errorHandler'
 import { confirmDelete } from '@/utils/confirmDialog'
-import { downloadBlob } from '@/utils/downloadBlob'
+import { downloadLicenseApplication } from '@/utils/licenseDownload'
 import { formatLocalDate } from '@/utils/format'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 
@@ -183,15 +183,12 @@ const handleApprovalChange = (): void => {
   emit('refresh')
 }
 
-const fileName = computed<string>(() => `License-${detail.value?.application_number ?? ''}.docx`)
-
 const handleDownload = async (): Promise<void> => {
   const current = detail.value
-  if (current === null || downloading.value) return
+  if (current === null || current.status !== 'ISSUED' || downloading.value) return
   downloading.value = true
   try {
-    const blob = await licenseApplicationApi.exportDocument(current.id)
-    downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), fileName.value)
+    await downloadLicenseApplication(current)
     toast.success('License 文件已开始下载')
   } catch (error) {
     handleApiError(error, '下载 License 文件')

@@ -4,6 +4,7 @@ import { getDateAfterDays } from '@/utils/format'
 const { requestMock } = vi.hoisted(() => ({
   requestMock: {
     get: vi.fn(),
+    getBlob: vi.fn(),
     post: vi.fn(),
     put: vi.fn(),
     delete: vi.fn(),
@@ -50,6 +51,7 @@ function buildLicenseApplicationResponse(overrides: Record<string, unknown> = {}
 describe('license application API', () => {
   beforeEach(() => {
     requestMock.get.mockReset()
+    requestMock.getBlob.mockReset()
   })
 
   it('keeps expired historical applications when listing by customer', async () => {
@@ -86,5 +88,18 @@ describe('license application API', () => {
       params: { customer_id: '103', opportunity_id: 'opp_abc' },
     })
     expect(result).toHaveLength(1)
+  })
+
+  it('exports license document with Content-Disposition header via getBlob', async () => {
+    const payload = {
+      blob: new Blob(['docx']),
+      contentDisposition: "attachment; filename*=UTF-8''%E7%A7%81",
+    }
+    requestMock.getBlob.mockResolvedValue(payload)
+
+    const result = await licenseApplicationApi.exportDocument(42)
+
+    expect(requestMock.getBlob).toHaveBeenCalledWith('/v1/license-applications/42/export')
+    expect(result).toBe(payload)
   })
 })

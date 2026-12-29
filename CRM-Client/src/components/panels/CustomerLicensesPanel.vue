@@ -15,6 +15,7 @@ const RECORDS_HELP = '每个产品各有一条当前授权。已过期的排最�
 
 interface Props {
   customerId: string
+  customerName?: string | null | undefined
   licenses: CustomerDetailLicenseItem[]
   canCreateOpportunity: boolean
   canEditCustomer: boolean
@@ -22,7 +23,7 @@ interface Props {
   today?: Date | undefined
 }
 
-const props = withDefaults(defineProps<Props>(), { mobile: false, today: () => new Date() })
+const props = withDefaults(defineProps<Props>(), { customerName: null, mobile: false, today: () => new Date() })
 const emit = defineEmits<{
   'renew': [license: CustomerDetailLicenseItem]
   'edit-customer': []
@@ -86,6 +87,7 @@ defineExpose({
       <CustomerLicensesBoard
         ref="board"
         :customer-id="customerId"
+        :customer-name="customerName"
         :licenses="licenses"
         :can-create-opportunity="canCreateOpportunity"
         :can-edit-customer="canEditCustomer"
@@ -99,6 +101,7 @@ defineExpose({
       <CustomerLicensesBoard
         ref="board"
         :customer-id="customerId"
+        :customer-name="customerName"
         :licenses="licenses"
         :can-create-opportunity="canCreateOpportunity"
         :can-edit-customer="canEditCustomer"

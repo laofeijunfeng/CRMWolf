@@ -16,7 +16,8 @@ import { DetailGroup, DetailRowList, EntityRow, EnvRow } from '@/components/ui/d
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { StatusBadge } from '@/components/crmwolf'
-import licenseApplicationApi, { type LicenseApplicationResponse, type LicenseType } from '@/api/licenseApplication'
+import type { LicenseApplicationResponse, LicenseType } from '@/api/licenseApplication'
+import { downloadLicenseApplication } from '@/utils/licenseDownload'
 import type { DeploymentInfoResponse } from '@/api/deployment'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
@@ -78,22 +79,6 @@ const handleApply = (): void => {
   emit('apply')
 }
 
-const formatCompactDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}${month}${day}`
-}
-
-const sanitizeFileNamePart = (value: string): string => {
-  return value.replace(/[\\/:*?"<>|]/g, '').trim()
-}
-
-const getDownloadFileName = (item: LicenseApplicationResponse): string => {
-  const customerName = sanitizeFileNamePart(props.customerName ?? item.customer_name ?? '客户')
-  return `私有化部署License-${customerName}_${formatCompactDate(new Date())}.docx`
-}
-
 const handleDownload = async (item: LicenseApplicationResponse): Promise<void> => {
   if (item.status !== 'ISSUED' || downloadingApplicationId.value !== null) {
     return
@@ -101,17 +86,7 @@ const handleDownload = async (item: LicenseApplicationResponse): Promise<void> =
 
   downloadingApplicationId.value = item.id
   try {
-    const response = await licenseApplicationApi.exportDocument(item.id)
-    const blob = response instanceof Blob ? response : new Blob([response])
-    const url = window.URL.createObjectURL(blob)
-    const link = window.document.createElement('a')
-
-    link.href = url
-    link.download = getDownloadFileName(item)
-    window.document.body.appendChild(link)
-    link.click()
-    window.document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    await downloadLicenseApplication(item, { fallbackCustomerName: props.customerName })
     toast.success('License 文件已开始下载')
   } catch (error) {
     handleApiError(error, '下载 License 文件')

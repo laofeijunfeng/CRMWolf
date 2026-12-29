@@ -12,12 +12,14 @@ import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
 import { StatusBadge } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
-import licenseApplicationApi, { type LicenseApplicationResponse } from '@/api/licenseApplication'
+import type { LicenseApplicationResponse } from '@/api/licenseApplication'
+import { downloadLicenseApplication } from '@/utils/licenseDownload'
 import type { FeedbackError } from '@/types/feedback'
 import { LICENSE_STATUS_LABELS } from '@/utils/licenseStatus'
 
 interface Props {
   productName: string
+  customerName?: string | null | undefined
   records: LicenseApplicationResponse[] | null
   loading?: boolean | undefined
   error?: FeedbackError | null | undefined
@@ -28,6 +30,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  customerName: null,
   loading: false,
   error: null,
   embedded: false,
@@ -47,22 +50,11 @@ const typeLabel = (application: LicenseApplicationResponse): string =>
 const expiryText = (application: LicenseApplicationResponse): string =>
   application.is_permanent ? '永久' : (application.expiry_date ?? '—')
 
-const downloadFileName = (application: LicenseApplicationResponse): string =>
-  `License-${application.application_number}.docx`
-
 const handleDownload = async (application: LicenseApplicationResponse): Promise<void> => {
-  if (downloadingId.value !== null) return
+  if (application.status !== 'ISSUED' || downloadingId.value !== null) return
   downloadingId.value = application.id
   try {
-    const blob = await licenseApplicationApi.exportDocument(application.id)
-    const url = window.URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]))
-    const link = window.document.createElement('a')
-    link.href = url
-    link.download = downloadFileName(application)
-    window.document.body.appendChild(link)
-    link.click()
-    window.document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    await downloadLicenseApplication(application, { fallbackCustomerName: props.customerName })
     toast.success('License 文件已开始下载')
   } catch (error) {
     handleApiError(error, '下载 License')

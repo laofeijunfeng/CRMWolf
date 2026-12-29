@@ -12,6 +12,7 @@ const licenseApplicationApi = vi.hoisted(() => ({
   exportDocument: vi.fn(),
 }))
 const confirmDelete = vi.hoisted(() => vi.fn())
+const downloadBlob = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const handleApiError = vi.hoisted(() => vi.fn())
 
@@ -19,7 +20,7 @@ vi.mock('@/api/licenseApplication', () => ({ default: licenseApplicationApi }))
 vi.mock('@/utils/confirmDialog', () => ({ confirmDelete }))
 vi.mock('vue-sonner', () => ({ toast }))
 vi.mock('@/utils/errorHandler', () => ({ handleApiError }))
-vi.mock('@/utils/downloadBlob', () => ({ downloadBlob: vi.fn() }))
+vi.mock('@/utils/downloadBlob', () => ({ downloadBlob }))
 vi.mock('@/stores/user', () => ({ useUserStore: () => ({ userInfo: { id: 'u-1' } }) }))
 vi.mock('@/composables/useMobileViewport', () => ({ useMobileViewport: () => false }))
 vi.mock('@/components/ApprovalProcessGeneric.vue', () => ({
@@ -148,5 +149,33 @@ describe('LicenseApplicationDetailContent', () => {
     await nextTick()
     expect(licenseApplicationApi.getApplication).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-testid="license-info-fields"]').text()).toContain('LIC202610280001')
+  })
+
+  it('downloads an issued license using the server Content-Disposition filename instead of application number', async () => {
+    const blob = new Blob(['docx'])
+    const encoded = encodeURIComponent('私有化部署License-星云制造科技有限公司_20261229.docx')
+    licenseApplicationApi.exportDocument.mockResolvedValue({
+      blob,
+      contentDisposition: `attachment; filename="License-_20261229.docx"; filename*=UTF-8''${encoded}`,
+    })
+    const wrapper = await mountDetail({ application: application({ customer_name: '星云制造科技有限公司' }) })
+
+    await wrapper.get('.license-sheet-footer button').trigger('click')
+    await flushPromises()
+
+    expect(licenseApplicationApi.exportDocument).toHaveBeenCalledWith(7)
+    expect(downloadBlob).toHaveBeenCalledWith(blob, '私有化部署License-星云制造科技有限公司_20261229.docx')
+    expect(toast.success).toHaveBeenCalledWith('License 文件已开始下载')
+  })
+
+  it('falls back to sanitized customer name or 客户 when Content-Disposition is absent', async () => {
+    const blob = new Blob(['docx'])
+    licenseApplicationApi.exportDocument.mockResolvedValue({ blob, contentDisposition: null })
+    const wrapper = await mountDetail({ application: application({ customer_name: '///' }) })
+
+    await wrapper.get('.license-sheet-footer button').trigger('click')
+    await flushPromises()
+
+    expect(downloadBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/^私有化部署License-客户_\d{8}\.docx$/))
   })
 })

@@ -28,6 +28,7 @@ const UNSPECIFIED_KEY = 'unspecified'
 
 interface Props {
   customerId: string
+  customerName?: string | null | undefined
   licenses: CustomerDetailLicenseItem[]
   canCreateOpportunity: boolean
   canEditCustomer: boolean
@@ -39,7 +40,7 @@ interface LicenseRow {
   license: CustomerDetailLicenseItem
 }
 
-const props = withDefaults(defineProps<Props>(), { today: () => new Date() })
+const props = withDefaults(defineProps<Props>(), { customerName: null, today: () => new Date() })
 const emit = defineEmits<{
   renew: [license: CustomerDetailLicenseItem]
   'edit-customer': []
@@ -191,6 +192,7 @@ const initialOf = (license: CustomerDetailLicenseItem): string => (license.produ
       <CustomerLicenseRecords
         embedded
         :product-name="openProduct ? licenseProductName(openProduct) : ''"
+        :customer-name="props.customerName"
         :records="openRecords"
         :loading="recordsLoading"
         :error="recordsError"

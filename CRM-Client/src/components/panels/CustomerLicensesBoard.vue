@@ -24,6 +24,7 @@ const UNSPECIFIED_KEY = 'unspecified'
 
 interface Props {
   customerId: string
+  customerName?: string | null | undefined
   licenses: CustomerDetailLicenseItem[]
   canCreateOpportunity: boolean
   canEditCustomer: boolean
@@ -36,7 +37,7 @@ interface CardRow {
   wide: boolean
 }
 
-const props = withDefaults(defineProps<Props>(), { mobile: false, today: () => new Date() })
+const props = withDefaults(defineProps<Props>(), { customerName: null, mobile: false, today: () => new Date() })
 const emit = defineEmits<{
   'renew': [license: CustomerDetailLicenseItem]
   'edit-customer': []
@@ -177,6 +178,7 @@ defineExpose({
       <CustomerLicenseRecords
         v-if="openKey !== null"
         :product-name="recordCountLabel"
+        :customer-name="props.customerName"
         :records="openRecords"
         :loading="recordsLoading"
         :error="recordsError"

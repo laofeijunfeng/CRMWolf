@@ -4,12 +4,18 @@ import type { LicenseApplication } from '@/schemas/licenseApplication'
 import CustomerLicensesPanel from '../CustomerLicensesPanel.vue'
 import type { CustomerDetailLicenseItem } from '@/utils/licenseStatus'
 
-const list = vi.hoisted(() => vi.fn())
-
-vi.mock('@/api/licenseApplication', () => ({
-  default: { list, exportDocument: vi.fn() }
+const { list, exportDocument, downloadBlob } = vi.hoisted(() => ({
+  list: vi.fn(),
+  exportDocument: vi.fn(),
+  downloadBlob: vi.fn(),
 }))
 
+vi.mock('@/api/licenseApplication', () => ({
+  default: { list, exportDocument }
+}))
+vi.mock('@/utils/downloadBlob', () => ({
+  downloadBlob
+}))
 const today = new Date('2026-12-16T12:00:00')
 
 const item = (index: number, overrides: Partial<CustomerDetailLicenseItem> = {}): CustomerDetailLicenseItem => ({
@@ -61,17 +67,21 @@ const application = (id: number, productPublicId: string | null, overrides: Part
   ...overrides
 }) as LicenseApplication
 
-const mountPanel = (licenses: CustomerDetailLicenseItem[], canCreateOpportunity = true): VueWrapper =>
+const mountPanel = (
+  licenses: CustomerDetailLicenseItem[],
+  canCreateOpportunity = true,
+  customerName: string | null = '星云制造科技有限公司',
+): VueWrapper =>
   mount(CustomerLicensesPanel, {
     props: {
       customerId: 'cus_1',
+      customerName,
       licenses,
       canCreateOpportunity,
       canEditCustomer: true,
       today
     }
   })
-
 const cards = (wrapper: VueWrapper): string[] =>
   wrapper.findAll('[data-testid^="customer-license-card-"]').map((card) => (card.attributes('data-testid') ?? '').replace('customer-license-card-', ''))
 
@@ -140,8 +150,9 @@ describe('CustomerLicensesPanel collapsing', () => {
 describe('CustomerLicensesPanel records', () => {
   beforeEach(() => {
     list.mockReset()
+    exportDocument.mockReset()
+    downloadBlob.mockReset()
   })
-
   it('expands one product\'s records under its card and collapses them when another opens or it is clicked again', async () => {
     list.mockResolvedValue([
       application(3, 'prd_1'),
@@ -178,6 +189,31 @@ describe('CustomerLicensesPanel records', () => {
     await wrapper.get('[data-testid="customer-license-records-toggle-prd_0"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="customer-license-records-prd_0"]').text()).toContain('重试')
+    wrapper.unmount()
+  })
+
+  it('downloads an issued record with the unified customer filename instead of application number', async () => {
+    const blob = new Blob(['docx'])
+    const encoded = encodeURIComponent('私有化部署License-星云制造科技有限公司_20261229.docx')
+    exportDocument.mockResolvedValue({
+      blob,
+      contentDisposition: `attachment; filename="License-_20261229.docx"; filename*=UTF-8''${encoded}`
+    })
+    list.mockResolvedValue([
+      application(2, 'prd_0', { customer_name: '星云制造科技有限公司', status: 'ISSUED' }),
+      application(1, 'prd_0', { customer_name: '星云制造科技有限公司', status: 'DRAFT' })
+    ])
+    const wrapper = mountPanel([item(0, { application_count: 2 })])
+
+    await wrapper.get('[data-testid="customer-license-records-toggle-prd_0"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="下载 LIC-2026-001"]').exists()).toBe(false)
+
+    await wrapper.get('[aria-label="下载 LIC-2026-002"]').trigger('click')
+    await flushPromises()
+
+    expect(exportDocument).toHaveBeenCalledWith(2)
+    expect(downloadBlob).toHaveBeenCalledWith(blob, '私有化部署License-星云制造科技有限公司_20261229.docx')
     wrapper.unmount()
   })
 })

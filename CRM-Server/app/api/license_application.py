@@ -55,7 +55,7 @@ def _sanitize_filename_part(value: str) -> str:
 
 
 def _export_filename(application: LicenseApplication) -> str:
-    customer_name = application.customer.account_name if application.customer else "客户"
+    customer_name = (application.customer.account_name if application.customer else None) or "客户"
     safe_customer_name = _sanitize_filename_part(customer_name) or "客户"
     current_date = business_now().strftime("%Y%m%d")
     return f"私有化部署License-{safe_customer_name}_{current_date}.docx"
@@ -421,7 +421,7 @@ def export_application(
     导出 License Word 文档
 
     仅已发放状态的申请可以导出\uff0c文件名格式\uff1a
-    私有化{试用/正式}License-{客户名称}_{当前日期}.docx
+    私有化部署License-{客户名称}_{当前日期}.docx
     """
     existing = get_license_application(db, team_id, application_id)
     if not existing:

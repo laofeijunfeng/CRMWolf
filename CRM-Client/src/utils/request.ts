@@ -1,4 +1,5 @@
-import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
+import axios, { AxiosError, AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from 'axios'
+import { BlobPartResponseSchema } from '@/schemas/common'
 import { useUserStore } from '@/stores/user'
 import { rememberAuthReturnPath } from '@/utils/authRecovery'
 
@@ -17,6 +18,10 @@ export interface RequestConfig extends AxiosRequestConfig {
   correlationId?: string
 }
 
+type RawRequestConfig = RequestConfig & {
+  /** Return the full AxiosResponse instead of unwrapping response.data (internal download helpers only). */
+  rawResponse?: boolean
+}
 type CommandRequestConfig = Pick<
   RequestConfig,
   'operationId' | 'idempotencyKey' | 'expectedVersion' | 'correlationId'
@@ -66,6 +71,9 @@ axiosInstance.interceptors.request.use(
  */
 axiosInstance.interceptors.response.use(
   (response) => {
+    if ('rawResponse' in response.config && response.config.rawResponse === true) {
+      return response
+    }
     const data: unknown = response.data
     return data as typeof response
   },
@@ -87,8 +95,28 @@ axiosInstance.interceptors.response.use(
   }
 )
 
+export interface BlobDownloadResponse {
+  blob: Blob
+  contentDisposition: string | null
+}
+
+function readHeaderValue(headers: unknown, name: string): string | null {
+  if (headers === null || typeof headers !== 'object') return null
+  if (headers instanceof AxiosHeaders) {
+    const value = headers.get(name)
+    return typeof value === 'string' && value.trim() !== '' ? value : null
+  }
+  const target = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target && typeof value === 'string' && value.trim() !== '') {
+      return value
+    }
+  }
+  return null
+}
 interface RequestInstance {
   get<T = unknown>(url: string, config?: RequestConfig): Promise<T>
+  getBlob(url: string, config?: Omit<RequestConfig, 'responseType'>): Promise<BlobDownloadResponse>
   post<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<T>
   put<T = unknown>(url: string, data?: unknown, config?: RequestConfig): Promise<T>
   delete<T = unknown>(url: string, config?: RequestConfig): Promise<T>
@@ -97,10 +125,23 @@ interface RequestInstance {
 
 const request: RequestInstance = {
   get: (url, config) => axiosInstance.get(url, config),
+  getBlob: async (url, config): Promise<BlobDownloadResponse> => {
+    const requestConfig: RawRequestConfig = {
+      ...config,
+      responseType: 'blob',
+      rawResponse: true,
+    }
+    const response = await axiosInstance.get<unknown, AxiosResponse<unknown>>(url, requestConfig)
+    const parsed = BlobPartResponseSchema.parse(response.data)
+    const blob = parsed instanceof Blob ? parsed : new Blob([parsed])
+    return {
+      blob,
+      contentDisposition: readHeaderValue(response.headers, 'content-disposition'),
+    }
+  },
   post: (url, data, config) => axiosInstance.post(url, data, config),
   put: (url, data, config) => axiosInstance.put(url, data, config),
   delete: (url, config) => axiosInstance.delete(url, config),
-  patch: (url, data, config) => axiosInstance.patch(url, data, config)
+  patch: (url, data, config) => axiosInstance.patch(url, data, config),
 }
-
 export default request

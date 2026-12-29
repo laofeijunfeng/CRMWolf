@@ -2424,7 +2424,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             <!-- 许可：恒渲染（无主商机时仍可见） -->
             <LicensePanel
               :customer-id="customerId"
-              :customer-name="displayCustomerName"
+              :customer-name="displayCustomerName === '-' ? null : displayCustomerName"
               :license-applications="licenseApplications"
               :deployments="deployments"
               :load-error="licenseApplicationsLoadError"

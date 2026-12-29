@@ -1,9 +1,21 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { exportDocument, downloadBlob } = vi.hoisted(() => ({
+  exportDocument: vi.fn(),
+  downloadBlob: vi.fn(),
+}))
+
+vi.mock('@/api/licenseApplication', () => ({
+  default: { exportDocument }
+}))
+vi.mock('@/utils/downloadBlob', () => ({
+  downloadBlob
+}))
+
 import LicensePanel from '../LicensePanel.vue'
 import type { DeploymentInfoResponse } from '@/api/deployment'
 import type { LicenseApplicationResponse } from '@/api/licenseApplication'
-
 const deployment: DeploymentInfoResponse = {
   id: 42,
   customer_id: 'cus_1',
@@ -47,9 +59,15 @@ const licenseApplication = (status: LicenseApplicationResponse['status']): Licen
 })
 
 // 直接渲染真实的分组与行列表，断言只依赖 aria-label 与文案
-const mountPanel = (options: { canDeleteDeployment?: boolean; canDeleteApplication?: boolean; licenseApplications?: LicenseApplicationResponse[] } = {}): VueWrapper => mount(LicensePanel, {
+const mountPanel = (options: {
+  customerName?: string | null
+  canDeleteDeployment?: boolean
+  canDeleteApplication?: boolean
+  licenseApplications?: LicenseApplicationResponse[]
+} = {}): VueWrapper => mount(LicensePanel, {
   props: {
     customerId: 'cus_1',
+    customerName: options.customerName ?? null,
     licenseApplications: options.licenseApplications ?? [],
     deployments: [deployment],
     showLicenseApplications: options.licenseApplications !== undefined,
@@ -105,6 +123,41 @@ describe('LicensePanel license application actions', () => {
     })
 
     expect(wrapper.find('[aria-label="删除许可证申请 LIC-20260820-0001"]').exists()).toBe(false)
+  })
+})
+
+describe('LicensePanel license download naming', () => {
+  beforeEach(() => {
+    exportDocument.mockReset()
+    downloadBlob.mockReset()
+  })
+
+  it('uses server Content-Disposition filename and falls back cleanly on empty/illegal customer names', async () => {
+    const blob = new Blob(['docx'])
+    const encoded = encodeURIComponent('私有化部署License-星云制造科技有限公司_20261229.docx')
+    exportDocument.mockResolvedValueOnce({
+      blob,
+      contentDisposition: `attachment; filename="License-_20261229.docx"; filename*=UTF-8''${encoded}`
+    })
+    const wrapper = mountPanel({
+      customerName: '',
+      licenseApplications: [licenseApplication('ISSUED')]
+    })
+
+    await wrapper.get('[aria-label="下载申请 LIC-20260820-0001 License 文件"]').trigger('click')
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledWith(blob, '私有化部署License-星云制造科技有限公司_20261229.docx')
+
+    downloadBlob.mockReset()
+    exportDocument.mockResolvedValueOnce({ blob, contentDisposition: null })
+    const fallbackWrapper = mountPanel({
+      customerName: '   ',
+      licenseApplications: [{ ...licenseApplication('ISSUED'), customer_name: '/***' }]
+    })
+
+    await fallbackWrapper.get('[aria-label="下载申请 LIC-20260820-0001 License 文件"]').trigger('click')
+    await flushPromises()
+    expect(downloadBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/^私有化部署License-客户_\d{8}\.docx$/))
   })
 })
 

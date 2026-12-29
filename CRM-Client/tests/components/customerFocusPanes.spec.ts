@@ -12,8 +12,10 @@ import type { CustomerDetailLicenseItem } from '@/utils/licenseStatus'
 import type { InvoiceTitleResponse } from '@/api/invoice'
 
 const licenseApplicationApi = vi.hoisted(() => ({ list: vi.fn(), exportDocument: vi.fn() }))
-vi.mock('@/api/licenseApplication', () => ({ default: licenseApplicationApi }))
+const downloadBlob = vi.hoisted(() => vi.fn())
 const clipboard = vi.hoisted(() => ({ copyToClipboard: vi.fn() }))
+vi.mock('@/api/licenseApplication', () => ({ default: licenseApplicationApi }))
+vi.mock('@/utils/downloadBlob', () => ({ downloadBlob }))
 vi.mock('@/utils/clipboard', () => clipboard)
 
 vi.mock('@/components/ui/tooltip', () => ({
@@ -102,6 +104,28 @@ describe('CustomerLicensesPane', () => {
     expect(licenseApplicationApi.list).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="customer-license-records-prd_hifox"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="customer-license-records-prd_apifox"]').text()).toContain('LIC-2')
+    wrapper.unmount()
+  })
+
+  it('downloads an expanded issued license record with the unified naming format and customer fallback', async () => {
+    const blob = new Blob(['docx'])
+    downloadBlob.mockReset()
+    licenseApplicationApi.exportDocument.mockReset().mockResolvedValue({ blob, contentDisposition: null })
+    licenseApplicationApi.list.mockReset().mockResolvedValue([
+      { id: 1, product_public_id: 'prd_hifox', application_number: 'LIC-1', license_type: 'OFFICIAL', authorized_users: 100, expiry_date: null, is_permanent: true, status: 'ISSUED', customer_name: null, deployment_name: '生产', contract_name: '合同 A' },
+    ])
+    const wrapper = mount(CustomerLicensesPane, {
+      props: { customerId: 'cus_1', customerName: '星云/制造:科技*有限公司', licenses: [license()], canCreateOpportunity: false, canEditCustomer: false, today: new Date('2026-12-20') },
+      global: { stubs },
+    })
+
+    await wrapper.get('[data-paper-row-id="prd_hifox"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="下载 LIC-1"]').trigger('click')
+    await flushPromises()
+
+    expect(licenseApplicationApi.exportDocument).toHaveBeenCalledWith(1)
+    expect(downloadBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/^私有化部署License-星云制造科技有限公司_\d{8}\.docx$/))
     wrapper.unmount()
   })
 
