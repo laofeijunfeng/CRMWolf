@@ -28,7 +28,7 @@
                 type="button"
                 :is-active="false"
                 tooltip="返回系统"
-                class="h-8"
+                class="h-control"
                 aria-label="返回系统"
                 @click="returnToSystem"
               >

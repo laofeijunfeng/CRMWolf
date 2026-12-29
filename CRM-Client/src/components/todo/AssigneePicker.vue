@@ -144,7 +144,7 @@ function selectCandidate(item: TodoAssigneeCandidate): void {
         :disabled="disabled || candidateKey === ''"
         class="justify-between gap-space-2 font-normal"
         :class="[
-          compact ? 'h-8 px-2.5 text-xs' : 'w-full',
+          compact ? 'h-control-sm px-2.5 text-caption' : 'w-full',
           selectedCandidate && !selectedCandidate.can_view_entity
             ? 'border-tone-warning/40 bg-tone-warning/5'
             : selectedCandidate && compact

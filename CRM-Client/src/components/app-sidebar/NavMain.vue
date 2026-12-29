@@ -8,7 +8,7 @@
             type="button"
             :is-active="item.active"
             :tooltip="item.badgeDescription !== undefined ? `${item.label}，${item.badgeDescription}` : item.label"
-            class="h-8"
+            class="h-control"
             :aria-current="item.active ? 'page' : undefined"
             :aria-label="`${item.label}${item.badgeDescription !== undefined ? `，${item.badgeDescription}` : ''}${item.active ? '（当前页面）' : ''}`"
             @click="$emit('navigate', item.path)"

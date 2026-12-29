@@ -1204,11 +1204,9 @@ defineExpose({
       :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
       summary-unit="单"
       :mobile-summary-metrics="mobileSummaryMetrics"
-      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
       selectable
       v-model:selected-row-keys="selectedOpportunityIds"
       :max-selected-count="BATCH_ACTION_MAX_ITEMS"
-      selection-scope-hint="仅限当前页勾选，单次批量上限 50 条"
       @selection-limit-exceeded="handleOpportunitySelectionLimitExceeded"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
@@ -1247,8 +1245,7 @@ defineExpose({
         <Button
           v-if="canCreateOpportunity"
           type="button"
-          size="sm"
-          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           @click="opportunityDialogOpen = true"
         >
           <Plus class="size-3.5" aria-hidden="true" />

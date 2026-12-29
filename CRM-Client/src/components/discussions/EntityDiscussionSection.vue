@@ -305,21 +305,8 @@ defineExpose({ refresh: () => fetchDiscussions(activeScope.value) })
     data-testid="entity-discussion-section"
   >
     <template #headerExtra>
-      <span v-if="entityType === 'CUSTOMER'" class="text-caption text-muted-foreground">
-        与「客户动态」彻底分轨
-      </span>
-
-      <Badge
-        v-else-if="entityType === 'CONTRACT'"
-        variant="status"
-        data-tone="warning"
-        class="font-medium"
-      >
-        无查看权者自动脱敏
-      </Badge>
-
       <div
-        v-else-if="entityType === 'DEAL_JOURNEY' && scopeTabs.length > 0"
+        v-if="entityType === 'DEAL_JOURNEY' && scopeTabs.length > 0"
         class="inline-flex flex-wrap items-center gap-1 rounded-pill bg-[var(--surface-segmented)] p-0.5"
         role="tablist"
         aria-label="筛选内部讨论来源"
@@ -356,7 +343,6 @@ defineExpose({ refresh: () => fetchDiscussions(activeScope.value) })
         <span>{{ sectionTitle }}</span>
         <span class="text-caption text-muted-foreground tabular-nums">{{ totalCount }}</span>
       </div>
-      <span class="text-caption text-muted-foreground">与「客户动态」彻底分轨</span>
     </div>
 
     <div ref="sectionContentRef" class="flex min-w-0 flex-col gap-3">
@@ -386,16 +372,16 @@ defineExpose({ refresh: () => fetchDiscussions(activeScope.value) })
         还没有内部讨论
       </div>
 
-      <div v-else class="flex flex-col gap-2.5" data-testid="discussion-list">
+      <div v-else class="flex flex-col divide-y divide-border/60" data-testid="discussion-list">
         <article
           v-for="root in items"
           :key="root.public_id"
           :data-discussion-id="root.public_id"
-          class="flex flex-col gap-1.5 rounded-lg border px-3 py-2.5 transition-colors"
+          class="flex flex-col gap-1.5 py-space-3 transition-colors first:pt-1"
           :class="
             highlightedPublicId === root.public_id
-              ? 'border-brand bg-brand/5'
-              : 'border-hairline bg-card'
+              ? 'rounded-md bg-brand/5 px-space-2'
+              : ''
           "
         >
           <div class="flex min-w-0 items-start gap-2">
@@ -611,13 +597,6 @@ defineExpose({ refresh: () => fetchDiscussions(activeScope.value) })
             />
           </div>
         </article>
-      </div>
-
-      <div
-        v-if="entityType === 'CONTRACT'"
-        class="rounded-md bg-surface-inset px-3 py-2 text-caption text-muted-foreground"
-      >
-        客户协作成员可只读查看合同并参与讨论；讨论绝不绕过审批改动合同状态或金额。
       </div>
 
       <div v-if="!readonly" class="pb-[var(--safe-bottom)]">

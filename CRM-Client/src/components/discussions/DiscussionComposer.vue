@@ -620,7 +620,7 @@ function flatIndexOf(userId: number): number {
                 class="inline-flex max-w-60 items-center gap-1 rounded-sm border-0 bg-surface-inset px-2 py-1 text-caption text-foreground transition-colors hover:bg-wash-hover"
                 data-testid="discussion-attach-target-trigger"
               >
-                <span class="truncate">挂靠：{{ currentTarget.short_label }}</span>
+                <span class="truncate">关联：{{ currentTarget.short_label }}</span>
                 <ChevronDown class="size-icon-xs shrink-0" aria-hidden="true" />
               </button>
             </DropdownMenuTrigger>
@@ -639,7 +639,7 @@ function flatIndexOf(userId: number): number {
             v-if="!compact && mode === 'full'"
             class="hidden text-caption text-muted-foreground sm:inline"
           >
-            仅通知被 @ 同事，不写入客户跟进
+            仅通知被 @ 同事
           </span>
         </div>
 

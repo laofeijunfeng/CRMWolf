@@ -123,7 +123,7 @@ describe('CRM-318 InlineEditCell', () => {
     // Enter edit mode
     await wrapper.get('[data-testid="opp-amount-trigger"]').trigger('click')
     const input = wrapper.get('[data-testid="opp-amount-input"]')
-    expect(wrapper.text()).toContain('回车保存 · Esc 取消')
+    expect(wrapper.text()).not.toContain('回车保存 · Esc 取消')
 
     // Invalid value <= 0 does not call onSave
     await input.setValue('0')
@@ -336,8 +336,6 @@ describe('CRM-318 DataTableSelection, SummaryRow 4A, BatchActionBar & ResultView
         selectable: true,
         selectedRowKeys: [],
         maxSelectedCount: 50,
-        selectionScopeHint: '仅限当前页勾选，单次批量上限 50 条',
-        toolbarHint: '点击可改格子直接编辑 · 回车保存 · Esc 取消',
         getRowSelectable: (row: Record<string, unknown>) => row['locked'] !== true,
         getRowSelectDisabledReason: (row: Record<string, unknown>) =>
           row['locked'] === true ? '当前无该记录的批量操作权限' : undefined,
@@ -348,9 +346,9 @@ describe('CRM-318 DataTableSelection, SummaryRow 4A, BatchActionBar & ResultView
       },
     })
 
-    // Toolbar hint, pagination scope hint, and editable column header indicator exist
-    expect(wrapper.text()).toContain('点击可改格子直接编辑 · 回车保存 · Esc 取消')
-    expect(wrapper.text()).toContain('仅限当前页勾选，单次批量上限 50 条')
+    // Redundant inline/batch hints are removed; editable column header indicator remains
+    expect(wrapper.text()).not.toContain('点击可改格子直接编辑')
+    expect(wrapper.text()).not.toContain('仅限当前页勾选，单次批量上限 50 条')
     expect(wrapper.find('.data-table-header-edit-icon').exists()).toBe(true)
 
     // Clicking inside [data-inline-edit-cell] does NOT emit row-click
@@ -501,7 +499,7 @@ describe('CRM-318 DataTableSelection, SummaryRow 4A, BatchActionBar & ResultView
       },
     })
     expect(resultView.text()).toContain('成功 2 家 · 部分跳过 1 家 · 失败 1 家')
-    expect(resultView.text()).toContain('不静默丢单')
+    expect(resultView.text()).not.toContain('不静默丢单')
     expect(resultView.text()).toContain('HT-2026-089')
     expect(resultView.text()).toContain('审批中合同不可移交')
     expect(resultView.text()).toContain('并发冲突客户')

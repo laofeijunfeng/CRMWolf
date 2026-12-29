@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   cancelSaveViewDialog,
   confirmSaveViewDialog,
@@ -70,19 +71,6 @@ const previewText = computed(() => {
 function selectScope(scope: ViewPreferenceScope): void {
   if (!state.value.options.canShareToTeam && scope === 'team') return
   draftScope.value = scope
-}
-
-function handleScopeKeydown(event: KeyboardEvent): void {
-  if (!state.value.options.canShareToTeam) return
-  if (
-    event.key === 'ArrowLeft'
-    || event.key === 'ArrowRight'
-    || event.key === 'ArrowUp'
-    || event.key === 'ArrowDown'
-  ) {
-    event.preventDefault()
-    draftScope.value = draftScope.value === 'personal' ? 'team' : 'personal'
-  }
 }
 
 function handleOpenChange(open: boolean): void {
@@ -152,56 +140,46 @@ watch(
           <span id="save-view-dialog-scope-label" class="save-view-dialog__label">
             可见范围
           </span>
-          <div
+          <RadioGroup
+            :model-value="effectiveScope"
             class="save-view-dialog__scope-grid"
-            role="radiogroup"
             aria-labelledby="save-view-dialog-scope-label"
-            @keydown="handleScopeKeydown"
+            @update:model-value="selectScope($event as ViewPreferenceScope)"
           >
-            <button
-              type="button"
-              role="radio"
-              class="save-view-dialog__scope-card"
+            <label
+              for="save-view-scope-personal"
+              class="save-view-dialog__scope-card cursor-pointer"
               :class="{ 'is-selected': effectiveScope === 'personal' }"
-              :aria-checked="effectiveScope === 'personal'"
-              @click="selectScope('personal')"
             >
               <div class="save-view-dialog__scope-header">
                 <span class="save-view-dialog__scope-title-wrap">
                   <Lock class="save-view-dialog__scope-icon" aria-hidden="true" />
                   <span class="save-view-dialog__scope-title">仅自己可见</span>
                 </span>
-                <span class="save-view-dialog__scope-radio" aria-hidden="true">
-                  <span class="save-view-dialog__scope-radio-dot" />
-                </span>
+                <RadioGroupItem id="save-view-scope-personal" value="personal" aria-label="仅自己可见" />
               </div>
               <p class="save-view-dialog__scope-desc">
                 保存在我的视图区，随时修改、重命名或删除
               </p>
-            </button>
+            </label>
 
-            <button
-              type="button"
-              role="radio"
-              class="save-view-dialog__scope-card"
+            <label
+              for="save-view-scope-team"
+              class="save-view-dialog__scope-card cursor-pointer"
               :class="{ 'is-selected': effectiveScope === 'team' }"
-              :aria-checked="effectiveScope === 'team'"
-              @click="selectScope('team')"
             >
               <div class="save-view-dialog__scope-header">
                 <span class="save-view-dialog__scope-title-wrap">
                   <Users class="save-view-dialog__scope-icon" aria-hidden="true" />
                   <span class="save-view-dialog__scope-title">共享给当前团队</span>
                 </span>
-                <span class="save-view-dialog__scope-radio" aria-hidden="true">
-                  <span class="save-view-dialog__scope-radio-dot" />
-                </span>
+                <RadioGroupItem id="save-view-scope-team" value="team" aria-label="共享给当前团队" />
               </div>
               <p class="save-view-dialog__scope-desc">
                 显示在全队成员顶部页签，带团队标识；成员仍只看各自权限内数据
               </p>
-            </button>
-          </div>
+            </label>
+          </RadioGroup>
         </div>
 
         <div class="save-view-dialog__preview">
@@ -317,35 +295,6 @@ watch(
   font-weight: 600;
   line-height: var(--line-height-body);
   color: hsl(var(--foreground));
-}
-
-.save-view-dialog__scope-radio {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  flex-shrink: 0;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid hsl(var(--border));
-  background: hsl(var(--card));
-  transition: border-color var(--duration-base) var(--ease-standard);
-
-  .is-selected & {
-    border-color: hsl(var(--brand));
-  }
-}
-
-.save-view-dialog__scope-radio-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  transition: background-color var(--duration-base) var(--ease-standard);
-
-  .is-selected & {
-    background: hsl(var(--brand));
-  }
 }
 
 .save-view-dialog__scope-desc {

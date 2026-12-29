@@ -3,9 +3,10 @@
  * CampaignAddItemsDialog - 专题清单工作台内「+ 添加线索/客户/商机」搜索入队弹窗（CRM-320）
  */
 import { computed, ref, watch } from 'vue'
-import { Check, Loader2, Search } from 'lucide-vue-next'
+import { Loader2, Search } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -153,36 +154,33 @@ async function handleSubmit(): Promise<void> {
             未找到匹配的{{ entityLabel }}
           </div>
 
-          <button
+          <div
             v-for="item in candidates"
             :key="item.public_id"
-            type="button"
+            role="button"
+            :tabindex="item.already_in_list ? -1 : 0"
+            :aria-disabled="item.already_in_list"
             class="flex w-full items-center gap-space-3 rounded-xl border px-space-3 py-space-2 text-left transition-colors"
             :class="
               item.already_in_list
                 ? 'cursor-not-allowed border-hairline bg-muted/40 opacity-65'
                 : selectedIds.includes(item.public_id)
-                  ? 'border-brand bg-brand/5'
-                  : 'border-hairline bg-card hover:border-border hover:bg-muted/30'
+                  ? 'cursor-pointer border-brand bg-brand/5'
+                  : 'cursor-pointer border-hairline bg-card hover:border-border hover:bg-muted/30'
             "
-            :disabled="item.already_in_list"
             :data-testid="`campaign-candidate-${item.public_id}`"
-            @click="togglePick(item)"
+            @click="!item.already_in_list && togglePick(item)"
+            @keydown.enter.prevent="!item.already_in_list && togglePick(item)"
+            @keydown.space.prevent="!item.already_in_list && togglePick(item)"
           >
-            <span
-              class="flex size-4 shrink-0 items-center justify-center rounded border"
-              :class="
-                item.already_in_list || selectedIds.includes(item.public_id)
-                  ? 'border-brand bg-brand text-brand-foreground'
-                  : 'border-border bg-card'
-              "
-            >
-              <Check
-                v-if="item.already_in_list || selectedIds.includes(item.public_id)"
-                class="size-3"
-                aria-hidden="true"
-              />
-            </span>
+            <Checkbox
+              :checked="item.already_in_list || selectedIds.includes(item.public_id)"
+              :disabled="item.already_in_list"
+              :aria-label="`选择 ${item.name}`"
+              class="shrink-0"
+              @click.stop
+              @update:checked="!item.already_in_list && togglePick(item)"
+            />
             <div class="min-w-0 flex-1">
               <div class="truncate text-control-sm font-medium text-foreground">{{ item.name }}</div>
               <div class="mt-space-1 flex items-center gap-space-2 truncate text-caption text-muted-foreground">
@@ -202,7 +200,7 @@ async function handleSubmit(): Promise<void> {
             >
               {{ item.status_label }}
             </span>
-          </button>
+          </div>
         </div>
       </div>
 

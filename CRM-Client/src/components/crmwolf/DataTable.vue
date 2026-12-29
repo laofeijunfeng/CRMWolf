@@ -108,10 +108,6 @@ interface Props {
   getRowSelectDisabledReason?: (row: T, index: number) => string | undefined
   /** 单次勾选上限（未传不限制；线索/客户传 50） */
   maxSelectedCount?: number | undefined
-  /** 分页左侧附加勾选范围说明（如「仅限当前页勾选，单次批量上限 50 条」） */
-  selectionScopeHint?: string | undefined
-  /** 桌面端工具栏轻引导提示（如「点击可改格子直接编辑 · 回车保存 · Esc 取消」） */
-  toolbarHint?: string | undefined
   /** 移动端卡片是否渲染复选框（默认 false，CRM-318 窄屏不提供多选） */
   mobileSelectable?: boolean | undefined
   /** 兼容旧页面的加载状态；有既有数据时会显示刷新态而不是替换整个表格 */
@@ -274,8 +270,6 @@ const props = withDefaults(defineProps<Props>(), {
   getRowSelectable: () => true,
   getRowSelectDisabledReason: () => undefined,
   maxSelectedCount: undefined,
-  selectionScopeHint: '',
-  toolbarHint: '',
   mobileSelectable: false,
   loading: false,
   viewState: null,
@@ -447,17 +441,6 @@ const tableCardStyle = computed<Record<string, string>>(() => {
   }
   return style
 })
-const tableCardClass = computed(() => ({
-  'data-table-card--fill': props.heightStrategy === 'fill',
-  'data-table-card--page': effectiveScrollMode.value === 'page',
-  'data-table-card--auto': props.heightStrategy === 'auto',
-  'data-table-card--no-scroll': effectiveScrollMode.value === 'none',
-  'data-table-card--compact-pagination': props.compactPagination,
-  'data-table-card--embedded': props.embedded,
-  'data-table-card--compact': props.density === 'compact',
-  'data-table-card--has-summary': props.summaryEnabled === true && !props.embedded,
-  'has-desktop-row-actions': hasDesktopRowActions.value
-}))
 const resolvedMobileMode = computed<'card' | 'table'>(() => (props.embedded ? 'table' : props.mobileMode))
 const isInitialLoading = computed(() => !listBodyHidden.value && effectiveViewState.value === 'loading')
 const isRefreshing = computed(() => effectiveViewState.value === 'refreshing')
@@ -657,18 +640,6 @@ const effectiveSummaryPreferences = computed<Record<string, SummaryMetric>>(() =
   }
 })
 
-const isSummaryRowVisible = computed(() =>
-  props.summaryEnabled === true
-  && !props.embedded
-  && !listBodyHidden.value
-  && !isInitialLoading.value
-  && !hasBlockingError.value
-  && (
-    props.summaryLoading === true
-    || Boolean(props.summaryError)
-    || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
-  )
-)
 
 const defaultResolvedColumns = computed<ProcessedColumn[]>(() => resolveColumns(tableColumns.value))
 const defaultVisibleByKey = computed(() => {
@@ -704,6 +675,43 @@ const processedColumns = computed<ProcessedColumn[]>(() =>
     .filter((column) => column.visible !== false)
     .map((column, index) => ({ ...column, index }))
 )
+
+const NUMERIC_SUMMARY_KINDS = new Set(['currency', 'number', 'percent'])
+
+const hasVisibleNumericSummaryColumn = computed(() => {
+  const hiddenSet = new Set(props.summaryData?.hidden_columns ?? [])
+  return processedColumns.value.some((column) => {
+    const summary = column.summary
+    if (!summary || !NUMERIC_SUMMARY_KINDS.has(summary.kind)) return false
+    const apiKey = summary.apiKey ?? column.key
+    return !hiddenSet.has(apiKey)
+  })
+})
+
+const isSummaryRowVisible = computed(() =>
+  props.summaryEnabled === true
+  && !props.embedded
+  && !listBodyHidden.value
+  && !isInitialLoading.value
+  && !hasBlockingError.value
+  && hasVisibleNumericSummaryColumn.value
+  && (
+    props.summaryLoading === true
+    || Boolean(props.summaryError)
+    || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
+  )
+)
+const tableCardClass = computed(() => ({
+  'data-table-card--fill': props.heightStrategy === 'fill',
+  'data-table-card--page': effectiveScrollMode.value === 'page',
+  'data-table-card--auto': props.heightStrategy === 'auto',
+  'data-table-card--no-scroll': effectiveScrollMode.value === 'none',
+  'data-table-card--compact-pagination': props.compactPagination,
+  'data-table-card--embedded': props.embedded,
+  'data-table-card--compact': props.density === 'compact',
+  'data-table-card--has-summary': isSummaryRowVisible.value,
+  'has-desktop-row-actions': hasDesktopRowActions.value
+}))
 const primaryColumnKey = computed(() =>
   processedColumns.value.find((column) => column.role === undefined)?.key
 )
@@ -1367,7 +1375,7 @@ onBeforeUnmount(() => {
         </ContextMenuContent>
       </ContextMenu>
       <div
-        v-if="hasTableTools || $slots['tableTools'] || $slots['toolbarLeft']"
+        v-if="hasTableTools || $slots['tableTools'] || $slots['tableToolsBefore'] || $slots['toolbarLeft']"
         class="data-table-tools"
         :class="{ 'data-table-tools--desktop-only': !props.searchEnabled }"
       >
@@ -1375,6 +1383,7 @@ onBeforeUnmount(() => {
           <slot name="toolbarLeft" />
         </div>
         <div class="data-table-tools-actions">
+          <slot name="tableToolsBefore" />
           <DataTableSearch
             v-if="props.searchEnabled"
             :model-value="props.search"
@@ -1386,13 +1395,6 @@ onBeforeUnmount(() => {
             @clear="handleSearchClear"
           />
           <div class="data-table-desktop-only-tools">
-            <span
-              v-if="props.toolbarHint"
-              class="hidden h-control items-center whitespace-nowrap rounded-pill bg-brand/10 px-space-3 text-caption font-medium text-brand sm:inline-flex"
-              data-testid="data-table-toolbar-hint"
-            >
-              {{ props.toolbarHint }}
-            </span>
             <ListFilterPopover
               v-if="normalizedFilterFields.length > 0"
               ref="filterPopoverRef"
@@ -1516,6 +1518,7 @@ onBeforeUnmount(() => {
           {
             'has-mobile-cards': resolvedMobileMode === 'card',
             'is-scrolled-y': isScrolledVertically,
+            'has-summary-row': isSummaryRowVisible,
           },
           `data-table-content--${effectiveScrollMode}`
         ]"
@@ -1841,9 +1844,7 @@ onBeforeUnmount(() => {
           'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
         }"
       >
-        <span class="total-text">
-          共 {{ total }} 条<span v-if="selectionScopeHint" class="hidden text-muted-foreground sm:inline" data-testid="data-table-selection-scope-hint"> · {{ selectionScopeHint }}</span>
-        </span>
+        <span class="total-text">共 {{ total }} 条</span>
         <Pagination
           class="data-table-pagination"
           :page="page"
@@ -2657,48 +2658,41 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         padding-bottom: 76px;
       }
 
-      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
+      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before,
+      &.has-summary-row:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::after {
         content: '';
         display: block;
         position: sticky;
-        top: 0;
         left: 0;
         width: 100%;
         height: var(--radius-lg);
         margin-top: calc(var(--radius-lg) * -1);
         pointer-events: none;
-        z-index: 55;
-        opacity: 0;
         background: var(--canvas-ambient);
         background-attachment: fixed;
-        mask-image:
-          radial-gradient(
-            circle at 100% 100%,
-            transparent var(--radius-lg),
-            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
-          ),
-          radial-gradient(
-            circle at 0 100%,
-            transparent var(--radius-lg),
-            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
-          );
         mask-size: var(--radius-lg) var(--radius-lg);
-        mask-position: left top, right top;
         mask-repeat: no-repeat;
-        -webkit-mask-image:
-          radial-gradient(
-            circle at 100% 100%,
-            transparent var(--radius-lg),
-            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
-          ),
-          radial-gradient(
-            circle at 0 100%,
-            transparent var(--radius-lg),
-            hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)
-          );
         -webkit-mask-size: var(--radius-lg) var(--radius-lg);
-        -webkit-mask-position: left top, right top;
         -webkit-mask-repeat: no-repeat;
+      }
+
+      &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
+        top: 0;
+        z-index: 55;
+        opacity: 0;
+        mask-image: radial-gradient(circle at 100% 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
+        mask-position: left top, right top;
+        -webkit-mask-image: radial-gradient(circle at 100% 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 100%, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
+        -webkit-mask-position: left top, right top;
+      }
+
+      &.has-summary-row:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::after {
+        bottom: 0;
+        z-index: 33;
+        mask-image: radial-gradient(circle at 100% 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
+        mask-position: left bottom, right bottom;
+        -webkit-mask-image: radial-gradient(circle at 100% 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px)), radial-gradient(circle at 0 0, transparent var(--radius-lg), hsl(var(--foreground)) calc(var(--radius-lg) + 0.75px));
+        -webkit-mask-position: left bottom, right bottom;
       }
 
       &.is-scrolled-y {
@@ -2823,15 +2817,19 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       }
 
       &.is-selected {
-        > .data-table-cell,
-        > .data-table-cell:first-child,
-        > .data-table-cell:last-child,
-        > .data-table-cell.fixed-left,
-        > .data-table-cell.fixed-right,
-        > .data-table-selection-cell,
-        > .data-table-actions-cell {
+        > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
+        > .data-table-cell.fixed-left, > .data-table-cell.fixed-right,
+        > .data-table-selection-cell, > .data-table-actions-cell {
           background: color-mix(in srgb, hsl(var(--brand)) 5%, hsl(var(--card)));
           border-color: hsl(var(--brand));
+        }
+        &:hover {
+          > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
+          > .data-table-cell.fixed-left, > .data-table-cell.fixed-right,
+          > .data-table-selection-cell, > .data-table-actions-cell {
+            background: color-mix(in srgb, hsl(var(--brand)) 9%, hsl(var(--card)));
+            box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
+          }
         }
       }
 

@@ -320,10 +320,10 @@ onMounted(() => {
 
 .more-profile-name {
   display: block;
-  font-size: var(--font-size-subtitle);
+  font-size: var(--font-size-body-strong);
   font-weight: 600;
   color: hsl(var(--foreground));
-  line-height: var(--line-height-subtitle);
+  line-height: var(--line-height-body-strong);
 }
 
 .more-profile-meta {

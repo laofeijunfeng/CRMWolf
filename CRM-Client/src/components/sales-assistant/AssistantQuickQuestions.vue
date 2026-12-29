@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 export interface AssistantQuickQuestion {
   key: string
@@ -30,19 +31,36 @@ const MAX_CHIPS = 3
     data-assistant-quick-questions
   >
     <span class="shrink-0 text-caption text-muted-foreground">试试</span>
-    <Button
-      v-for="item in items.slice(0, MAX_CHIPS)"
-      :key="item.key"
-      type="button"
-      variant="secondary"
-      size="sm"
-      class="shrink-0 rounded-full max-[767px]:min-h-touch-target"
-      :disabled="disabled"
-      :title="item.write ? '会先出确认卡' : undefined"
-      @click="emit('pick', item)"
-    >
-      <span v-if="item.write" class="h-space-2 w-space-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-      {{ item.label }}
-    </Button>
+    <TooltipProvider :delay-duration="250">
+      <template v-for="item in items.slice(0, MAX_CHIPS)" :key="item.key">
+        <Tooltip v-if="item.write">
+          <TooltipTrigger as-child>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              class="shrink-0 rounded-full max-[767px]:min-h-touch-target"
+              :disabled="disabled"
+              @click="emit('pick', item)"
+            >
+              <span class="h-space-2 w-space-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
+              {{ item.label }}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">会先出确认卡</TooltipContent>
+        </Tooltip>
+        <Button
+          v-else
+          type="button"
+          variant="secondary"
+          size="sm"
+          class="shrink-0 rounded-full max-[767px]:min-h-touch-target"
+          :disabled="disabled"
+          @click="emit('pick', item)"
+        >
+          {{ item.label }}
+        </Button>
+      </template>
+    </TooltipProvider>
   </div>
 </template>

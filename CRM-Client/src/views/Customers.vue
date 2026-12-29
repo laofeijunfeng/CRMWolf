@@ -2254,8 +2254,6 @@ defineExpose({
       :get-row-selectable="(row) => !getCustomerSelectDisabledReason(row)"
       :get-row-select-disabled-reason="getCustomerSelectDisabledReason"
       :max-selected-count="BATCH_ACTION_MAX_ITEMS"
-      selection-scope-hint="仅限当前页勾选，单次批量上限 50 条"
-      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
       @selection-limit-exceeded="handleCustomerSelectionLimitExceeded"
     >
       <template #toolbarLeft>
@@ -2272,8 +2270,7 @@ defineExpose({
       <template v-if="!isMobile && canCreateCustomer" #tableTools>
         <Button
           type="button"
-          size="sm"
-          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           @click="handleOpenCreateCustomer"
         >
           <Plus class="size-3.5" aria-hidden="true" />

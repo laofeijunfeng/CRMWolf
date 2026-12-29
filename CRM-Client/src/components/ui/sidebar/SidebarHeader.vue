@@ -10,7 +10,7 @@ const props = defineProps<{
 <template>
   <div
     data-sidebar="header"
-    :class="cn('flex flex-col gap-2 p-2', props.class)"
+    :class="cn('flex flex-col gap-2 p-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-space-1', props.class)"
   >
     <slot />
   </div>

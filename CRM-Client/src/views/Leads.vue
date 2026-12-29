@@ -232,7 +232,6 @@ const filterFieldsRef = computed(() => projectedFields.value.filterFields)
 const sortFieldsRef = computed(() => projectedFields.value.sortFields)
 
 const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
-  { apiKey: '__total__', label: '命中线索数', metric: 'sum', unit: '条' },
   { apiKey: 'contact_phone', label: '未填手机号', metric: 'empty_count', unit: '条', warnWhenPositive: true },
   { apiKey: 'source', label: '未填来源', metric: 'empty_count', unit: '条', warnWhenPositive: true },
 ]
@@ -1085,8 +1084,6 @@ watchEffect(() => {
       :get-row-selectable="(row) => !getLeadSelectDisabledReason(row)"
       :get-row-select-disabled-reason="getLeadSelectDisabledReason"
       :max-selected-count="BATCH_ACTION_MAX_ITEMS"
-      selection-scope-hint="仅限当前页勾选，单次批量上限 50 条"
-      toolbar-hint="点击可改格子直接编辑 · 回车保存 · Esc 取消"
       @selection-limit-exceeded="handleLeadSelectionLimitExceeded"
     >
       <template #toolbarLeft>
@@ -1101,8 +1098,7 @@ watchEffect(() => {
       <template v-if="canCreateLead && !isMobile" #tableTools>
         <Button
           type="button"
-          size="sm"
-          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           @click="showLeadCreateDialog = true"
         >
           <Plus class="size-3.5" aria-hidden="true" />

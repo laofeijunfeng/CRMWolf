@@ -3,6 +3,7 @@
  * CustomerDealNotesList.vue - 客户详情第 4 页签「内部协作」中的「名下大单协作笔记 N」列表
  */
 import { ChevronRight, FileText, NotebookPen } from 'lucide-vue-next'
+import { DetailGroup } from '@/components/ui/detail-sheet'
 import type { CustomerDealNoteSummaryItem } from '@/api/collaborationNote'
 import { formatNoteStamp } from './noteFormat'
 
@@ -31,21 +32,16 @@ function stageTone(stageKey: string): 'brand' | 'success' | 'warning' | 'danger'
 </script>
 
 <template>
-  <section
-    class="flex min-w-0 flex-col gap-space-2 border-t border-hairline py-space-4"
+  <DetailGroup
+    title="名下大单协作笔记"
+    :icon="NotebookPen"
+    tone="brand"
+    :count="items.length"
     data-testid="customer-deal-notes-list"
   >
-    <header class="flex items-center justify-between gap-space-2">
-      <div class="flex min-w-0 items-center gap-space-2">
-        <NotebookPen class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <h3 class="m-0 inline-flex items-center gap-space-2 text-body font-semibold text-foreground">
-          名下大单协作笔记
-          <span class="font-medium text-muted-foreground tabular-nums">{{ items.length }}</span>
-        </h3>
-      </div>
+    <template #headerExtra>
       <span class="shrink-0 text-caption text-muted-foreground">来自业务旅程 / 商机</span>
-    </header>
-
+    </template>
     <div
       v-if="loading && items.length === 0"
       class="rounded-md bg-surface-inset px-space-3 py-space-2 text-caption text-muted-foreground"
@@ -66,13 +62,13 @@ function stageTone(stageKey: string): 'brand' | 'success' | 'warning' | 'danger'
       >
         <button
           type="button"
-          class="flex w-full items-center gap-space-3 rounded-md px-space-2 py-space-3 text-left transition-colors hover:bg-wash-hover focus-visible:bg-wash-hover focus-visible:outline-none"
+          class="flex w-full items-center gap-space-3 rounded-md px-space-2 py-space-3 text-left transition-colors hover:bg-wash-hover focus-visible:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           :class="activeJourneyPublicId === item.deal_journey_public_id ? 'bg-brand/10' : ''"
           :data-testid="`customer-deal-note-item-${item.deal_journey_public_id}`"
           @click="emit('open', item)"
         >
           <span
-            class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+            class="inline-flex size-control shrink-0 items-center justify-center rounded-md"
             :class="
               activeJourneyPublicId === item.deal_journey_public_id
                 ? 'bg-brand/15 text-brand'
@@ -106,5 +102,5 @@ function stageTone(stageKey: string): 'brand' | 'success' | 'warning' | 'danger'
         </button>
       </li>
     </ul>
-  </section>
+  </DetailGroup>
 </template>

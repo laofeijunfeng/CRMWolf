@@ -138,6 +138,15 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
           LeadFormDialog: true,
           LeadConvertDialog: true,
           StatusBadge: true,
+          EntityCollaborationTodosGroup: defineComponent({
+            name: 'EntityCollaborationTodosGroup',
+            props: {
+              entityType: { type: String, default: '' },
+              entityId: { type: [String, Number], default: '' },
+              entityLabel: { type: String, default: '' },
+            },
+            template: '<div data-testid="lead-collab-todos-stub" :data-entity-type="entityType" :data-entity-id="entityId" />',
+          }),
           FollowUpList: FollowUpListStub,
         },
       },
@@ -147,6 +156,10 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
     // Order preserved as ascending (oldest -> newest)
     const items = wrapper.findAll('.stub-item').map(node => node.attributes('data-id'))
     expect(items).toEqual(['1', '2', '3'])
+    const todosStub = wrapper.find('[data-testid="lead-collab-todos-stub"]')
+    expect(todosStub.exists()).toBe(true)
+    expect(todosStub.attributes('data-entity-type')).toBe('LEAD')
+    expect(todosStub.attributes('data-entity-id')).toBe('LEAD-001')
 
     // Initial open auto-scrolls to bottom
     const initialContainer = wrapper.find('.max-h-\\[400px\\]').element as HTMLElement

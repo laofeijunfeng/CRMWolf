@@ -486,7 +486,7 @@ defineExpose({
         <div class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               showTemplateBar
                 ? 'border-brand/40 bg-brand/10 text-brand'
@@ -502,7 +502,7 @@ defineExpose({
 
           <button
             type="button"
-            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               activeBlockState.type === 'heading'
                 ? 'border-brand/40 bg-brand/10 text-brand'
@@ -518,7 +518,7 @@ defineExpose({
 
           <button
             type="button"
-            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               activeBlockState.bold
                 ? 'border-brand/40 bg-brand/10 text-brand'
@@ -535,7 +535,7 @@ defineExpose({
 
           <button
             type="button"
-            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               activeBlockState.type === 'bullet'
                 ? 'border-brand/40 bg-brand/10 text-brand'
@@ -551,7 +551,7 @@ defineExpose({
 
           <button
             type="button"
-            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center gap-1 rounded-md border px-control-sm text-control-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               activeBlockState.type === 'checklist'
                 ? 'border-brand/40 bg-brand/10 text-brand'
@@ -580,7 +580,7 @@ defineExpose({
             v-for="tpl in B2B_NOTE_TEMPLATES"
             :key="tpl.id"
             type="button"
-            class="inline-flex h-control-sm items-center rounded-pill border px-space-3 text-caption font-medium transition-colors focus-visible:outline-none"
+            class="inline-flex h-control-sm items-center rounded-pill border px-space-3 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
             :class="
               lastAppliedTemplate === tpl.id
                 ? 'border-brand/40 bg-brand/10 text-brand'

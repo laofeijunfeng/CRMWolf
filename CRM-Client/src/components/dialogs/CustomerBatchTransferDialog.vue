@@ -5,7 +5,7 @@
  * 携带 CommandExecution 幂等键执行，完成后在弹窗内直接呈现逐条回执卡。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { AlertTriangle, Loader2 } from 'lucide-vue-next'
+import { Loader2 } from 'lucide-vue-next'
 import {
   Dialog,
   DialogContent,
@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { SelectField, TextareaField } from '@/components/crmwolf'
 import BatchActionResultView from './BatchActionResultView.vue'
 import customerApi, { type CustomerResponse, type CustomerTransferScope } from '@/api/customer'
@@ -160,12 +161,7 @@ async function handleSubmit(): Promise<void> {
   <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent size="md" data-testid="customer-batch-transfer-dialog">
       <DialogHeader>
-        <div class="flex items-center justify-between gap-space-3 pr-space-6">
-          <DialogTitle>批量移交 {{ batchCommand.receipt.value?.total_count ?? customers.length }} 家客户</DialogTitle>
-          <span class="inline-flex h-control-xs items-center whitespace-nowrap rounded-pill bg-muted px-space-2 text-caption font-medium text-muted-foreground">
-            单次上限 50 条
-          </span>
-        </div>
+        <DialogTitle>批量移交 {{ batchCommand.receipt.value?.total_count ?? customers.length }} 家客户</DialogTitle>
       </DialogHeader>
 
       <div v-if="batchCommand.receipt.value" class="flex flex-col gap-space-4 py-space-2">
@@ -201,10 +197,16 @@ async function handleSubmit(): Promise<void> {
 
         <fieldset class="m-0 border-0 p-0" :disabled="batchCommand.submitting.value">
           <legend class="mb-space-2 text-control-sm font-semibold text-foreground">关联商机与合同处理</legend>
-          <div class="flex flex-col gap-space-2">
+          <RadioGroup
+            :model-value="form.transfer_scope"
+            class="flex flex-col gap-space-2"
+            :disabled="batchCommand.submitting.value"
+            @update:model-value="form.transfer_scope = $event as CustomerTransferScope"
+          >
             <label
               v-for="option in scopeOptions"
               :key="option.value"
+              :for="`batch-transfer-scope-${option.value}`"
               class="flex cursor-pointer items-start gap-space-3 rounded-md border p-space-3 transition-colors"
               :class="
                 form.transfer_scope === option.value
@@ -213,19 +215,17 @@ async function handleSubmit(): Promise<void> {
               "
               :data-testid="`batch-transfer-scope-${option.value}`"
             >
-              <input
-                v-model="form.transfer_scope"
-                type="radio"
-                name="batch-transfer-scope"
+              <RadioGroupItem
+                :id="`batch-transfer-scope-${option.value}`"
                 :value="option.value"
-                class="mt-0.5 shrink-0 accent-brand"
-              >
+                class="mt-0.5 shrink-0"
+              />
               <span class="flex flex-col gap-0.5">
                 <span class="text-body font-semibold text-foreground">{{ option.label }}</span>
                 <span class="text-caption text-muted-foreground">{{ option.description }}</span>
               </span>
             </label>
-          </div>
+          </RadioGroup>
         </fieldset>
 
         <TextareaField
@@ -238,11 +238,6 @@ async function handleSubmit(): Promise<void> {
           :disabled="batchCommand.submitting.value"
           data-testid="batch-transfer-remark-input"
         />
-
-        <div class="flex items-start gap-space-2 rounded-md border border-warning/25 bg-warning/10 p-space-3 text-caption leading-5 text-tone-warning" role="note">
-          <AlertTriangle class="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>按条安全执行并防重复提交：无权限或含锁定合同绝不静默跳过，完成后展示明细。</span>
-        </div>
 
         <div
           v-if="batchCommand.submitError.value"

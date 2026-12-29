@@ -398,12 +398,6 @@ onBeforeUnmount(() => {
     <!-- 2. 可编辑且当前在文本/数字/货币输入态 -->
     <template v-else-if="isEditing && isTextLike">
       <div class="relative inline-flex w-full min-w-[108px] items-center">
-        <span
-          class="pointer-events-none absolute bottom-[calc(100%+6px)] right-0 z-[var(--z-tooltip)] whitespace-nowrap rounded-sm bg-primary px-space-2 py-0.5 text-caption text-primary-foreground shadow-2"
-          aria-hidden="true"
-        >
-          回车保存 · Esc 取消
-        </span>
         <div
           class="inline-flex h-control w-full items-center gap-space-1 rounded-md border bg-card px-space-2 ring-2"
           :class="
@@ -439,27 +433,35 @@ onBeforeUnmount(() => {
         <PopoverTrigger as-child>
           <button
             type="button"
-            class="group -mx-space-2 -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center gap-space-1 rounded-sm border border-transparent bg-transparent px-space-2 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
-            :class="{
-              '!border-brand !bg-brand/10 !text-brand': isEditing && popoverOpen,
-              '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt,
-            }"
+            class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
+            :class="[
+              align === 'right' ? '-mr-1.5 justify-end' : '-ml-1.5',
+              {
+                '!border-brand !bg-brand/10 !text-brand': isEditing && popoverOpen,
+                '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt,
+              },
+            ]"
             :disabled="isSaving"
             :aria-label="`编辑${fieldLabel}`"
             :data-testid="testId ? `${testId}-trigger` : undefined"
             @click.stop="enterEditMode"
           >
-            <Loader2 v-if="isSaving" class="h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
-            <Check v-else-if="showSavedReceipt" class="h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
+            <Pencil
+              v-if="align === 'right' && !isEditing && !showSavedReceipt && !isSaving"
+              class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:mr-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:mr-1 group-focus-visible:w-3 group-focus-visible:opacity-75"
+              aria-hidden="true"
+            />
+            <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
+            <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
             <span class="inline-flex min-w-0 items-center"><slot /></span>
             <ChevronDown
               v-if="isEditing && popoverOpen"
-              class="h-3.5 w-3.5 shrink-0 text-brand"
+              class="ml-1 h-3.5 w-3.5 shrink-0 text-brand"
               aria-hidden="true"
             />
             <Pencil
-              v-else-if="!showSavedReceipt && !isSaving"
-              class="h-3 w-3 shrink-0 text-brand opacity-0 transition-opacity group-hover:opacity-75"
+              v-else-if="align !== 'right' && !showSavedReceipt && !isSaving"
+              class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:ml-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:ml-1 group-focus-visible:w-3 group-focus-visible:opacity-75"
               aria-hidden="true"
             />
           </button>
@@ -600,19 +602,27 @@ onBeforeUnmount(() => {
     <template v-else>
       <button
         type="button"
-        class="group -mx-space-2 -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center gap-space-1 rounded-sm border border-transparent bg-transparent px-space-2 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
-        :class="{ '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt }"
+        class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
+        :class="[
+          align === 'right' ? '-mr-1.5 justify-end' : '-ml-1.5',
+          { '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt },
+        ]"
         :disabled="isSaving"
         :aria-label="`编辑${fieldLabel}`"
         :data-testid="testId ? `${testId}-trigger` : undefined"
         @click.stop="enterEditMode"
       >
-        <Loader2 v-if="isSaving" class="h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
-        <Check v-else-if="showSavedReceipt" class="h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
+        <Pencil
+          v-if="align === 'right' && !showSavedReceipt && !isSaving"
+          class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:mr-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:mr-1 group-focus-visible:w-3 group-focus-visible:opacity-75"
+          aria-hidden="true"
+        />
+        <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
+        <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
         <span class="inline-flex min-w-0 items-center"><slot /></span>
         <Pencil
-          v-if="!showSavedReceipt && !isSaving"
-          class="h-3 w-3 shrink-0 text-brand opacity-0 transition-opacity group-hover:opacity-75"
+          v-if="align !== 'right' && !showSavedReceipt && !isSaving"
+          class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:ml-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:ml-1 group-focus-visible:w-3 group-focus-visible:opacity-75"
           aria-hidden="true"
         />
       </button>

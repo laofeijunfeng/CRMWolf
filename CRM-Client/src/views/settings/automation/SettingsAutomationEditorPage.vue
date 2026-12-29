@@ -149,7 +149,7 @@ const previewSentence = computed(() => {
     (w) => catalog.value?.actions.confirm.find((a) => a.key === w)?.label ?? w,
   )
   const writePart = writeNames.length > 0 ? `，并在人工确认后执行「${writeNames.join('、')}」` : ''
-  return `${trigText}，检查${objLabel}并${hasAgent ? '由只读 Agent 分析、发送飞书通知' : '发送飞书通知'}${writePart}。`
+  return `${trigText}，检查${objLabel}并${hasAgent ? '由智能助手分析、发送飞书通知' : '发送飞书通知'}${writePart}。`
 })
 
 const validationItems = computed<EditorValidationItem[]>(() => {
@@ -176,8 +176,8 @@ const validationItems = computed<EditorValidationItem[]>(() => {
       if (!step.tools || step.tools.length === 0) {
         errs.push({
           field: `step-${idx}-tools`,
-          label: `步骤「${step.title || idx + 1}」只读工具`,
-          message: '请至少选择一个只读工具',
+          label: `步骤「${step.title || idx + 1}」数据查询范围`,
+          message: '请至少选择一项可查询的数据范围',
         })
       }
     }
@@ -497,7 +497,7 @@ const handleSaveAndDryRun = async (): Promise<void> => {
           <div>
             <h2 class="text-body-strong text-foreground">3. 做什么（执行步骤）</h2>
             <p class="mt-space-1 text-caption text-muted-foreground">
-              Agent 步骤仅允许调用只读工具查数，并受单次步数和估算成本上限保护。
+              智能助手步骤仅查询业务数据并生成建议，受单次执行步数和估算成本上限保护。
             </p>
           </div>
 
@@ -510,7 +510,7 @@ const handleSaveAndDryRun = async (): Promise<void> => {
               <div class="flex items-center gap-space-2">
                 <Badge variant="secondary" class="font-medium tabular-nums">步骤 {{ idx + 1 }}</Badge>
                 <span class="text-body font-medium text-foreground">
-                  {{ step.kind === 'agent' ? '只读 Agent 分析与起草' : '固定规则飞书通知' }}
+                  {{ step.kind === 'agent' ? '智能助手分析与起草' : '固定规则飞书通知' }}
                 </span>
               </div>
             </div>
@@ -534,9 +534,9 @@ const handleSaveAndDryRun = async (): Promise<void> => {
 
               <div class="flex flex-col gap-space-2">
                 <div class="flex items-center gap-space-1 text-caption font-medium text-foreground">
-                  <span>允许调用的只读工具</span>
-                  <FieldHelpTip label="只读工具说明">
-                    Agent 仅可调用勾选的只读工具查数，不会自动修改任何 CRM 业务记录。
+                  <span>允许查询的数据范围</span>
+                  <FieldHelpTip label="数据查询范围说明">
+                    智能助手仅可读取勾选的业务数据，不会自动修改任何 CRM 业务记录。
                   </FieldHelpTip>
                 </div>
                 <div class="grid grid-cols-1 gap-space-2 sm:grid-cols-2 md:grid-cols-3">
@@ -558,7 +558,7 @@ const handleSaveAndDryRun = async (): Promise<void> => {
                 <InputField
                   :model-value="step.max_steps ?? 6"
                   type="number"
-                  label="单次最大工具步数（1–12）"
+                  label="单次最大查询步数（1–12）"
                   suffix="步"
                   @update:model-value="(val) => { step.max_steps = Math.max(1, Math.min(12, Number(val) || 6)) }"
                 />
@@ -618,7 +618,7 @@ const handleSaveAndDryRun = async (): Promise<void> => {
         <Card class="flex flex-col gap-space-4 p-space-4">
           <div>
             <h2 class="text-body-strong text-foreground">5. 动作与风险边界</h2>
-            <p class="mt-space-1 text-caption text-muted-foreground">明确区分自动执行、需人确认、首版不允许三类能力。</p>
+            <p class="mt-space-1 text-caption text-muted-foreground">明确区分自动执行、需人确认与不支持的变更三类边界。</p>
           </div>
           <AutomationActionRiskList
             v-if="catalog"

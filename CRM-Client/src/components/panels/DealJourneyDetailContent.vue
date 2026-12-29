@@ -619,7 +619,7 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
   const todoOverdue = journeyTodoCounts.value.overdueCount
   items.push({
     key: 'collaboration_todos',
-    label: '交易链协作待办',
+    label: '本单协作待办',
     value: `${todoOpen} 条未完成`,
     tone: todoOverdue > 0 ? 'danger' : todoOpen > 0 ? 'brand' : undefined,
     sub: todoOverdue > 0 ? `${todoOverdue} 条逾期` : undefined,
@@ -2163,7 +2163,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               :entity-label="journeyDetail?.name || props.journey?.name || '业务旅程'"
               :journey-chain-id="props.journeyId"
               :chain-entities="journeyChainTodoEntities"
-              show-guardrail-note
               @count-change="journeyTodoCounts = $event"
             />
 

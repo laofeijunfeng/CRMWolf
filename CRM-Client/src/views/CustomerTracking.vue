@@ -25,7 +25,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
-import { DataTable, HoverInfo, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { DataTable, HoverInfo, MobileStatusDot, PersonAvatar, StatusBadge, TableRowActions, TopBarTabs } from '@/components/crmwolf'
 import type { ActionConfig, MobileStatusTone, MobileSummaryMetricConfig, TableRowActionSet } from '@/components/crmwolf'
 import MobileAttributeCard, { type MobileAttributeItem } from '@/components/crmwolf/MobileAttributeCard.vue'
 import type { ListFilterCondition } from '@/components/crmwolf/listFilterTypes'
@@ -33,6 +33,7 @@ import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DateField, TextareaField } from '@/components/crmwolf'
@@ -153,7 +154,7 @@ const headerStore = useHeaderStore()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
 const confirmationStore = useFollowUpConfirmationStore()
-const { resolvingCaseId, postResolveRefreshError, urgentSummary, urgentCount } = storeToRefs(confirmationStore)
+const { resolvingCaseId, postResolveRefreshError, urgentSummary } = storeToRefs(confirmationStore)
 const { resolveCase, fetchUrgentSummary } = confirmationStore
 const loading = ref(false)
 const isMobile = useMobileViewport()
@@ -292,7 +293,7 @@ const fields: ListFieldDefinition[] = [
     key: 'tracking_content',
     label: '任务内容',
     type: 'text',
-    column: { width: '268px', multiline: true },
+    column: { width: '288px' },
     filter: true,
     sort: true,
     summary: { kind: 'text', defaultMetric: 'none' },
@@ -385,7 +386,6 @@ const filterFieldsRef = computed(() => projectedFields.filterFields)
 const sortFieldsRef = computed(() => projectedFields.sortFields)
 
 const mobileSummaryMetrics: readonly MobileSummaryMetricConfig[] = [
-  { apiKey: '__total__', label: '命中任务数', metric: 'sum', unit: '条' },
   { apiKey: 'tracking_time', label: '未填截止时效', metric: 'empty_count', unit: '条', warnWhenPositive: true },
 ]
 
@@ -1619,54 +1619,10 @@ watchEffect(() => {
       <Button variant="ghost" size="sm" @click="clearRouteCustomer">查看全部</Button>
     </div>
 
-    <!-- 桌面端急项去重摘要条（对齐设计稿图 1） -->
-    <div
-      v-if="!isMobile"
-      class="flex flex-wrap items-center justify-between gap-space-3 rounded-lg border border-border/60 bg-card px-space-4 py-space-2 text-xs"
-      data-testid="todo-hub-summary-bar"
-    >
-      <div class="flex flex-wrap items-center gap-space-3">
-        <span class="font-medium text-foreground tabular-nums">
-          待处理 <strong class="font-semibold">{{ urgentSummary.open_total }}</strong> 条
-          <span class="font-normal text-muted-foreground">
-            （客户跟进 {{ urgentSummary.open_follow_up_count }} · 协作待办 {{ urgentSummary.open_collaboration_count }}）
-          </span>
-        </span>
-        <span
-          v-if="urgentSummary.overdue_count > 0"
-          class="inline-flex items-center gap-1.5 rounded-full bg-tone-danger/10 px-2.5 py-0.5 font-medium text-tone-danger tabular-nums"
-          data-testid="todo-summary-overdue"
-        >
-          <span class="size-1.5 rounded-full bg-tone-danger" aria-hidden="true" />
-          已逾期 {{ urgentSummary.overdue_count }} 条
-        </span>
-        <span
-          v-if="urgentSummary.due_today_count > 0"
-          class="inline-flex items-center gap-1.5 rounded-full bg-tone-warning/10 px-2.5 py-0.5 font-medium text-tone-warning tabular-nums"
-          data-testid="todo-summary-due-today"
-        >
-          <span class="size-1.5 rounded-full bg-tone-warning" aria-hidden="true" />
-          今日到期 {{ urgentSummary.due_today_count }} 条
-        </span>
-        <button
-          v-if="urgentSummary.pending_confirmation_count > 0"
-          type="button"
-          class="inline-flex items-center gap-1.5 rounded-full bg-tone-warning/10 px-2.5 py-0.5 font-medium text-tone-warning tabular-nums transition-colors hover:bg-tone-warning/20"
-          data-testid="todo-summary-needs-confirm"
-          @click="headerStore.setActiveTab('needs_confirm')"
-        >
-          <span class="size-1.5 rounded-full bg-tone-warning" aria-hidden="true" />
-          需确认 {{ urgentSummary.pending_confirmation_count }} 条
-        </button>
-      </div>
-      <span class="text-caption text-muted-foreground tabular-nums" data-testid="todo-summary-badge-note">
-        侧栏红点 ({{ urgentCount }}) 按急项去重统计，远期普通待办不制造噪音
-      </span>
-    </div>
 
     <!-- 移动端双轨分段切换 + 急项胶囊（对齐设计稿图 3） -->
     <div
-      v-else
+      v-if="isMobile"
       class="flex flex-col gap-space-2"
       data-testid="todo-hub-mobile-summary"
     >
@@ -1683,7 +1639,7 @@ watchEffect(() => {
             v-for="opt in mobileTrackOptions"
             :key="opt.value"
             :value="opt.value"
-            class="h-8 rounded-pill border border-transparent bg-transparent px-2 py-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
+            class="h-control rounded-pill border border-transparent bg-transparent px-2 py-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
           >
             {{ opt.label }}
           </TabsTrigger>
@@ -1807,7 +1763,7 @@ watchEffect(() => {
         />
       </template>
 
-      <template #tableTools>
+      <template #tableToolsBefore>
         <Tabs
           v-if="!isMobile"
           :model-value="taskKindFilter"
@@ -1817,36 +1773,25 @@ watchEffect(() => {
         >
           <TabsList
             aria-label="待办类型切换"
-            class="h-8 gap-0.5 rounded-pill bg-[var(--surface-segmented)] p-0.5"
+            class="h-control gap-0.5 rounded-pill bg-[var(--surface-segmented)] p-0.5"
           >
             <TabsTrigger
               v-for="opt in desktopTrackOptions"
               :key="opt.value"
               :value="opt.value"
-              class="h-7 whitespace-nowrap rounded-pill border border-transparent bg-transparent px-2.5 py-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
+              class="h-control-sm whitespace-nowrap rounded-pill border border-transparent bg-transparent px-space-3 py-0 text-caption font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
             >
               {{ opt.label }}
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <TableToolbarButton
-          icon-only
-          tooltip="刷新"
-          aria-label="刷新"
-          :disabled="loading"
-          @click="refreshActiveView"
-        >
-          <RefreshCw
-            class="size-4"
-            :class="{ 'animate-spin motion-reduce:animate-none': loading }"
-            aria-hidden="true"
-          />
-        </TableToolbarButton>
+      </template>
+
+      <template #tableTools>
         <Button
           v-if="!isMobile"
           type="button"
-          size="sm"
-          class="h-8 gap-1.5 rounded-full px-3.5 text-xs"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           data-testid="todo-hub-create-btn"
           @click="openCreateTodoDialog"
         >
@@ -1858,7 +1803,7 @@ watchEffect(() => {
       <template #cell-task_kind="{ row }">
         <div class="flex flex-col items-start gap-0.5">
           <span
-            class="inline-flex items-center rounded-md px-2 py-0.5 text-caption font-medium"
+            class="inline-flex items-center rounded-pill px-2 py-0.5 text-caption font-medium"
             :class="isCollaborationTodo(row)
               ? 'bg-brand/10 text-brand'
               : 'bg-muted text-muted-foreground'"
@@ -1872,41 +1817,49 @@ watchEffect(() => {
       </template>
 
       <template #cell-tracking_content="{ row }">
-        <div class="flex min-w-0 flex-col gap-space-1">
-          <button
-            type="button"
-            class="group block min-w-0 max-w-full cursor-pointer text-left focus-visible:rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
-            :aria-label="`查看待办详情：${row.tracking_content}`"
-            @click.stop="openDetail(row)"
-          >
-            <Tooltip>
-              <TooltipTrigger as-child>
-                <span class="block max-w-full line-clamp-2 whitespace-normal font-medium text-foreground underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline">
+        <div class="flex min-w-0 flex-col gap-0.5">
+          <Tooltip>
+            <TooltipTrigger as-child>
+              <button
+                type="button"
+                class="group flex min-w-0 max-w-full cursor-pointer flex-col gap-0.5 text-left focus-visible:rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
+                :aria-label="`查看待办详情：${row.tracking_content}`"
+                @click.stop="openDetail(row)"
+              >
+                <span class="max-w-full truncate font-medium text-foreground underline-offset-2 group-hover:text-brand group-hover:underline group-focus-visible:text-brand group-focus-visible:underline">
                   {{ row.tracking_content }}
                 </span>
-              </TooltipTrigger>
-              <TooltipContent class="max-w-sm whitespace-pre-wrap">{{ row.tracking_content }}</TooltipContent>
-            </Tooltip>
-          </button>
-          <span
-            v-if="row.tracking_subline && !firstPendingConfirmation(row)"
-            class="block max-w-full truncate text-caption text-muted-foreground"
-          >
-            {{ row.tracking_subline }}
-          </span>
-          <div
-            v-if="firstPendingConfirmation(row)"
-            class="flex min-w-0 items-start gap-space-1 text-caption leading-normal text-muted-foreground"
-            role="status"
-          >
-            <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
-            <span class="min-w-0 whitespace-normal [overflow-wrap:anywhere]">
-              {{ firstPendingConfirmation(row)?.question_text }}
-            </span>
-            <span v-if="(row.pending_confirmations?.length ?? 0) > 1" class="shrink-0">
-              另有 {{ (row.pending_confirmations?.length ?? 1) - 1 }} 条
-            </span>
-          </div>
+                <span
+                  v-if="row.tracking_subline && !firstPendingConfirmation(row)"
+                  class="max-w-full truncate text-caption text-muted-foreground"
+                >
+                  {{ row.tracking_subline }}
+                </span>
+                <span
+                  v-else-if="firstPendingConfirmation(row)"
+                  class="flex min-w-0 max-w-full items-center gap-space-1 text-caption text-muted-foreground"
+                  role="status"
+                >
+                  <span class="shrink-0 font-semibold text-tone-warning">需确认</span>
+                  <span class="min-w-0 truncate">
+                    {{ firstPendingConfirmation(row)?.question_text }}
+                  </span>
+                  <span v-if="(row.pending_confirmations?.length ?? 0) > 1" class="shrink-0">
+                    +{{ (row.pending_confirmations?.length ?? 1) - 1 }}
+                  </span>
+                </span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="top" class="max-w-sm whitespace-pre-wrap">
+              <div class="font-medium">{{ row.tracking_content }}</div>
+              <div v-if="firstPendingConfirmation(row)" class="mt-1 text-caption opacity-90">
+                需确认：{{ firstPendingConfirmation(row)?.question_text }}
+              </div>
+              <div v-else-if="row.tracking_subline" class="mt-1 text-caption opacity-90">
+                {{ row.tracking_subline }}
+              </div>
+            </TooltipContent>
+          </Tooltip>
         </div>
       </template>
 
@@ -1914,14 +1867,14 @@ watchEffect(() => {
         <div class="flex min-w-0 flex-col items-start gap-1">
           <button
             type="button"
-            class="inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-xs transition-colors"
+            class="-ml-1.5 inline-flex max-w-full items-center gap-1.5 rounded-pill px-1.5 py-0.5 text-left text-control-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/50"
             :class="row.linked_entity?.can_view && !row.linked_entity.entity_deleted
-              ? 'border-border bg-card text-foreground hover:border-brand/40 hover:bg-brand/5'
-              : 'border-border/60 bg-muted/50 text-muted-foreground hover:bg-muted'"
+              ? 'text-foreground hover:bg-brand/10 hover:text-brand'
+              : 'text-muted-foreground hover:bg-muted/70'"
             :data-testid="`todo-entity-chip-${row.public_id}`"
             @click.stop="handleLinkedEntityChipClick(row)"
           >
-            <span class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-caption font-medium text-muted-foreground">
+            <span class="shrink-0 rounded-pill bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
               {{ row.linked_entity?.entity_type_label || '客户' }}
             </span>
             <span class="min-w-0 truncate font-medium">
@@ -1985,23 +1938,18 @@ watchEffect(() => {
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
           <div class="flex items-start gap-2.5">
-            <button
+            <div
               v-if="isCollaborationTodo(row)"
-              type="button"
-              class="-ml-1.5 -mt-1 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              :disabled="row.status !== 'OPEN' || row.can_operate === false || transitioningTaskIds.has(row.public_id)"
-              :aria-label="row.status === 'OPEN' ? `勾选完成：${row.tracking_content}` : row.tracking_content"
-              @click.stop="transitionTask(row, 'complete')"
+              class="-ml-1.5 -mt-1 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center"
+              @click.stop
             >
-              <span
-                class="flex size-5 items-center justify-center rounded-full border transition-colors"
-                :class="row.status === 'COMPLETED'
-                  ? 'border-tone-success bg-tone-success text-primary-foreground'
-                  : 'border-border bg-background'"
-              >
-                <Check v-if="row.status === 'COMPLETED'" class="size-3.5" aria-hidden="true" />
-              </span>
-            </button>
+              <Checkbox
+                :checked="row.status === 'COMPLETED'"
+                :disabled="row.status !== 'OPEN' || row.can_operate === false || transitioningTaskIds.has(row.public_id)"
+                :aria-label="row.status === 'OPEN' ? `勾选完成：${row.tracking_content}` : row.tracking_content"
+                @update:checked="transitionTask(row, 'complete')"
+              />
+            </div>
 
             <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-2">
@@ -2017,12 +1965,12 @@ watchEffect(() => {
 
               <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-caption">
                 <span
-                  class="rounded px-1.5 py-0.5 font-medium"
+                  class="rounded-pill px-2 py-0.5 font-medium"
                   :class="isCollaborationTodo(row) ? 'bg-brand/10 text-brand' : 'bg-muted text-muted-foreground'"
                 >
                   {{ row.task_kind_label }}
                 </span>
-                <span class="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                <span class="rounded-pill bg-muted px-2 py-0.5 text-muted-foreground">
                   {{ row.linked_entity?.entity_type_label || '客户' }}
                 </span>
                 <span class="min-w-0 truncate text-muted-foreground">
@@ -2075,7 +2023,7 @@ watchEffect(() => {
           <Button
             size="sm"
             variant="secondary"
-            class="h-8 rounded-full px-3 text-xs"
+            class="h-control-sm rounded-full px-3 text-caption"
             @click="followUpDialogOpen = true"
           >
             <Plus class="size-icon-sm" aria-hidden="true" />
@@ -2176,12 +2124,15 @@ watchEffect(() => {
                   <h3 class="m-0 text-body font-semibold text-foreground">关联单据</h3>
                 </header>
                 <div :class="isMobile ? 'flex flex-col gap-space-3 p-space-4' : 'flex flex-col gap-space-3'">
-                  <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/40 px-3 py-2.5">
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-2"
+                    :class="isMobile ? 'rounded-md bg-surface-inset px-space-3 py-space-2' : 'py-space-1'"
+                  >
                     <div class="flex min-w-0 items-center gap-2">
-                      <span class="shrink-0 rounded bg-card px-2 py-0.5 text-caption font-medium text-muted-foreground">
+                      <span class="shrink-0 rounded-pill bg-muted px-2 py-0.5 text-caption font-medium text-muted-foreground">
                         {{ selectedLinkedEntity.entity_type_label }}
                       </span>
-                      <span class="truncate text-sm font-medium text-foreground">
+                      <span class="truncate text-body font-medium text-foreground">
                         {{ selectedLinkedEntity.display_label }}
                       </span>
                     </div>
@@ -2190,7 +2141,7 @@ watchEffect(() => {
                       type="button"
                       variant="outline"
                       size="sm"
-                      class="h-8 gap-1 text-xs"
+                      class="h-control-sm gap-1 text-caption"
                       @click="selectedTask && openLinkedEntitySheet(selectedTask)"
                     >
                       <ExternalLink class="size-3.5" aria-hidden="true" />
@@ -2200,10 +2151,11 @@ watchEffect(() => {
 
                   <div
                     v-if="selectedIsMaskedTodo"
-                    class="flex items-start gap-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-3 py-2.5 text-xs text-foreground"
+                    class="tone-surface flex items-start gap-2 rounded-md px-space-3 py-space-2 text-caption"
+                    data-tone="warning"
                     data-testid="todo-detail-masked-notice"
                   >
-                    <ShieldAlert class="mt-0.5 size-4 shrink-0 text-tone-warning" aria-hidden="true" />
+                    <ShieldAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                     <span>
                       您当前无权查看此{{ selectedLinkedEntity.entity_type_label }}明细（已隐藏单据编号与金额），可直接在此完成勾选或联系派发人。
                     </span>
@@ -2211,7 +2163,8 @@ watchEffect(() => {
 
                   <div
                     v-if="selectedLinkedEntity.entity_status_warning"
-                    class="flex items-start gap-2 rounded-lg border border-tone-warning/30 bg-tone-warning/10 px-3 py-2 text-xs text-tone-warning"
+                    class="tone-surface flex items-start gap-2 rounded-md px-space-3 py-space-2 text-caption"
+                    data-tone="warning"
                     data-testid="todo-detail-entity-warning"
                   >
                     <AlertTriangle class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -2483,7 +2436,7 @@ watchEffect(() => {
   min-height: 24px;
   padding: 0 $space-2;
   border: 1px solid hsl(var(--border));
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: hsl(var(--muted));
   color: hsl(var(--muted-foreground));
   font-size: var(--font-size-caption);

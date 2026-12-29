@@ -579,19 +579,23 @@ onBeforeUnmount(() => {
                       :open="menuOpenTabKey === tab.key"
                       @update:open="(open) => handleMenuOpenChange(tab.key, open)"
                     >
-                      <DropdownMenuTrigger as-child>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          class="tab-popover-more"
-                          aria-label="视图操作"
-                          title="视图操作"
-                          @click.stop
-                        >
-                          <MoreHorizontal class="size-4" aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
+                      <Tooltip>
+                        <TooltipTrigger as-child>
+                          <DropdownMenuTrigger as-child>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              class="tab-popover-more"
+                              aria-label="视图操作"
+                              @click.stop
+                            >
+                              <MoreHorizontal class="size-4" aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">视图操作</TooltipContent>
+                      </Tooltip>
                       <DropdownMenuContent
                         align="start"
                         side="right"
@@ -791,7 +795,6 @@ onBeforeUnmount(() => {
               type="button"
               class="tabs-overflow-item-main"
               :disabled="tab.disabled ?? false"
-              :title="tab.label"
               @click="handleOverflowSelect(tab)"
             >
               <Users
@@ -830,19 +833,23 @@ onBeforeUnmount(() => {
               :open="overflowMenuTabKey === tab.key"
               @update:open="(open) => handleOverflowMenuOpenChange(tab.key, open)"
             >
-              <DropdownMenuTrigger as-child>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  class="tabs-overflow-item-more"
-                  aria-label="视图操作"
-                  title="视图操作"
-                  @click.stop
-                >
-                  <MoreHorizontal class="size-3.5" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
+              <Tooltip>
+                <TooltipTrigger as-child>
+                  <DropdownMenuTrigger as-child>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      class="tabs-overflow-item-more"
+                      aria-label="视图操作"
+                      @click.stop
+                    >
+                      <MoreHorizontal class="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="top">视图操作</TooltipContent>
+              </Tooltip>
               <DropdownMenuContent
                 align="start"
                 side="right"

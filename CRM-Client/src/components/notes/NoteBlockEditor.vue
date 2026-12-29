@@ -8,7 +8,7 @@
  * - 全程经 escapeHtml + DOM 文本遍历序列化，彻底防 XSS。
  */
 import { nextTick, onMounted, ref, watch } from 'vue'
-import { Check } from 'lucide-vue-next'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   blocksToMarkdown,
   markdownToBlocks,
@@ -437,28 +437,18 @@ defineExpose({
         class="ml-1 mt-2 h-1.5 w-1.5 shrink-0 rounded-pill bg-foreground"
         aria-hidden="true"
       />
-      <button
+      <div
         v-else-if="block.type === 'checklist'"
-        type="button"
-        role="checkbox"
-        :aria-checked="block.checked"
-        :aria-label="block.checked ? '取消勾选此清单项' : '勾选此清单项'"
-        :disabled="readonly"
-        class="-my-2.5 -ml-3.5 -mr-2.5 inline-flex shrink-0 items-center justify-center bg-transparent p-0 focus-visible:outline-none md:m-0 md:mt-0.5 md:h-4 md:w-4"
-        data-testid="note-checklist-toggle"
-        @click="toggleChecklist(block)"
+        class="-my-2.5 -ml-3.5 -mr-2.5 inline-flex shrink-0 items-center justify-center md:m-0 md:mt-0.5"
       >
-        <span
-          class="inline-flex h-4 w-4 items-center justify-center rounded-sm border transition-colors"
-          :class="
-            block.checked
-              ? 'border-success-indicator bg-success-indicator text-brand-foreground'
-              : 'border-border bg-card text-transparent hover:border-brand'
-          "
-        >
-          <Check v-if="block.checked" class="h-3 w-3 stroke-[3]" aria-hidden="true" />
-        </span>
-      </button>
+        <Checkbox
+          :checked="block.checked"
+          :disabled="readonly === true"
+          :aria-label="block.checked ? '取消勾选此清单项' : '勾选此清单项'"
+          data-testid="note-checklist-toggle"
+          @update:checked="toggleChecklist(block)"
+        />
+      </div>
 
       <div
         v-if="!readonly"

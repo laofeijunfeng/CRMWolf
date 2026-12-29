@@ -82,23 +82,19 @@ defineExpose({ refresh })
 <template>
   <section
     v-if="shouldRender"
-    class="rounded-xl border border-brand/20 bg-brand/5 px-space-4 py-space-3"
-    aria-label="进行中专题清单"
+    class="flex flex-col gap-space-2 border-b border-hairline pb-space-4"
+    aria-label="所属专题清单"
     data-testid="entity-campaign-backlink-bar"
   >
-    <div class="flex flex-wrap items-center justify-between gap-space-2">
-      <div class="text-caption font-semibold text-brand">
-        进行中专题清单（{{ activeLists.length }}）· 详情里也能一眼看清当前攻坚状态
-      </div>
-      <span class="hidden text-caption text-brand sm:inline">点击直达清单定位该行</span>
-    </div>
-
-    <div class="mt-space-2 flex flex-wrap items-center gap-space-2">
+    <div class="flex flex-wrap items-center gap-space-2">
+      <span class="text-caption font-semibold text-muted-foreground">
+        所属专题清单 · {{ activeLists.length }}
+      </span>
       <RouterLink
         v-for="item in activeLists"
         :key="item.campaign_list_id"
         :to="buildCampaignFocusRoute(item.campaign_list_id, item.entity_public_id)"
-        class="inline-flex max-w-full items-center gap-space-1 rounded-pill border border-border bg-card px-space-3 py-space-1 text-caption no-underline transition-colors hover:border-brand/40 hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        class="inline-flex max-w-full items-center gap-space-1 rounded-pill border border-hairline bg-surface-inset px-space-3 py-space-1 text-caption no-underline transition-colors hover:border-brand/40 hover:bg-brand/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         :data-testid="`campaign-backlink-pill-${item.campaign_list_id}`"
         @click="handleOpenCampaign(item)"
       >
@@ -119,15 +115,15 @@ defineExpose({ refresh })
 
     <p
       v-if="primaryBlockerItem || archivedCount > 0"
-      class="mt-space-2 mb-0 text-caption leading-relaxed text-muted-foreground"
+      class="m-0 text-caption leading-relaxed text-muted-foreground"
       data-testid="campaign-backlink-summary"
     >
       <template v-if="primaryBlockerItem">
-        {{ primaryBlockerItem.blocker_column_name || '本周卡点' }}（来自 {{ primaryBlockerItem.campaign_list_name }}）：{{ primaryBlockerItem.blocker_text }}
+        {{ primaryBlockerItem.blocker_column_name || '本周卡点' }}（{{ primaryBlockerItem.campaign_list_name }}）：{{ primaryBlockerItem.blocker_text }}
       </template>
       <template v-if="primaryBlockerItem && archivedCount > 0"> · </template>
       <template v-if="archivedCount > 0">
-        已归档历史清单（{{ archivedCount }}）默认折叠，不打扰日常档案浏览
+        已归档历史清单（{{ archivedCount }}）
       </template>
     </p>
   </section>

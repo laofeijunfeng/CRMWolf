@@ -1,7 +1,7 @@
 {
   "$schema": "./exceptions.schema.json",
   "version": "1.0",
-  "lastVerified": "2026-12-28",
+  "lastVerified": "2026-12-29",
   "exceptions": [
     {
       "id": "FLT-001",
@@ -224,19 +224,15 @@
       "status": "active"
     },
     {
-      "id": "LEG-UCV-001",
-      "category": "undefined-css-var",
+      "id": "LEG-FRS-001",
+      "category": "focus-ring-suppressed",
       "files": [
-        "CRM-Client/src/components/MobileMoreHub.vue",
-        "CRM-Client/src/components/crmwolf/DesktopTableRowActions.vue",
-        "CRM-Client/src/components/crmwolf/ListFilterPopover.vue",
-        "CRM-Client/src/components/panels/CustomerLicenseRecords.vue",
-        "CRM-Client/src/components/panels/CustomerTimelineQuickInput.vue"
+        "CRM-Client/src/views/CampaignLists.vue"
       ],
-      "match": "var\\(--(?:danger(?:-foreground)?|font-size-subtitle|line-height-subtitle|icon-md|wash-active)",
-      "reason": "CRM-322 范围外历史存量文件引用未定义 CSS 变量，后续按模块清理至 base.css 令牌（Q4=A）。",
+      "match": "focus-visible:outline-none",
+      "reason": "CRM-327 范围外存量专题清单主页面裸 focus-visible:outline-none，留待需求 2 统一改造（Q2=A）。",
       "owner": "frontend-platform",
-      "reviewDate": "2027-06-30",
+      "reviewDate": "2027-03-31",
       "status": "active"
     }
   ]

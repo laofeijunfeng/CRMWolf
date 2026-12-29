@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { CheckboxRootEmits, CheckboxRootProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
-import { Check } from "lucide-vue-next"
+import { Check, Minus } from "lucide-vue-next"
 import { CheckboxIndicator, CheckboxRoot } from "reka-ui"
 import { computed } from "vue"
 import { cn, omitUndefined } from "@/lib/utils"
@@ -51,13 +51,14 @@ const handleUpdate = (value: CheckedValue): void => {
     v-bind="omitUndefined(delegatedProps)"
     :model-value="modelValue"
     :class="
-      cn('grid place-content-center peer h-4 w-4 shrink-0 rounded-sm border border-brand ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-brand data-[state=checked]:text-primary-foreground',
+      cn('grid place-content-center peer h-space-4 w-space-4 shrink-0 rounded-[4px] border border-muted-foreground/45 bg-card transition-colors ring-offset-background hover:border-brand/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=checked]:text-brand-foreground data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand data-[state=indeterminate]:text-brand-foreground',
          props.class)"
     @update:model-value="handleUpdate"
   >
     <CheckboxIndicator class="grid place-content-center text-current">
       <slot>
-        <Check class="h-4 w-4" />
+        <Minus v-if="modelValue === 'indeterminate'" class="h-space-3 w-space-3 stroke-[2.5]" />
+        <Check v-else class="h-space-3 w-space-3 stroke-[2.5]" />
       </slot>
     </CheckboxIndicator>
   </CheckboxRoot>

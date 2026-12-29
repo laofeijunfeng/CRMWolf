@@ -122,8 +122,7 @@ const handleDownload = async (application: LicenseApplicationResponse): Promise<
           <Button
             v-if="application.status === 'ISSUED'"
             variant="ghost"
-            size="sm"
-            class="h-8 w-8 px-0"
+            size="icon-sm"
             :aria-label="`下载 ${application.application_number}`"
             :disabled="downloadingId === application.id"
             @click="handleDownload(application)"
@@ -191,7 +190,7 @@ const handleDownload = async (application: LicenseApplicationResponse): Promise<
   color: hsl(var(--muted-foreground));
 
   &.is-error {
-    color: hsl(var(--danger-foreground, var(--foreground)));
+    color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   }
 }
 

@@ -484,3 +484,47 @@ test('measureComponentStyles tracks non-ui component styles and enforces compone
   assert.deepEqual(checkStyleRatchet(measured, { componentStyleLines: 2, componentDeepSelectors: 1 }), [])
   assert.deepEqual(checkStyleRatchet(measured, { componentStyleLines: 1, componentDeepSelectors: 1 }).map((v) => v.category), ['style-ratchet'])
 })
+
+test('drawer-legacy-container covers discussions, notes, todo, and campaigns directories', () => {
+  const legacy = ['<div class="info-card">']
+  for (const file of [
+    'CRM-Client/src/components/discussions/EntityDiscussionSection.vue',
+    'CRM-Client/src/components/notes/CollaborationNoteCard.vue',
+    'CRM-Client/src/components/todo/EntityCollaborationTodosGroup.vue',
+    'CRM-Client/src/components/campaigns/EntityCampaignBacklinkBar.vue',
+  ]) {
+    assert.deepEqual(categories(file, legacy), ['drawer-legacy-container'])
+  }
+})
+
+test('touch-target-trap rejects interactive h-8 while allowing Skeleton and Avatar h-8', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/Customers.vue', [
+    '<Button size="sm" class="h-8 px-4">新增客户</Button>',
+    '<InputGroup class="h-8 rounded-pill" />',
+    '<TabsTrigger class="h-8">全部</TabsTrigger>',
+    '<Skeleton class="h-8 w-full" />',
+    '<Avatar class="h-8 w-8" />',
+    '<Button class="h-control px-space-4">新增客户</Button>',
+  ]), ['touch-target-trap', 'touch-target-trap', 'touch-target-trap'])
+})
+
+test('focus-ring-suppressed catches bare outline-none and allows paired focus rings or wrapped inputs', () => {
+  assert.deepEqual(categories('CRM-Client/src/components/notes/Example.vue', [
+    '<button class="hover:text-brand focus-visible:outline-none">打开</button>',
+    '<button class="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">确定</button>',
+    '<button',
+    "  :class=\"['focus-visible:outline-none',",
+    "    'focus-visible:ring-2']\"",
+    '>切换</button>',
+    '<input class="focus-visible:outline-none focus-visible:ring-0" />',
+  ]), ['focus-ring-suppressed'])
+})
+
+test('line-clamp-display-conflict rejects block/flex/grid paired with line-clamp-*', () => {
+  assert.deepEqual(categories('CRM-Client/src/views/CustomerTracking.vue', [
+    '<span class="block max-w-full line-clamp-2">待办内容</span>',
+    '<p class="flex line-clamp-3">多行文本</p>',
+    '<p class="line-clamp-2">正常两行截断</p>',
+    '<span class="block truncate">单行省略</span>',
+  ]), ['line-clamp-display-conflict', 'line-clamp-display-conflict'])
+})

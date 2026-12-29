@@ -930,8 +930,7 @@ defineExpose({
         <Button
           v-if="canCreateContract"
           type="button"
-          size="sm"
-          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           @click="handleCreate"
         >
           <Plus class="size-3.5" aria-hidden="true" />

@@ -82,9 +82,6 @@ const succeededCascadeDetail = computed(() => {
           {{ headlineParts }}
         </span>
       </div>
-      <span class="inline-flex h-control-xs items-center whitespace-nowrap rounded-pill bg-warning/10 px-space-2 text-caption font-semibold text-tone-warning">
-        不静默丢单
-      </span>
     </div>
 
     <div

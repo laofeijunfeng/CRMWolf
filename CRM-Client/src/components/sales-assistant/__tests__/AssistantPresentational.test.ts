@@ -32,8 +32,18 @@ describe('AssistantQuickQuestions', () => {
     { key: 'fourth', label: '本月回款率多少', write: false, kind: 'send' },
   ]
 
-  it('shows at most three chips and explains only the write one', () => {
-    const wrapper = render(AssistantQuickQuestions, { props: { items, disabled: false } })
+  const tooltipStubs = {
+    TooltipProvider: { template: '<slot />' },
+    Tooltip: { template: '<span data-testid="tooltip-root"><slot /></span>' },
+    TooltipTrigger: { template: '<slot />' },
+    TooltipContent: { template: '<span data-testid="tooltip-content"><slot /></span>' },
+  }
+
+  it('shows at most three chips and explains only the write one via Tooltip without native title', () => {
+    const wrapper = render(AssistantQuickQuestions, {
+      props: { items, disabled: false },
+      global: { stubs: tooltipStubs },
+    })
 
     const row = wrapper.get('[data-assistant-quick-questions]')
     expect(row.attributes('aria-label')).toBe('快捷提问')
@@ -43,8 +53,11 @@ describe('AssistantQuickQuestions', () => {
     expect(chips.map(chip => chip.text())).toEqual([
       '云杉科技最近三次跟进聊了什么', '记一条今天的沟通', '改时间'
     ])
-    // 只有会触发写入的快捷提问带「会先出确认卡」的说明；圆点本身只是装饰。
-    expect(chips.map(chip => chip.attributes('title'))).toEqual([undefined, '会先出确认卡', undefined])
+    expect(chips.every(chip => chip.attributes('title') === undefined)).toBe(true)
+    // 只有会触发写入的快捷提问挂「会先出确认卡」的 Tooltip 说明
+    const tooltips = wrapper.findAll('[data-testid="tooltip-content"]')
+    expect(tooltips.map(node => node.text())).toEqual(['会先出确认卡'])
+    expect(chips.map(chip => chip.find('.bg-brand').exists())).toEqual([false, true, false])
   })
 
   it('emits the picked question and respects disabled', async () => {
@@ -71,12 +84,23 @@ describe('AssistantQuickQuestions', () => {
 })
 
 describe('AssistantContextIndicator', () => {
-  it('shows the current record with its full name in the title and lets the user drop it', async () => {
-    const wrapper = render(AssistantContextIndicator, { props: { label: '当前：云杉科技（上海）有限公司华东区分公司' } })
+  const tooltipStubs = {
+    TooltipProvider: { template: '<slot />' },
+    Tooltip: { template: '<span data-testid="tooltip-root"><slot /></span>' },
+    TooltipTrigger: { template: '<slot />' },
+    TooltipContent: { template: '<span data-testid="tooltip-content"><slot /></span>' },
+  }
+
+  it('shows the current record with its full name in Tooltip (no native title) and lets the user drop it', async () => {
+    const wrapper = render(AssistantContextIndicator, {
+      props: { label: '当前：云杉科技（上海）有限公司华东区分公司' },
+      global: { stubs: tooltipStubs },
+    })
 
     const chip = wrapper.get('[data-assistant-context-indicator]')
     expect(chip.text()).toContain('当前：云杉科技')
-    expect(chip.get('[title]').attributes('title')).toBe('当前：云杉科技（上海）有限公司华东区分公司')
+    expect(chip.find('[title]').exists()).toBe(false)
+    expect(chip.get('[data-testid="tooltip-content"]').text()).toBe('当前：云杉科技（上海）有限公司华东区分公司')
 
     await chip.get('button').trigger('click')
     expect(wrapper.emitted('remove')).toEqual([[]])

@@ -24,7 +24,7 @@
           <div class="flex items-center gap-1.5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-1">
             <SidebarMenuButton
               :tooltip="`全站搜索 ${searchShortcutLabel}`"
-              class="sidebar-search-btn flex-1 min-w-0 border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground"
+              class="sidebar-search-btn h-control flex-1 min-w-0 border border-border bg-card text-muted-foreground shadow-1 hover:border-brand/40 hover:bg-card hover:text-foreground group-data-[collapsible=icon]:!size-control group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:!p-0"
               aria-label="全站快捷搜索"
               data-testid="sidebar-global-search-trigger"
               @click="openGlobalSearch"

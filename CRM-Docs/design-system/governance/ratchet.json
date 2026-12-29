@@ -2,6 +2,6 @@
   "$comment": "GATE-08 views 与 components（非 ui）私有样式基线，只减不增；降低后同步下调。",
   "styleLines": 503,
   "deepSelectors": 12,
-  "componentStyleLines": 14460,
+  "componentStyleLines": 14432,
   "componentDeepSelectors": 125
 }

@@ -22,6 +22,7 @@ import {
   Building2,
   Compass,
   ListFilter,
+  ListChecks,
   MoreHorizontal,
   MapPin,
   MessageSquare,
@@ -72,6 +73,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
+import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -110,8 +112,18 @@ const userStore = useUserStore()
 const isMobile = useMobileViewport()
 const addToCampaignOpen = ref(false)
 const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
-const mobileAddItems: DetailSheetAddMenuItem[] = [{ id: 'follow-up', label: '跟进', icon: MessageSquare }]
-
+const leadTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const mobileAddItems: DetailSheetAddMenuItem[] = [
+  { id: 'follow-up', label: '跟进', icon: MessageSquare },
+  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks },
+]
+const handleMobileAddSelect = (id: string): void => {
+  if (id === 'collaboration-todo') {
+    leadTodosGroupRef.value?.openMobileCreate()
+    return
+  }
+  showFollowUpDialog()
+}
 const leadMobileTiles = computed<MobileAttributeTile[]>(() => {
   if (!leadData.value) return []
   return [
@@ -391,7 +403,7 @@ watch(
         @back="$emit('update:visible', false)"
       >
         <template v-if="leadData" #right>
-          <DetailSheetAddMenu :items="mobileAddItems" @select="showFollowUpDialog" />
+          <DetailSheetAddMenu :items="mobileAddItems" @select="handleMobileAddSelect" />
         </template>
       </MobileDetailBar>
 
@@ -541,6 +553,13 @@ watch(
                   </div>
                 </DetailGroup>
 
+                <EntityCollaborationTodosGroup
+                  ref="leadTodosGroupRef"
+                  entity-type="LEAD"
+                  :entity-id="leadData.public_id || String(leadId ?? '')"
+                  :entity-label="leadData.lead_name || '线索'"
+                />
+
                 <DetailGroup title="档案">
                   <DetailFieldTable :items="leadArchiveItems">
                     <template #value-owner>
@@ -586,6 +605,13 @@ watch(
                 />
               </div>
             </section>
+            <EntityCollaborationTodosGroup
+              v-if="isMobile && leadData"
+              ref="leadTodosGroupRef"
+              entity-type="LEAD"
+              :entity-id="leadData.public_id || String(leadId ?? '')"
+              :entity-label="leadData.lead_name || '线索'"
+            />
           </template>
 
           <!-- 错误状态 -->

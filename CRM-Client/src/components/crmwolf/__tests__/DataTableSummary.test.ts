@@ -141,8 +141,8 @@ describe('DataTableSummaryRow', () => {
 
     const firstCell = wrapper.get('.summary-first-cell')
     expect(firstCell.text()).toContain('全部 128 条汇总')
-    expect(firstCell.text()).toContain('· 翻页不变')
-
+    expect(firstCell.text()).not.toContain('翻页不变')
+    expect(wrapper.text()).not.toContain('点列切换')
     const amountCell = wrapper.get('[data-testid="summary-cell-total_amount"]')
     expect(amountCell.classes()).toContain('summary-metric-trigger--currency')
     expect(amountCell.text()).toContain('合计')
@@ -310,8 +310,49 @@ describe('DataTable summary integration', () => {
 
     expect(wrapper.get('.total-text').text()).toBe('共 120 条')
     expect(wrapper.find('.data-table-pagination').exists()).toBe(true)
+    expect(wrapper.get('.data-table-card').classes()).toContain('data-table-card--has-summary')
   })
 
+
+  it('hides desktop summary row when no visible numeric/currency/percent column exists or all are hidden_columns (1A)', async () => {
+    const nonNumericFields: ListFieldDefinition[] = [
+      { key: 'name', label: '名称', type: 'text', column: true, summary: { kind: 'text', defaultMetric: 'none' } },
+      { key: 'city', label: '城市', type: 'text', column: true },
+    ]
+    const nonNumericWrapper = trackMount(
+      mount(DataTable, {
+        props: {
+          fields: nonNumericFields,
+          data: [{ id: 1, name: '客户 A', city: '上海' }],
+          rowKey: 'id',
+          total: 10,
+          page: 1,
+          pageSize: 20,
+          summaryEnabled: true,
+          summaryData: { total: 10, columns: {}, hidden_columns: [] },
+        },
+      }),
+    )
+    expect(nonNumericWrapper.find('[data-testid="data-table-summary-row"]').exists()).toBe(false)
+    expect(nonNumericWrapper.get('.data-table-card').classes()).not.toContain('data-table-card--has-summary')
+
+    const permissionHiddenWrapper = trackMount(
+      mount(DataTable, {
+        props: {
+          fields: tableFields,
+          data: tableRows,
+          rowKey: 'id',
+          total: 120,
+          page: 1,
+          pageSize: 20,
+          summaryEnabled: true,
+          summaryData: { ...sampleSummaryData, hidden_columns: ['total_amount'] },
+        },
+      }),
+    )
+    expect(permissionHiddenWrapper.find('[data-testid="data-table-summary-row"]').exists()).toBe(false)
+    expect(permissionHiddenWrapper.get('.data-table-card').classes()).not.toContain('data-table-card--has-summary')
+  })
   it('preserves columns when saving summary preference and preserves summaries when saving columns (Edge Case #8)', async () => {
     const storedColumns = [
       { key: 'total_amount', order: 0, visible: true },

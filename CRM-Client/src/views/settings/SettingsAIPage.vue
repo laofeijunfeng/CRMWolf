@@ -518,7 +518,7 @@ watch(hasAccess, (ok) => {
               <CardTitle>连接测试</CardTitle>
               <FieldHelpTip v-if="!isMobile" label="连接测试说明">仅测接口连通性，不代表销售助手能力已就绪</FieldHelpTip>
             </div>
-            <CardDescription>仅测接口连通性，不代表销售助手能力已就绪</CardDescription>
+            <CardDescription class="sm:hidden">仅测接口连通性，不代表销售助手能力已就绪</CardDescription>
           </CardHeader>
           <CardContent class="space-y-4">
             <InputField

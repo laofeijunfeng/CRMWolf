@@ -74,7 +74,7 @@ const toggleWrite = (key: string, checked: boolean): void => {
       <div class="flex items-center justify-between gap-space-2">
         <span class="flex items-center gap-space-2 text-body font-semibold text-muted-foreground">
           <Ban class="size-4 text-tone-danger" aria-hidden="true" />
-          首版不允许
+          不支持的变更
         </span>
         <Badge variant="secondary" class="font-medium">受保护边界</Badge>
       </div>

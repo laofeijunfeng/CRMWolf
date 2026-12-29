@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Check, Info, Plus, X } from 'lucide-vue-next'
+import { Info, Plus, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { InputField } from '@/components/crmwolf'
 import { dashboardApi } from '@/api/dashboard'
@@ -276,19 +277,18 @@ async function handleConfirmSave(): Promise<void> {
         </div>
 
         <template v-else-if="!boardsLoading">
-          <div
+          <RadioGroup
             v-if="editableBoards.length > 0"
+            :model-value="creatingNewBoard ? '' : (selectedBoardId ?? '')"
             class="flex max-h-48 flex-col gap-space-2 overflow-y-auto"
-            role="radiogroup"
             aria-label="选择目标看板"
+            @update:model-value="selectBoard(String($event))"
           >
-            <button
+            <label
               v-for="board in editableBoards"
               :key="board.public_id"
-              type="button"
-              role="radio"
-              :aria-checked="!creatingNewBoard && selectedBoardId === board.public_id"
-              class="flex min-h-touch-target w-full items-center justify-between gap-space-2 rounded-md border px-space-3 py-space-2 text-left text-body transition-colors sm:min-h-0"
+              :for="`save-popover-board-${board.public_id}`"
+              class="flex min-h-touch-target w-full cursor-pointer items-center justify-between gap-space-2 rounded-md border px-space-3 py-space-2 text-left text-body transition-colors sm:min-h-0"
               :class="
                 !creatingNewBoard && selectedBoardId === board.public_id
                   ? 'tone-surface border-brand/30 font-medium text-tone-brand'
@@ -299,19 +299,20 @@ async function handleConfirmSave(): Promise<void> {
               :data-board-id="board.public_id"
               @click="selectBoard(board.public_id)"
             >
-              <span class="flex min-w-0 items-center gap-space-1">
-                <Check
-                  v-if="!creatingNewBoard && selectedBoardId === board.public_id"
-                  class="size-icon-xs shrink-0"
-                  aria-hidden="true"
+              <span class="flex min-w-0 items-center gap-space-2">
+                <RadioGroupItem
+                  :id="`save-popover-board-${board.public_id}`"
+                  :value="board.public_id"
+                  :aria-label="board.name"
+                  class="shrink-0"
                 />
                 <span class="truncate">{{ board.name }}</span>
               </span>
               <span class="shrink-0 text-caption tabular-nums text-muted-foreground">
                 {{ board.widget_count }} 张
               </span>
-            </button>
-          </div>
+            </label>
+          </RadioGroup>
 
           <!-- Inline "+ 新建个人看板" (Q1=A auto-expands when 0 editable boards; Q4=A single-step create & save) -->
           <div v-if="creatingNewBoard" class="flex flex-col gap-space-2">

@@ -311,7 +311,7 @@ defineExpose({
           </SelectItem>
         </SelectContent>
       </Select>
-      <InputGroup class="customer-timeline__search h-8 rounded-pill border-hairline" role="search">
+      <InputGroup class="customer-timeline__search h-control rounded-pill border-hairline" role="search">
         <InputGroupAddon align="inline-start">
           <Search class="customer-timeline__button-icon text-muted-foreground" aria-hidden="true" />
         </InputGroupAddon>

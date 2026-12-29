@@ -4,7 +4,7 @@
  * 承接：公海客户批量领取、线索批量退回公海、公海线索批量领取。
  */
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, Loader2 } from 'lucide-vue-next'
+import { Loader2 } from 'lucide-vue-next'
 import {
   Dialog,
   DialogContent,
@@ -68,14 +68,9 @@ async function handleConfirm(): Promise<void> {
 
 <template>
   <Dialog :open="open" @update:open="handleOpenChange">
-    <DialogContent size="sm" data-testid="batch-confirm-receipt-dialog">
+    <DialogContent size="md" data-testid="batch-confirm-receipt-dialog">
       <DialogHeader>
-        <div class="flex items-center justify-between gap-space-3 pr-space-6">
-          <DialogTitle>{{ batchCommand.receipt.value ? frozenTitle : title }}</DialogTitle>
-          <span class="inline-flex h-control-xs items-center whitespace-nowrap rounded-pill bg-muted px-space-2 text-caption font-medium text-muted-foreground">
-            单次上限 50 条
-          </span>
-        </div>
+        <DialogTitle>{{ batchCommand.receipt.value ? frozenTitle : title }}</DialogTitle>
       </DialogHeader>
 
       <div v-if="batchCommand.receipt.value" class="flex flex-col gap-space-3 py-space-2">
@@ -100,11 +95,6 @@ async function handleConfirm(): Promise<void> {
           <span v-if="remainingCount > 0" class="text-caption text-muted-foreground">
             等共 {{ itemNames.length }} {{ unit }}
           </span>
-        </div>
-
-        <div class="flex items-start gap-space-2 rounded-md border border-warning/25 bg-warning/10 p-space-3 text-caption leading-5 text-tone-warning" role="note">
-          <AlertTriangle class="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>按条安全执行并防重复提交：无权限、状态冲突或已被他人操作的记录绝不静默跳过，完成后展示明细。</span>
         </div>
 
         <div

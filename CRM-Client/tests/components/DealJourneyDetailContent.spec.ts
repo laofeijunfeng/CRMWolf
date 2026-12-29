@@ -485,7 +485,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(cells[1]).toContain('赢率50%方案沟通')
     expect(cells[2]).toContain('合同')
     expect(cells[3]).toContain('回款')
-    expect(cells[4]).toContain('交易链协作待办')
+    expect(cells[4]).toContain('本单协作待办')
   })
 
   it('moves opportunity actions into the footer: advance / win / lose on the left, edit far right', async () => {

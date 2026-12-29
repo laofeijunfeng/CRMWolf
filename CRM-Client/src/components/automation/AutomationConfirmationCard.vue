@@ -321,7 +321,7 @@ const handleCancel = async (): Promise<void> => {
     <div v-if="card.evidence.length > 0" class="flex flex-col gap-space-2">
       <div class="flex items-center gap-space-1 text-caption font-medium text-muted-foreground">
         <FileText class="size-3.5" aria-hidden="true" />
-        <span>依据来源（只读工具查证）</span>
+        <span>依据来源（数据查证）</span>
       </div>
       <ul class="flex flex-col gap-space-2">
         <li

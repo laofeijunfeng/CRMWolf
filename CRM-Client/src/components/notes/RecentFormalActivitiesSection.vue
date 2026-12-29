@@ -7,6 +7,7 @@
  */
 import { ref } from 'vue'
 import { ChevronDown, ChevronUp } from 'lucide-vue-next'
+import { DetailGroup } from '@/components/ui/detail-sheet'
 import type { RecentFormalActivityItem } from '@/api/collaborationNote'
 import { formatNoteRelativeTime } from './noteFormat'
 
@@ -31,17 +32,11 @@ function toggleExpanded(id: number): void {
 </script>
 
 <template>
-  <section
-    class="flex min-w-0 flex-col border-t border-hairline pt-space-4"
+  <DetailGroup
+    title="最近客户跟进"
+    :count="activities.length"
     data-testid="recent-formal-activities"
   >
-    <header class="mb-space-2 flex items-center justify-between gap-space-2">
-      <h3 class="m-0 inline-flex items-center gap-space-2 text-body font-semibold text-foreground">
-        最近正式客户跟进（对照只读）
-        <span class="font-medium text-muted-foreground tabular-nums">{{ activities.length }}</span>
-      </h3>
-    </header>
-
     <div v-if="loading && activities.length === 0" class="py-space-2 text-caption text-muted-foreground">
       正在加载最近正式客户跟进…
     </div>
@@ -57,7 +52,7 @@ function toggleExpanded(id: number): void {
       >
         <button
           type="button"
-          class="flex w-full flex-col gap-space-1 rounded-sm px-space-1 py-space-2 text-left transition-colors hover:bg-wash-hover focus-visible:bg-wash-hover focus-visible:outline-none"
+          class="flex w-full flex-col gap-space-1 rounded-sm px-space-1 py-space-2 text-left transition-colors hover:bg-wash-hover focus-visible:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           :aria-expanded="expandedIds[item.id] === true"
           @click="toggleExpanded(item.id)"
         >
@@ -103,10 +98,10 @@ function toggleExpanded(id: number): void {
             v-if="item.owner_name !== null && item.owner_name !== undefined && item.owner_name !== ''"
             class="mt-space-1 text-caption text-muted-foreground"
           >
-            跟进人：{{ item.owner_name }} · 仅只读对照
+            跟进人：{{ item.owner_name }}
           </div>
         </div>
       </li>
     </ul>
-  </section>
+  </DetailGroup>
 </template>

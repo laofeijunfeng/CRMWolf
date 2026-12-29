@@ -22,7 +22,7 @@ const composer = (mounted: VueWrapper): DOMWrapper<HTMLTextAreaElement> => mount
 const quickChips = (mounted: VueWrapper): DOMWrapper<Element>[] => mounted.findAll('[data-assistant-quick-questions] button')
 const quickLabels = (mounted: VueWrapper): string[] => quickChips(mounted).map((chip) => chip.text())
 /** A write-type chip is the one that says it will show a confirmation card first. */
-const writeMarks = (mounted: VueWrapper): boolean[] => quickChips(mounted).map((chip) => chip.attributes('title') === '会先出确认卡')
+const writeMarks = (mounted: VueWrapper): boolean[] => quickChips(mounted).map((chip) => chip.find('.bg-brand').exists())
 const send = async (mounted: VueWrapper, text: string): Promise<void> => {
   await composer(mounted).setValue(text)
   await composer(mounted).trigger('keydown', { key: 'Enter' })

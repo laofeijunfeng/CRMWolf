@@ -420,8 +420,7 @@ const handleTransferOwner = async (): Promise<void> => {
           <Button
             v-else-if="canPublish"
             type="button"
-            size="sm"
-            class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+            class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
             :loading="activeAction === 'publish' || activeAction === 'toggle'"
             :disabled="actionBusy"
             @click="detail.status === 'paused' && !detail.has_unpublished_changes ? handleTogglePause() : handlePublish()"

@@ -219,8 +219,8 @@ function hasDisabledReason(action: ActionConfig): boolean {
 }
 
 .desktop-table-row-more-icon {
-  width: var(--icon-md);
-  height: var(--icon-md);
+  width: var(--icon-sm);
+  height: var(--icon-sm);
 }
 
 @media (pointer: coarse) {

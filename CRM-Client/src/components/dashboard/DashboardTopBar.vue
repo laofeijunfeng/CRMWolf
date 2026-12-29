@@ -164,8 +164,7 @@ defineExpose({
       <Button
         v-if="canEdit"
         type="button"
-        size="sm"
-        class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+        class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
         data-testid="dashboard-add-chart-btn"
         @click="emit('add-chart')"
       >
@@ -176,8 +175,7 @@ defineExpose({
       <Button
         v-else-if="activeDashboard !== null && activeDashboard.is_system_preset"
         type="button"
-        size="sm"
-        class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+        class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
         data-testid="dashboard-copy-preset-btn"
         @click="emit('copy-preset')"
       >

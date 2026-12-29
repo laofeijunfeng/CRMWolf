@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
 defineProps<{
   label: string
@@ -17,7 +18,14 @@ const emit = defineEmits<{
     data-assistant-context-indicator
   >
     <span class="h-space-2 w-space-2 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-    <span class="min-w-0 truncate text-caption text-foreground" :title="label">{{ label }}</span>
+    <TooltipProvider :delay-duration="250">
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <span class="min-w-0 truncate text-caption text-foreground">{{ label }}</span>
+        </TooltipTrigger>
+        <TooltipContent side="top">{{ label }}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
     <Button
       type="button"
       variant="ghost"

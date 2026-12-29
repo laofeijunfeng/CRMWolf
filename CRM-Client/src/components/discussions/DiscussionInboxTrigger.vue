@@ -5,6 +5,7 @@ import { AtSign, ChevronRight, Loader2 } from 'lucide-vue-next'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import type { DiscussionInboxItem } from '@/api/internalDiscussion'
 import { useInternalDiscussionInboxStore } from '@/stores/internalDiscussionInbox'
 import { formatDiscussionTime } from './discussionFormat'
@@ -67,31 +68,38 @@ function handleMarkAllRead(): void {
 
 <template>
   <Popover v-model:open="open">
-    <PopoverTrigger as-child>
-      <button
-        v-if="variant === 'sidebar'"
-        type="button"
-        class="relative inline-flex size-control shrink-0 items-center justify-center rounded-md border shadow-1 transition-colors"
-        :class="
-          unreadCount > 0
-            ? 'border-brand/40 bg-brand/10 text-brand hover:border-brand/60'
-            : 'border-border bg-card text-muted-foreground hover:border-brand/40 hover:text-brand'
-        "
-        aria-label="@我的讨论"
-        data-testid="sidebar-discussion-inbox-trigger"
-      >
-        <AtSign class="size-icon-sm" aria-hidden="true" />
-        <span
-          v-if="badgeLabel"
-          class="absolute -right-1.5 -top-1.5 inline-flex min-w-4 items-center justify-center rounded-pill bg-danger-indicator px-1 py-0.5 text-caption font-semibold leading-none text-destructive-foreground tabular-nums"
-          data-testid="sidebar-discussion-unread-badge"
-        >
-          {{ badgeLabel }}
-        </span>
-      </button>
+    <TooltipProvider v-if="variant === 'sidebar'" :delay-duration="200">
+      <Tooltip>
+        <TooltipTrigger as-child>
+          <PopoverTrigger as-child>
+            <button
+              type="button"
+              class="relative inline-flex size-control shrink-0 items-center justify-center rounded-md border shadow-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+              :class="
+                unreadCount > 0
+                  ? 'border-brand/40 bg-brand/10 text-brand hover:border-brand/60'
+                  : 'border-border bg-card text-muted-foreground hover:border-brand/40 hover:text-foreground'
+              "
+              aria-label="@我的讨论"
+              data-testid="sidebar-discussion-inbox-trigger"
+            >
+              <AtSign class="size-icon-sm" aria-hidden="true" />
+              <span
+                v-if="badgeLabel"
+                class="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center rounded-pill bg-danger-indicator px-1 py-0.5 text-caption font-semibold leading-none text-destructive-foreground tabular-nums"
+                data-testid="sidebar-discussion-unread-badge"
+              >
+                {{ badgeLabel }}
+              </span>
+            </button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="right">@我的讨论</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
 
+    <PopoverTrigger v-else as-child>
       <Button
-        v-else
         type="button"
         variant="ghost"
         size="icon"

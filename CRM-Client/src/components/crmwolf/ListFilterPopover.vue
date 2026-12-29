@@ -1626,7 +1626,7 @@ defineExpose({ openPopover })
 
   &.is-active {
     border-color: hsl(var(--brand));
-    background: var(--wash-active);
+    background: var(--wash-selected);
     color: hsl(var(--brand));
   }
 }

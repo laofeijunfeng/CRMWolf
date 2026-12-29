@@ -415,7 +415,7 @@ defineExpose({ expand })
 
 .timeline-quick-input__error {
   margin: 0;
-  color: hsl(var(--danger));
+  color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
   font-size: var(--font-size-caption);
   font-weight: 500;
 }

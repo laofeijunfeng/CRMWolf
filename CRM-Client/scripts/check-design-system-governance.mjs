@@ -62,8 +62,8 @@ const ALLOWED_RUNTIME_CSS_VARS = new Set([
   '--tone-indicator',
 ])
 const DEAD_TAILWIND_CLASS = /(?<![\w-])(?:(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y|top|right|bottom|left|inset|inset-x|inset-y|w|h|min-w|min-h|max-w|max-h|size)-space-(?:0\.5|1\.5|2\.5|3\.5|5|7)|shadow-xs|rounded-xs|h-control-md|w-control-sm|min-h-18|min-h-control-sm)(?![\w.-])/
-const INTERACTIVE_TAGS = new Set(['Button', 'button', 'a', 'RouterLink', 'Input', 'SelectTrigger', 'Switch'])
-const NON_INTERACTIVE_REM_TAGS = new Set(['Skeleton', 'svg', 'SidebarGroupLabel'])
+const INTERACTIVE_TAGS = new Set(['Button', 'button', 'a', 'RouterLink', 'Input', 'InputGroup', 'SelectTrigger', 'Switch', 'TabsList', 'TabsTrigger', 'SidebarMenuButton'])
+const NON_INTERACTIVE_REM_TAGS = new Set(['Skeleton', 'svg', 'SidebarGroupLabel', 'Avatar'])
 
 function collectLocalCssVars(lines) {
   const vars = new Set()
@@ -212,6 +212,10 @@ const RULES = [
     appliesTo: (filePath) => !isTestFile(filePath)
       && (filePath.startsWith(`${SRC}components/panels/`)
         || filePath.startsWith(`${SRC}components/business-journey/`)
+        || filePath.startsWith(`${SRC}components/discussions/`)
+        || filePath.startsWith(`${SRC}components/notes/`)
+        || filePath.startsWith(`${SRC}components/todo/`)
+        || filePath.startsWith(`${SRC}components/campaigns/`)
         || filePath === `${VIEWS}ApprovalCenter.vue`
         || filePath === `${VIEWS}CustomerTracking.vue`),
     test: (text, filePath) => resolveImports(filePath, text).some((target) => /^CRM-Client\/src\/components\/(?:crmwolf\/ListCard(?:\.vue)?|ui\/detail-sheet\/DetailSheetSectionCard\.vue)$/.test(target))
@@ -244,13 +248,13 @@ const RULES = [
     appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
     test: (text, _filePath, ctx) => {
       if (/(?<![\w-])!min-[hw]-0(?![\w-])/.test(text)) return true
-      if (!/(?<![\w-])(?:h-11|min-h-11|h-7|min-h-7)(?![\w-])/.test(text)) return false
-      if (NON_INTERACTIVE_REM_TAGS.has(ctx.tag) || /<(?:Skeleton|svg|SidebarGroupLabel)\b/.test(text)) return false
+      if (!/(?<![\w-])(?:h-11|min-h-11|h-8|h-7|min-h-7)(?![\w-])/.test(text)) return false
+      if (NON_INTERACTIVE_REM_TAGS.has(ctx.tag) || /<(?:Skeleton|svg|SidebarGroupLabel|Avatar)\b/.test(text)) return false
       return INTERACTIVE_TAGS.has(ctx.tag)
-        || /<(?:Button|button|a|RouterLink|Input|SelectTrigger|Switch)\b/.test(text)
+        || /<(?:Button|button|a|RouterLink|Input|InputGroup|SelectTrigger|Switch|TabsList|TabsTrigger|SidebarMenuButton)\b/.test(text)
         || /\b(?:role=["'](?:button|tab)["']|@click|size=["']icon["'])/.test(text)
     },
-    message: '禁止使用 !min-h-0 / !min-w-0 或 rem 陷阱高度（h-11/h-7/min-h-7）破坏触控热区，改用 h-touch-target / h-control-sm / size="sm"。',
+    message: '禁止使用 !min-h-0 / !min-w-0 或 rem 陷阱高度（h-11/h-8/h-7/min-h-7）破坏控件对齐与触控热区，改用 h-touch-target / h-control / h-control-sm / size="sm"。',
   },
   {
     category: 'narrow-overlay-width',
@@ -293,6 +297,33 @@ const RULES = [
     appliesTo: (filePath) => filePath.endsWith('.vue') && !isTestFile(filePath),
     test: (text, _filePath, ctx) => /<ErrorState\b[^>]*@retry\b/.test(text) || (ctx.tag === 'ErrorState' && /@retry\b/.test(text)),
     message: 'ErrorState 不支持 @retry 事件，请通过 #action 插槽传入重试 <Button>。',
+  },
+  {
+    category: 'focus-ring-suppressed',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text, _filePath, ctx) => {
+      if (!/(?<![\w-])focus-visible:outline-none(?![\w-])/.test(text)) return false
+      let tagBlock = text
+      if (ctx.lines) {
+        let start = ctx.index
+        while (start > 0 && !/<[A-Za-z]/.test(ctx.lines[start])) start -= 1
+        let end = ctx.index
+        while (end + 1 < ctx.lines.length && !/>/.test(ctx.lines[end])) end += 1
+        tagBlock = ctx.lines.slice(start, end + 1).join(' ')
+      }
+      if (/(?<![\w-])focus-visible:(?:ring-[124]|outline-[12])(?![\w-])/.test(tagBlock)) return false
+      const activeTag = ctx.tag || (/<(input|textarea|ComboboxInput)\b/i.exec(tagBlock)?.[1] ?? '')
+      if (/(?<![\w-])focus-visible:ring-0(?![\w-])/.test(text) && /^(?:input|textarea|ComboboxInput)$/i.test(activeTag)) return false
+      return true
+    },
+    message: '禁止裸写 focus-visible:outline-none 消除键盘焦点框；必须配套 focus-visible:ring-2 focus-visible:ring-ring。',
+  },
+  {
+    category: 'line-clamp-display-conflict',
+    appliesTo: (filePath) => filePath.endsWith('.vue') && !filePath.startsWith(UI) && !isTestFile(filePath),
+    test: (text) => /(?<![\w:-])(?:block|inline-block|inline|flex|inline-flex|grid|inline-grid)(?![\w-])/.test(text)
+      && /(?<![\w:-])line-clamp-\d+(?![\w-])/.test(text),
+    message: '禁止与 line-clamp-* 同行混用 block/flex/grid，否则会覆写 -webkit-box 导致多行截断静默失效。',
   },
 ]
 
@@ -377,7 +408,7 @@ function enclosingTag(lines, index) {
   return /<([A-Za-z][\w.-]*)\b(?:[^<>"']|"[^"]*"|'[^']*')*$/.exec(before)?.[1] ?? ''
 }
 
-function inspectLine(filePath, line, text, exceptions, ctx = { tag: '', localCssVars: null }) {
+function inspectLine(filePath, line, text, exceptions, ctx = { tag: '', localCssVars: null, lines: null, index: 0 }) {
   const violations = []
   for (const rule of RULES) {
     if (!ruleApplies(rule, filePath)) continue
@@ -451,7 +482,7 @@ export function inspectLines(files, options = {}) {
     const localCssVars = collectLocalCssVars(source)
     const addedLineSet = new Set(added.map(({ line }) => line))
     for (const { line, text } of added) {
-      violations.push(...inspectLine(filePath, line, text, exceptions, { tag: enclosingTag(source, line - 1), localCssVars }))
+      violations.push(...inspectLine(filePath, line, text, exceptions, { tag: enclosingTag(source, line - 1), localCssVars, lines: source, index: line - 1 }))
     }
     violations.push(...findButtonIconMargins(filePath, source.join('\n'), exceptions).filter((v) => addedLineSet.has(v.line)))
     // 文件被改动时同时检查整文件级规则（如多行桶导入 ListCard）。
@@ -466,7 +497,7 @@ export function inspectLines(files, options = {}) {
 export function inspectContent(filePath, lines, exceptions = readJson(exceptionsPath).exceptions ?? []) {
   const localCssVars = collectLocalCssVars(lines)
   return [
-    ...lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, { tag: enclosingTag(lines, index), localCssVars })),
+    ...lines.flatMap((text, index) => inspectLine(filePath, index + 1, text, exceptions, { tag: enclosingTag(lines, index), localCssVars, lines, index })),
     ...findButtonIconMargins(filePath, lines.join('\n'), exceptions),
     ...inspectFile(filePath, lines, exceptions),
   ]

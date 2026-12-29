@@ -5,6 +5,7 @@
 import { computed } from 'vue'
 import { ChevronRight, FileText, NotebookPen, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { DetailGroup } from '@/components/ui/detail-sheet'
 import type { CollaborationNoteResponse } from '@/api/collaborationNote'
 import { formatNoteRelativeTime, formatNoteStamp } from './noteFormat'
 
@@ -153,46 +154,44 @@ function handleOpen(): void {
   </section>
 
   <!-- Desktop card (Mockups 03 & 04) -->
-  <section
+  <DetailGroup
     v-else
-    class="flex min-w-0 flex-col gap-space-2 border-t border-hairline py-space-4"
+    :title="headingTitle"
+    :icon="scopeHint === 'customer' ? FileText : NotebookPen"
+    tone="brand"
     :data-testid="`collab-note-section-${scopeHint}`"
   >
-    <header class="flex min-w-0 items-center justify-between gap-space-2">
-      <div class="flex min-w-0 flex-wrap items-center gap-space-2">
-        <FileText v-if="scopeHint === 'customer'" class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <NotebookPen v-else class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <h3 class="m-0 text-body font-semibold text-foreground">{{ headingTitle }}</h3>
-        <span
-          v-if="activeInSplit"
-          class="inline-flex items-center whitespace-nowrap rounded-sm bg-brand/10 px-space-2 py-0.5 text-caption font-medium text-brand"
-          data-testid="collab-note-editing-badge"
-        >
-          {{ effectiveReadonly ? '当前正在右栏查看' : '当前正在右栏编辑' }}
-        </span>
-        <span
-          v-else-if="scopeHint === 'customer' || scopeHint === 'contract'"
-          class="inline-flex items-center whitespace-nowrap rounded-sm bg-surface-inset px-space-2 py-0.5 text-caption font-medium text-muted-foreground"
-        >
-          {{ scopePillText }}
-        </span>
-      </div>
+    <template #headerExtra>
+      <span
+        v-if="activeInSplit"
+        class="inline-flex items-center whitespace-nowrap rounded-pill bg-brand/10 px-space-2 py-0.5 text-caption font-medium text-brand"
+        data-testid="collab-note-editing-badge"
+      >
+        {{ effectiveReadonly ? '正在右栏查看' : '正在右栏编辑' }}
+      </span>
+      <span
+        v-else-if="scopeHint === 'customer' || scopeHint === 'contract'"
+        class="inline-flex items-center whitespace-nowrap rounded-pill bg-surface-inset px-space-2 py-0.5 text-caption font-medium text-muted-foreground"
+      >
+        {{ scopePillText }}
+      </span>
+    </template>
 
+    <template v-if="!activeInSplit && isAvailable && (error === null || error === '')" #action>
       <button
-        v-if="!activeInSplit && isAvailable && (error === null || error === '')"
         type="button"
-        class="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-space-1 py-0.5 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:bg-brand/10 focus-visible:outline-none"
+        class="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-space-1 py-0.5 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         data-testid="collab-note-open-btn"
         @click="handleOpen"
       >
         {{ actionLabel }}
         <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
       </button>
-    </header>
+    </template>
 
     <div
       v-if="error !== null && error !== ''"
-      class="rounded-lg border border-hairline bg-surface-inset px-space-4 py-space-3"
+      class="rounded-md bg-surface-inset px-space-3 py-space-2"
     >
       <div class="flex items-center justify-between gap-space-2">
         <span class="text-caption text-muted-foreground">{{ error }}</span>
@@ -205,17 +204,17 @@ function handleOpen(): void {
 
     <div
       v-else-if="loading && note === null"
-      class="rounded-lg border border-hairline bg-surface-inset px-space-4 py-space-3"
+      class="py-space-2 text-caption text-muted-foreground"
     >
-      <span class="text-caption text-muted-foreground">正在加载协作笔记…</span>
+      正在加载协作笔记…
     </div>
 
     <div
       v-else-if="note !== null && !note.available"
-      class="rounded-lg border border-hairline bg-surface-inset px-space-4 py-space-3"
+      class="py-space-2 text-caption text-muted-foreground"
       data-testid="collab-note-unavailable"
     >
-      <p class="m-0 text-caption text-muted-foreground">
+      <p class="m-0">
         {{ note.unavailable_reason ?? '该商机尚未关联业务旅程，关联后可使用大单协作笔记' }}
       </p>
     </div>
@@ -223,13 +222,12 @@ function handleOpen(): void {
     <button
       v-else
       type="button"
-      class="flex w-full flex-col gap-space-1 rounded-lg border px-space-4 py-space-3 text-left transition-colors focus-visible:outline-none"
-      :class="[
+      class="flex w-full flex-col gap-space-1 rounded-md px-space-3 py-space-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+      :class="
         activeInSplit
-          ? 'border-brand/40 bg-brand/10'
-          : 'border-hairline bg-surface-inset hover:border-brand/35 focus-visible:border-brand/35',
-        note === null || !note.exists ? 'border-dashed' : '',
-      ]"
+          ? 'bg-brand/10'
+          : 'bg-surface-inset hover:bg-wash-hover'
+      "
       data-testid="collab-note-card"
       @click="handleOpen"
     >
@@ -283,16 +281,16 @@ function handleOpen(): void {
         </div>
         <p class="m-0 text-caption leading-relaxed text-muted-foreground">
           <template v-if="scopeHint === 'customer'">
-            沉淀跨多笔交易通用的客户采购节奏、合规门槛与合作雷区，绝不污染客户动态与评分。
+            沉淀跨多笔交易通用的客户采购节奏、合规要求与合作要点。
           </template>
           <template v-else-if="scopeHint === 'contract'">
-            待销售或售前在对应业务旅程/商机补充大单协作笔记后，此处将实时只读同步。
+            待销售或售前在对应业务旅程或商机补充大单协作笔记后，此处同步展示。
           </template>
           <template v-else>
-            业务旅程与主商机共用同一份活文档；支持 B2B 预置模板、右栏对照编写与防覆盖保护。
+            业务旅程与主商机共用同一份协作笔记，支持套用预置模板与右栏对照编写。
           </template>
         </p>
       </template>
     </button>
-  </section>
+  </DetailGroup>
 </template>

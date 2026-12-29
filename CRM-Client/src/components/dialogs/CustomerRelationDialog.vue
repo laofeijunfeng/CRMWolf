@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import CustomerFormDialog from '@/components/dialogs/CustomerFormDialog.vue'
@@ -314,23 +315,33 @@ function handleOpenChange(open: boolean): void {
           <!-- 关系方向 -->
           <div class="grid gap-1">
             <Label class="flex h-5 items-center text-caption font-medium text-foreground">关系类型与方向</Label>
-            <div class="customer-relation-direction-grid" role="radiogroup" aria-label="关系类型与方向">
-              <button
+            <RadioGroup
+              :model-value="selectedDirection"
+              class="customer-relation-direction-grid"
+              aria-label="关系类型与方向"
+              @update:model-value="selectedDirection = $event as CustomerRelationDirection"
+            >
+              <label
                 v-for="option in CUSTOMER_RELATION_DIRECTION_OPTIONS"
                 :key="option.direction"
-                type="button"
-                role="radio"
-                :aria-checked="selectedDirection === option.direction"
+                :for="`relation-direction-${option.direction}`"
                 class="customer-relation-direction-option"
                 :class="{ 'is-selected': selectedDirection === option.direction }"
-                @click="selectedDirection = option.direction"
               >
-                <span class="customer-relation-direction-option__label">{{ option.label }}</span>
-                <span class="customer-relation-direction-option__hint">
-                  对方显示：{{ CUSTOMER_RELATION_DIRECTION_META[option.reverseDirection].label }}
+                <RadioGroupItem
+                  :id="`relation-direction-${option.direction}`"
+                  :value="option.direction"
+                  :aria-label="option.label"
+                  class="mt-0.5 shrink-0"
+                />
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <span class="customer-relation-direction-option__label">{{ option.label }}</span>
+                  <span class="customer-relation-direction-option__hint">
+                    对方显示：{{ CUSTOMER_RELATION_DIRECTION_META[option.reverseDirection].label }}
+                  </span>
                 </span>
-              </button>
-            </div>
+              </label>
+            </RadioGroup>
           </div>
 
           <!-- 选择关联客户 -->
@@ -507,9 +518,9 @@ function handleOpenChange(open: boolean): void {
 
 .customer-relation-direction-option {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: flex-start;
-  gap: 2px;
+  gap: 8px;
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid hsl(var(--border));

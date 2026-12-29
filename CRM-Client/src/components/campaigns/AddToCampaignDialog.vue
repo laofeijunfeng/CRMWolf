@@ -4,9 +4,10 @@
  * 自动锁定并高亮当前对象类型，只列匹配类型的进行中清单，支持自动去重或顺手新建并加入。
  */
 import { computed, ref, watch } from 'vue'
-import { Loader2, Plus, ShieldCheck } from 'lucide-vue-next'
+import { Loader2, Plus } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Dialog,
   DialogContent,
@@ -197,9 +198,9 @@ async function handleSubmit(): Promise<void> {
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent size="lg" v-bind="elevated ? { elevated: true } : {}" data-testid="add-to-campaign-dialog">
       <DialogHeader>
-        <DialogTitle>加入或新建专题作战清单</DialogTitle>
+        <DialogTitle>加入专题清单</DialogTitle>
         <DialogDescription>
-          每张专题清单绑定 1 种业务对象（与当前列表勾选自动匹配）
+          每张专题清单对应一种业务对象，已自动匹配当前所选类型。
         </DialogDescription>
       </DialogHeader>
 
@@ -229,7 +230,7 @@ async function handleSubmit(): Promise<void> {
         <!-- 进行中清单选择 -->
         <div class="space-y-2">
           <div class="text-control-sm font-medium text-foreground">
-            选择要加入的进行中「{{ entityLabel }}清单」（已选 {{ entityIds.length }} {{ unitLabel }}将自动去重）
+            选择要加入的进行中「{{ entityLabel }}清单」（已选 {{ entityIds.length }} {{ unitLabel }}，重复项自动去重）
           </div>
 
           <div v-if="loading" class="flex items-center justify-center gap-space-2 rounded-xl border border-hairline py-space-8 text-caption text-muted-foreground">
@@ -237,29 +238,31 @@ async function handleSubmit(): Promise<void> {
             正在加载匹配的进行中清单…
           </div>
 
-          <div v-else class="max-h-72 space-y-2 overflow-y-auto pr-space-1">
-            <button
+          <RadioGroup
+            v-else
+            :model-value="selectedOption"
+            class="max-h-72 space-y-2 overflow-y-auto pr-space-1"
+            aria-label="选择专题清单"
+            @update:model-value="selectedOption = String($event)"
+          >
+            <label
               v-for="item in manageableActiveLists"
               :key="item.public_id"
-              type="button"
-              class="flex w-full items-center gap-space-3 rounded-xl border px-space-4 py-space-3 text-left transition-colors"
+              :for="`campaign-select-${item.public_id}`"
+              class="flex w-full cursor-pointer items-center gap-space-3 rounded-xl border px-space-4 py-space-3 text-left transition-colors"
               :class="
                 selectedOption === item.public_id
                   ? 'border-brand bg-brand/5'
                   : 'border-hairline bg-card hover:border-border hover:bg-muted/30'
               "
               :data-testid="`campaign-select-option-${item.public_id}`"
-              @click="selectedOption = item.public_id"
             >
-              <span
-                class="flex size-4 shrink-0 items-center justify-center rounded-full border"
-                :class="selectedOption === item.public_id ? 'border-brand' : 'border-border'"
-              >
-                <span
-                  v-if="selectedOption === item.public_id"
-                  class="size-2 rounded-full bg-brand"
-                />
-              </span>
+              <RadioGroupItem
+                :id="`campaign-select-${item.public_id}`"
+                :value="item.public_id"
+                :aria-label="item.name"
+                class="shrink-0"
+              />
               <div class="min-w-0 flex-1">
                 <div class="truncate text-control-sm font-semibold text-foreground">
                   {{ item.name }}
@@ -274,36 +277,35 @@ async function handleSubmit(): Promise<void> {
               >
                 {{ item.scope_label }}
               </span>
-            </button>
+            </label>
 
             <!-- 顺手新建一张 -->
-            <button
-              type="button"
-              class="flex w-full items-center gap-space-3 rounded-xl border px-space-4 py-space-3 text-left transition-colors"
+            <label
+              for="campaign-select-create-new"
+              class="flex w-full cursor-pointer items-center gap-space-3 rounded-xl border px-space-4 py-space-3 text-left transition-colors"
               :class="
                 isCreateNewSelected
                   ? 'border-brand bg-brand/5'
                   : 'border-hairline bg-card hover:border-border hover:bg-muted/30'
               "
               data-testid="campaign-select-create-new"
-              @click="selectedOption = CREATE_NEW_OPTION"
             >
-              <span
-                class="flex size-4 shrink-0 items-center justify-center rounded-full border"
-                :class="isCreateNewSelected ? 'border-brand' : 'border-border'"
-              >
-                <span v-if="isCreateNewSelected" class="size-2 rounded-full bg-brand" />
-              </span>
+              <RadioGroupItem
+                id="campaign-select-create-new"
+                :value="CREATE_NEW_OPTION"
+                :aria-label="`新建一张${entityLabel}专题清单`"
+                class="shrink-0"
+              />
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-space-1 text-control-sm font-semibold text-brand">
                   <Plus class="size-3.5 shrink-0" aria-hidden="true" />
-                  新建一张{{ entityLabel }}专题清单（可选模板或自定义最多 5 个专属列）
+                  新建一张{{ entityLabel }}专题清单
                 </div>
                 <div class="mt-space-1 text-caption text-muted-foreground">
-                  支持字段类型：单选进度、短文本卡点/备注、协作负责人；不污染{{ entityLabel }}主档案
+                  可选模板或自定义最多 5 个专属列（单选进度、短文本备注、协作负责人）
                 </div>
               </div>
-            </button>
+            </label>
 
             <!-- 顺手新建内联配置表单 -->
             <div
@@ -334,21 +336,14 @@ async function handleSubmit(): Promise<void> {
                 />
               </div>
             </div>
-          </div>
+          </RadioGroup>
         </div>
 
-        <!-- 权限保护提示 -->
-        <div class="flex items-start gap-space-2 rounded-xl border border-hairline bg-muted/50 px-space-3 py-space-2 text-caption text-muted-foreground">
-          <ShieldCheck class="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
-          <span>
-            权限保护：拉进清单后，团队成员在清单里仍然只看到自己权限范围内的线索、客户或商机，绝不借清单越权看数据。
-          </span>
-        </div>
       </div>
 
       <DialogFooter class="flex flex-row items-center justify-between gap-space-3 border-t border-hairline pt-space-4">
         <span class="text-caption text-muted-foreground">
-          已选 {{ entityIds.length }} {{ unitLabel }}{{ entityLabel }} · 不修改主档案
+          已选 {{ entityIds.length }} {{ unitLabel }}{{ entityLabel }}
         </span>
         <div class="flex items-center gap-space-2">
           <Button variant="outline" type="button" @click="emit('update:open', false)">

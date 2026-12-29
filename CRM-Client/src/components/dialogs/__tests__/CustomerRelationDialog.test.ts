@@ -116,9 +116,9 @@ describe('CustomerRelationDialog', () => {
 
     expect(customerApi.searchRelationCandidates).toHaveBeenCalledWith('cust-a', { limit: 20 })
 
-    const newEntityRadio = wrapper.findAll('button[role="radio"]').find(btn => btn.text().includes('新签约主体'))
-    expect(newEntityRadio).toBeDefined()
-    if (newEntityRadio) await newEntityRadio.trigger('click')
+    const newEntityRadio = wrapper.find('button[role="radio"][aria-label="新签约主体"]')
+    expect(newEntityRadio.exists()).toBe(true)
+    await newEntityRadio.trigger('click')
 
     const searchInput = wrapper.get('#relation-customer-search')
     await searchInput.trigger('focus')
@@ -150,9 +150,9 @@ describe('CustomerRelationDialog', () => {
     const withPerm = mountDialog({}, ['customer:create'])
     await flushPromises()
 
-    const newEntityRadio = withPerm.findAll('button[role="radio"]').find(btn => btn.text().includes('新签约主体'))
-    expect(newEntityRadio).toBeDefined()
-    if (newEntityRadio) await newEntityRadio.trigger('click')
+    const newEntityRadio = withPerm.find('button[role="radio"][aria-label="新签约主体"]')
+    expect(newEntityRadio.exists()).toBe(true)
+    await newEntityRadio.trigger('click')
 
     const searchInput = withPerm.get('#relation-customer-search')
     await searchInput.trigger('focus')

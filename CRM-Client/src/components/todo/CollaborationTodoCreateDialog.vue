@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getActivePinia } from 'pinia'
-import { Search, ShieldCheck, X } from 'lucide-vue-next'
+import { Search, X } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -323,7 +323,7 @@ async function handleSubmit(): Promise<void> {
       <DialogHeader>
         <DialogTitle>{{ isEditMode ? '编辑协作待办' : '新建协作待办' }}</DialogTitle>
         <DialogDescription>
-          {{ isEditMode ? '可调整任务内容、截止时间或改派执行人；改派将向新同事发送飞书提醒。' : '挂靠到具体业务单据并指派同事，支持跨角色权限防死链与飞书个人提醒。' }}
+          {{ isEditMode ? '调整任务内容、截止时间或改派执行人；改派后将通知新同事。' : '关联具体业务单据并指派同事，创建后将通过飞书通知执行人。' }}
         </DialogDescription>
       </DialogHeader>
 
@@ -351,7 +351,7 @@ async function handleSubmit(): Promise<void> {
         <SelectField
           v-else-if="hasChainSelector"
           v-model="selectedChainIndex"
-          label="挂靠单据"
+          label="关联单据"
           :options="chainSelectOptions"
           required
         />
@@ -376,7 +376,7 @@ async function handleSubmit(): Promise<void> {
               type="button"
               variant="ghost"
               size="sm"
-              class="h-8 px-2 text-xs text-muted-foreground"
+              class="h-control-sm px-2 text-caption text-muted-foreground"
               @click="pickedEntity = null"
             >
               <X class="size-3.5" aria-hidden="true" />
@@ -450,7 +450,7 @@ async function handleSubmit(): Promise<void> {
             v-model="assigneeId"
             :entity-type="activeEntity.entityType"
             :entity-id="activeEntity.entityId"
-            placeholder="选择执行同事（按单据权限自动分组）"
+            placeholder="选择执行同事"
           />
           <div v-else class="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
             请先选择关联单据，系统将自动核对团队同事的单据查看权限
@@ -471,11 +471,6 @@ async function handleSubmit(): Promise<void> {
             :options="timeSlotOptions"
             required
           />
-        </div>
-
-        <div class="flex items-start gap-2 rounded-lg bg-muted/50 px-3 py-2 text-caption text-muted-foreground">
-          <ShieldCheck class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span>派给同事将发 1 条飞书提醒；无权查看原单据的同事仅看到脱敏摘要，完成待办不会改单据或审批状态。</span>
         </div>
 
         <p v-if="formError" class="text-xs text-tone-danger" role="alert">

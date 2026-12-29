@@ -253,8 +253,7 @@ useTopBarRegistration({
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          class="hidden md:inline-flex h-8 gap-1.5 rounded-md bg-card border-border shadow-1 text-foreground"
+          class="hidden md:inline-flex h-control gap-1.5 rounded-md bg-card border-border shadow-1 text-foreground"
           @click="router.push('/settings/procurement-methods')"
         >
           <ArrowLeft class="size-4" aria-hidden="true" />
@@ -264,8 +263,7 @@ useTopBarRegistration({
       <template v-if="canCreate && method !== null" #tableTools>
         <Button
           type="button"
-          size="sm"
-          class="h-8 gap-space-1 px-space-4 text-caption font-medium shadow-1"
+          class="h-control gap-space-1 px-space-4 text-control-sm font-medium shadow-1"
           @click="showCreate"
         >
           <Plus class="size-3.5" aria-hidden="true" />

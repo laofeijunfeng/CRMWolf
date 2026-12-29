@@ -392,17 +392,13 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
       <td
         v-if="selectable"
         class="data-table-summary-cell data-table-summary-selection-cell"
-        :class="{ '!bg-brand/5 !border-y-brand/25 first:!border-l-brand/25': isSelectionMode }"
         aria-hidden="true"
       />
       <td
         v-for="item in resolvedColumns"
         :key="item.col.key"
         class="data-table-summary-cell"
-        :class="[
-          getCellClasses(item.col, item.index),
-          isSelectionMode ? '!bg-brand/5 !border-y-brand/25 first:!border-l-brand/25 last:!border-r-brand/25' : '',
-        ]"
+        :class="getCellClasses(item.col, item.index)"
         :style="getCellStyle(item.col, item.index)"
       >
         <!-- First visible column: dataset scope badge / selected subtotal badge (4A) -->
@@ -421,7 +417,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
           <template v-else>
             <span class="summary-brand-dot" aria-hidden="true" />
             <strong class="summary-total-label">全部 {{ displayTotal }} {{ unit }}汇总</strong>
-            <span class="summary-page-hint">· 翻页不变</span>
           </template>
         </div>
 
@@ -541,13 +536,9 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
       <td
         v-if="hasDesktopRowActions"
         class="data-table-summary-cell data-table-summary-actions-cell"
-        :class="[
-          { 'has-shadow': showRightShadow },
-          isSelectionMode ? '!bg-brand/5 !border-y-brand/25 last:!border-r-brand/25' : '',
-        ]"
-      >
-        <span class="summary-actions-hint">{{ isSelectionMode ? '含汇总' : '点列切换' }}</span>
-      </td>
+        :class="{ 'has-shadow': showRightShadow }"
+        aria-hidden="true"
+      />
     </tr>
   </tfoot>
 </template>
@@ -573,6 +564,14 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
 
   &.is-refreshing {
     opacity: 0.72;
+  }
+
+  &.is-selection-mode {
+    .data-table-summary-cell, .data-table-summary-cell.fixed-left, .data-table-summary-cell.fixed-right,
+    .data-table-summary-selection-cell, .data-table-summary-actions-cell {
+      background: color-mix(in srgb, hsl(var(--brand)) 6%, hsl(var(--card)));
+      border-color: color-mix(in srgb, hsl(var(--brand)) 28%, var(--hairline));
+    }
   }
 }
 
@@ -705,10 +704,6 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
   user-select: none;
 }
 
-.summary-actions-hint {
-  font-size: var(--font-size-caption);
-  color: hsl(var(--muted-foreground));
-}
 
 .summary-metric-trigger {
   display: inline-flex;

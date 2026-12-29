@@ -325,9 +325,9 @@ async function handleSubmit(): Promise<void> {
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent size="lg" data-testid="campaign-list-form-dialog">
       <DialogHeader>
-        <DialogTitle>{{ isEdit ? '专题清单与专属列设置' : '新建专题作战清单' }}</DialogTitle>
+        <DialogTitle>{{ isEdit ? '专题清单与专属列设置' : '新建专题清单' }}</DialogTitle>
         <DialogDescription>
-          专属列仅保存在当前清单，绝不改动线索、客户或商机主档案结构（最多 5 列）。
+          专属列仅在当前清单内生效，最多配置 5 列。
         </DialogDescription>
       </DialogHeader>
 

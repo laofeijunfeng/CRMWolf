@@ -4,9 +4,7 @@ import { getActivePinia } from 'pinia'
 import {
   AlertTriangle,
   CalendarClock,
-  Check,
   CheckSquare,
-  Info,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -14,6 +12,7 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { DetailGroup } from '@/components/ui/detail-sheet'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -59,7 +58,6 @@ interface Props {
   journeyChainId?: string | number | null
   chainEntities?: readonly TodoEntityOption[]
   title?: string
-  showGuardrailNote?: boolean
   readonly?: boolean | undefined
 }
 
@@ -68,7 +66,6 @@ const props = withDefaults(defineProps<Props>(), {
   journeyChainId: null,
   chainEntities: () => [],
   title: '',
-  showGuardrailNote: false,
   readonly: false,
 })
 
@@ -108,7 +105,7 @@ const isJourneyChainMode = computed(
 
 const resolvedTitle = computed(() => {
   if (props.title) return props.title
-  return isJourneyChainMode.value ? '交易链协作待办' : '协作待办'
+  return isJourneyChainMode.value ? '本单协作待办' : '协作待办'
 })
 
 const availableChainOptions = computed<TodoEntityOption[]>(() => {
@@ -377,23 +374,15 @@ defineExpose({
         class="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0"
         :data-testid="`entity-todo-row-${item.public_id}`"
       >
-        <button
-          type="button"
-          class="-ml-1.5 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
-          :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
-          :data-testid="`entity-todo-check-${item.public_id}`"
-          @click="handleCompleteTask(item)"
-        >
-          <span
-            class="flex size-5 items-center justify-center rounded-full border transition-colors"
-            :class="item.status === 'COMPLETED'
-              ? 'border-tone-success bg-tone-success text-primary-foreground'
-              : 'border-border bg-background hover:border-foreground'"
-          >
-            <Check v-if="item.status === 'COMPLETED'" class="size-3.5" aria-hidden="true" />
-          </span>
-        </button>
+        <div class="-ml-1.5 flex h-touch-target min-w-touch-target shrink-0 items-center justify-center">
+          <Checkbox
+            :checked="item.status === 'COMPLETED'"
+            :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
+            :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
+            :data-testid="`entity-todo-check-${item.public_id}`"
+            @update:checked="handleCompleteTask(item)"
+          />
+        </div>
 
         <div class="min-w-0 flex-1 pt-2">
           <div class="flex flex-wrap items-center gap-1.5">
@@ -466,7 +455,7 @@ defineExpose({
         type="button"
         variant="ghost"
         size="sm"
-        class="h-8 gap-1 px-2 text-xs text-brand hover:bg-brand/10 hover:text-brand"
+        class="h-control-sm gap-1 px-2 text-caption text-brand hover:bg-brand/10 hover:text-brand"
         data-testid="entity-todo-inline-toggle"
         @click="toggleInlineCreate"
       >
@@ -497,8 +486,8 @@ defineExpose({
             v-if="isJourneyChainMode && availableChainOptions.length > 1"
             v-model="inlineChainIndex"
           >
-            <SelectTrigger class="h-8 w-auto min-w-36 max-w-52 bg-muted/60 px-2.5 text-xs">
-              <SelectValue placeholder="选择挂靠单据" />
+            <SelectTrigger class="h-control-sm w-auto min-w-36 max-w-52 bg-muted/60 px-2.5 text-caption">
+              <SelectValue placeholder="选择关联单据" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem
@@ -506,7 +495,7 @@ defineExpose({
                 :key="`${opt.entityType}:${opt.entityId}`"
                 :value="String(idx)"
               >
-                挂靠：{{ opt.typeLabel }} {{ opt.label }}
+                {{ opt.typeLabel }} · {{ opt.label }}
               </SelectItem>
             </SelectContent>
           </Select>
@@ -527,7 +516,7 @@ defineExpose({
                 type="button"
                 variant="outline"
                 size="sm"
-                class="h-8 gap-1.5 px-2.5 text-xs font-normal tabular-nums"
+                class="h-control-sm gap-1.5 px-2.5 text-caption font-normal tabular-nums"
                 data-testid="entity-todo-inline-due-trigger"
               >
                 <CalendarClock class="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -540,7 +529,7 @@ defineExpose({
                 <DatePicker v-model="inlineDueDate" placeholder="选择日期" />
                 <div class="text-xs font-medium text-foreground">截止时刻</div>
                 <Select v-model="inlineDueTimeSlot">
-                  <SelectTrigger class="h-8 text-xs">
+                  <SelectTrigger class="h-control-sm text-caption">
                     <SelectValue placeholder="选择时刻" />
                   </SelectTrigger>
                   <SelectContent>
@@ -553,7 +542,7 @@ defineExpose({
                     </SelectItem>
                   </SelectContent>
                 </Select>
-                <Button type="button" size="sm" class="h-8 text-xs" @click="inlineDatePopoverOpen = false">
+                <Button type="button" size="sm" class="h-control-sm text-caption" @click="inlineDatePopoverOpen = false">
                   确定
                 </Button>
               </div>
@@ -564,7 +553,7 @@ defineExpose({
         <Button
           type="button"
           size="sm"
-          class="h-8 rounded-full px-4 text-xs"
+          class="h-control-sm rounded-full px-4 text-caption"
           :disabled="inlineSubmitting || !inlineTitle.trim()"
           data-testid="entity-todo-inline-save"
           @click="submitInlineCreate"
@@ -581,9 +570,9 @@ defineExpose({
 
     <div
       v-else-if="visibleItems.length === 0"
-      class="rounded-lg border border-dashed border-border/80 px-3 py-4 text-center text-xs text-muted-foreground"
+      class="py-space-3 text-caption text-muted-foreground"
     >
-      暂无协作待办{{ readonly ? '' : '，点击右上角「+ 新建待办」即可原地创建并指派同事' }}
+      暂无协作待办{{ readonly ? '' : '，点击右上角「+ 新建待办」即可创建并指派同事' }}
     </div>
 
     <ul v-else class="divide-y divide-border/60">
@@ -593,21 +582,14 @@ defineExpose({
         class="group flex items-start gap-2.5 py-2.5 first:pt-1"
         :data-testid="`entity-todo-row-${item.public_id}`"
       >
-        <button
-          type="button"
-          class="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          :class="item.status === 'COMPLETED'
-            ? 'border-tone-success bg-tone-success text-primary-foreground'
-            : item.can_operate === false
-              ? 'cursor-not-allowed border-border/60 bg-muted/40'
-              : 'border-border bg-background hover:border-foreground'"
+        <Checkbox
+          :checked="item.status === 'COMPLETED'"
           :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
           :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
           :data-testid="`entity-todo-check-${item.public_id}`"
-          @click="handleCompleteTask(item)"
-        >
-          <Check v-if="item.status === 'COMPLETED'" class="size-3" aria-hidden="true" />
-        </button>
+          class="mt-0.5 shrink-0"
+          @update:checked="handleCompleteTask(item)"
+        />
 
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-1.5">
@@ -653,8 +635,8 @@ defineExpose({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              class="h-8 w-8 p-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              size="icon-sm"
+              class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
               aria-label="待办更多操作"
             >
               <MoreHorizontal class="size-4" aria-hidden="true" />
@@ -682,15 +664,6 @@ defineExpose({
       >
         {{ showCompleted ? '隐藏已收口待办' : `展开已收口待办（${closedItems.length}）` }}
       </button>
-    </div>
-
-    <div
-      v-if="showGuardrailNote"
-      class="mt-3 flex items-center gap-2 rounded-lg bg-muted/60 px-3 py-2 text-caption text-muted-foreground"
-      data-testid="journey-todo-guardrail-note"
-    >
-      <Info class="size-3.5 shrink-0" aria-hidden="true" />
-      <span>协作待办按权限防死链、勾选完成不绕过审批改状态、不写入正式客户跟进记录。</span>
     </div>
 
     <CollaborationTodoCreateDialog

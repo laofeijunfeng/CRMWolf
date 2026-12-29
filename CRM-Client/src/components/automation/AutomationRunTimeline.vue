@@ -139,7 +139,7 @@ const stepConclusionOf = (step: AutomationRunStep): string => {
               :key="idx"
               class="inline-flex items-center rounded-md bg-muted px-space-2 py-space-1 text-caption font-medium text-muted-foreground"
             >
-              {{ tc.tool || '只读工具' }} · {{ tc.ok === false ? (tc.error_message || '失败') : '成功' }}
+              {{ tc.tool || '数据查询' }} · {{ tc.ok === false ? (tc.error_message || '失败') : '成功' }}
             </span>
           </div>
         </li>

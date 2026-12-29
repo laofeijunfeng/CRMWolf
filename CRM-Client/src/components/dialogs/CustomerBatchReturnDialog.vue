@@ -4,7 +4,7 @@
  * 统一选择 1 个必填退回原因 + 选填详细说明；提交后展示逐条执行回执。
  */
 import { computed, reactive, watch } from 'vue'
-import { AlertTriangle, Loader2 } from 'lucide-vue-next'
+import { Loader2 } from 'lucide-vue-next'
 import {
   Dialog,
   DialogContent,
@@ -98,12 +98,7 @@ async function handleSubmit(): Promise<void> {
   <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent size="md" data-testid="customer-batch-return-dialog">
       <DialogHeader>
-        <div class="flex items-center justify-between gap-space-3 pr-space-6">
-          <DialogTitle>批量退回 {{ batchCommand.receipt.value?.total_count ?? customers.length }} 家客户至公海</DialogTitle>
-          <span class="inline-flex h-control-xs items-center whitespace-nowrap rounded-pill bg-muted px-space-2 text-caption font-medium text-muted-foreground">
-            单次上限 50 条
-          </span>
-        </div>
+        <DialogTitle>批量退回 {{ batchCommand.receipt.value?.total_count ?? customers.length }} 家客户至公海</DialogTitle>
       </DialogHeader>
 
       <div v-if="batchCommand.receipt.value" class="flex flex-col gap-space-4 py-space-2">
@@ -136,11 +131,6 @@ async function handleSubmit(): Promise<void> {
           :disabled="batchCommand.submitting.value"
           data-testid="batch-return-detail-input"
         />
-
-        <div class="flex items-start gap-space-2 rounded-md border border-warning/25 bg-warning/10 p-space-3 text-caption leading-5 text-tone-warning" role="note">
-          <AlertTriangle class="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
-          <span>按条安全执行并防重复提交：无权限或版本冲突记录将逐条说明，不影响其余合法客户退回。</span>
-        </div>
 
         <div
           v-if="batchCommand.submitError.value"
