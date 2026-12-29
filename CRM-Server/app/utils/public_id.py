@@ -22,6 +22,8 @@ CAMPAIGN_LIST_PUBLIC_ID_PATTERN = re.compile(r"^cml_[0-9a-f]{32}$")
 CAMPAIGN_LIST_COLUMN_PUBLIC_ID_PATTERN = re.compile(r"^cmc_[0-9a-f]{32}$")
 CAMPAIGN_LIST_ITEM_PUBLIC_ID_PATTERN = re.compile(r"^cmi_[0-9a-f]{32}$")
 COLLABORATION_NOTE_PUBLIC_ID_PATTERN = re.compile(r"^cnt_[0-9a-f]{32}$")
+COLLABORATION_NOTE_VERSION_PUBLIC_ID_PATTERN = re.compile(r"^cnv_[0-9a-f]{32}$")
+COLLABORATION_NOTE_REFINE_JOB_PUBLIC_ID_PATTERN = re.compile(r"^cnj_[0-9a-f]{32}$")
 
 
 def generate_public_id(prefix: str) -> str:
@@ -134,3 +136,15 @@ def is_collaboration_note_public_id(value: object) -> bool:
     if not isinstance(value, str):
         return False
     return bool(COLLABORATION_NOTE_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_collaboration_note_version_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(COLLABORATION_NOTE_VERSION_PUBLIC_ID_PATTERN.fullmatch(value))
+
+
+def is_collaboration_note_refine_job_public_id(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    return bool(COLLABORATION_NOTE_REFINE_JOB_PUBLIC_ID_PATTERN.fullmatch(value))

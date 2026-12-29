@@ -489,13 +489,29 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     deploymentApi.list.mockResolvedValue([])
     followUpTaskApi.list.mockResolvedValue({ items: [], total: 0 })
     collaborationNoteApi.get.mockResolvedValue({
-      entity_type: 'CUSTOMER',
-      entity_id: CUSTOMER_PUBLIC_ID,
+      entity_type: 'DEAL_JOURNEY',
+      entity_id: JOURNEY_PUBLIC_ID,
       customer_id: CUSTOMER_PUBLIC_ID,
+      scope_type: 'CUSTOMER',
+      scope_id: CUSTOMER_PUBLIC_ID,
+      scope_label: '客户长期笔记',
       exists: false,
-      content_markdown: '',
+      title: '',
+      content: '',
       version: 0,
+      can_view: true,
       can_edit: true,
+      can_refine: true,
+      can_restore: true,
+      has_refine_context: true,
+      last_source_type: 'MANUAL',
+      last_trigger_summary: null,
+      context_summary: { activity_count: 0, journey_count: 1, discussion_count: 0 },
+      version_count: 0,
+      refine_status: 'IDLE',
+      refine_trigger_reason: null,
+      refine_error: null,
+      refine_updated_at: null,
       updated_by_id: null,
       updated_by_name: null,
       updated_at: null,
@@ -526,10 +542,10 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).toContain('CRM 升级项目')
     expect(wrapper.text()).toContain('上海测试客户')
   })
-  it('splits into 旅程概览 and 旅程动态 tabs, loads CUSTOMER long-term note, and mounts locked journey timeline', async () => {
+  it('splits into 旅程概览 and 旅程动态 tabs, loads unified long-term note via DEAL_JOURNEY view (Q1=1A), and mounts locked journey timeline', async () => {
     const wrapper = await mountDetail({ targetTab: 'overview' })
 
-    expect(collaborationNoteApi.get).toHaveBeenCalledWith({ entityType: 'CUSTOMER', entityId: CUSTOMER_PUBLIC_ID })
+    expect(collaborationNoteApi.get).toHaveBeenCalledWith({ entityType: 'DEAL_JOURNEY', entityId: JOURNEY_PUBLIC_ID })
     expect(wrapper.find('[data-testid="journey-tab-overview"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="journey-tab-timeline"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="journey-timeline-panel"]').exists()).toBe(false)

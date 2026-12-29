@@ -54,6 +54,8 @@ const participantsFact = computed(() => activityFactUnchanged('participants'))
 const summaryFact = computed(() => activityFactUnchanged('summary'))
 const nextActionFact = computed(() => activityFactUnchanged('next_action'))
 const commitmentFact = computed(() => activityFactUnchanged('customer_commitment'))
+const EMPTY_NEXT_ACTION_VALUE = '未填写（本次不自动生成跟进待办）'
+const isNextActionEmpty = computed(() => (nextActionFact.value?.value ?? '').trim() === EMPTY_NEXT_ACTION_VALUE)
 const followTimeFact = computed(() => activityFactUnchanged('next_follow_time'))
 const metaVisible = computed(() => Boolean(
   commitmentFact.value || nextActionFact.value || followTimeFact.value
@@ -130,9 +132,13 @@ const evidenceParts = computed(() => {
           v-if="nextActionFact"
           class="grid grid-cols-[72px_minmax(0,1fr)] gap-x-space-3 max-[639px]:grid-cols-[minmax(0,1fr)]"
           data-activity-prop="next_action"
+          :data-activity-next-action-empty="isNextActionEmpty ? 'true' : undefined"
         >
           <dt class="text-caption leading-[var(--line-height-body)] text-muted-foreground">下一步</dt>
-          <dd class="m-0 min-w-0 text-body text-foreground [overflow-wrap:anywhere]">{{ nextActionFact.value }}</dd>
+          <dd
+            class="m-0 min-w-0 text-body [overflow-wrap:anywhere]"
+            :class="isNextActionEmpty ? 'text-muted-foreground' : 'text-foreground'"
+          >{{ nextActionFact.value }}</dd>
         </div>
         <div
           v-if="followTimeFact"
@@ -167,7 +173,7 @@ const evidenceParts = computed(() => {
           </dt>
           <dd class="m-0 grid min-w-0 gap-space-1 text-body [overflow-wrap:anywhere]">
             <span class="text-muted-foreground line-through" :data-activity-previous-value="fact.key">{{ fact.previous_value }}</span>
-            <span class="font-medium text-foreground">{{ fact.value }}</span>
+            <span :class="fact.key === 'next_action' && fact.value.trim() === EMPTY_NEXT_ACTION_VALUE ? 'text-muted-foreground' : 'font-medium text-foreground'">{{ fact.value }}</span>
           </dd>
         </div>
       </dl>
@@ -246,6 +252,14 @@ const evidenceParts = computed(() => {
         data-agent-ui-kind-family-hint
       >如需切换为会议纪要或普通跟进，请取消后重新发送。</p>
     </section>
+
+    <p
+      v-if="isActive"
+      class="m-0 rounded-md border border-hairline bg-surface-inset px-space-3 py-space-2 text-caption leading-[var(--line-height-body)] text-muted-foreground order-10 [overflow-wrap:anywhere]"
+      data-activity-optional-next-step-hint
+    >
+      说明：下一步为选填，未填写也可直接保存；若你在原话里提到了下一步计划，仍会自动生成待办提醒。确认写入后，后台将自动提炼更新该客户的「客户长期笔记」。
+    </p>
 
     <section
       v-if="showActivityComparison"

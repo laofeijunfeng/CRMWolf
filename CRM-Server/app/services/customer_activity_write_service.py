@@ -385,13 +385,18 @@ class CustomerActivityWriteService:
                 increment_revision=False,
             )
 
+        def _before_commit(write_result: CustomerActivityWriteResult) -> None:
+            self._enqueue_collaboration_note_refine(db, activity=write_result.activity)
+            if before_commit is not None:
+                before_commit(write_result)
+
         return self._write(
             db,
             mutate=mutate,
             post_commit_trigger_type=post_commit_trigger_type,
             actor_id=actor_id,
             durable_work_policy=CustomerActivityDurableWorkPolicy.ALWAYS,
-            before_commit=before_commit,
+            before_commit=_before_commit,
         )
 
     def create_final_from_assistant2(
@@ -464,6 +469,7 @@ class CustomerActivityWriteService:
                 post_commit_job=None,
                 follow_up_projection_job=request,
             )
+            self._enqueue_collaboration_note_refine(db, activity=activity)
         if before_commit is not None:
             before_commit(result)
         return result
@@ -523,6 +529,8 @@ class CustomerActivityWriteService:
                     "effectiveness_score": finalization.effectiveness_score,
                 },
             )
+            if not is_cutover_migration:
+                self._enqueue_collaboration_note_refine(db, activity=result.activity)
 
         is_cutover_migration = (
             current.submission_source == CustomerActivitySubmissionSource.CUTOVER_MIGRATION.value
@@ -796,6 +804,29 @@ class CustomerActivityWriteService:
         except Exception:
             db.rollback()
             raise
+
+    @staticmethod
+    def _enqueue_collaboration_note_refine(db: Session, *, activity: CustomerActivity) -> None:
+        """Safely schedule debounced AI refinement for the customer's long-term note (CRM-329)."""
+        if activity.customer_id is None:
+            return
+        from app.services.collaboration_note_refine_job_service import (
+            collaboration_note_refine_job_service,
+        )
+        from app.services.customer_activity_kinds import get_activity_kind_meta
+
+        kind_label = get_activity_kind_meta(str(activity.activity_kind)).get("label", "客户跟进")
+        title_part = (str(activity.title or "")).strip()
+        if title_part and title_part != kind_label:
+            reason = f"新增{kind_label}\uff08{title_part[:40]}\uff09"
+        else:
+            reason = f"新增{kind_label}整理完成"
+        collaboration_note_refine_job_service.enqueue_auto_in_savepoint(
+            db,
+            team_id=int(activity.team_id),
+            customer_id=int(activity.customer_id),
+            trigger_reason=reason,
+        )
 
 
 

@@ -374,7 +374,7 @@ const inputPlaceholder = computed(() => {
       : '输入客户名称…'
   }
   if (waiting.value !== null) return '补充说明，或直接问别的问题…'
-  return hasAnswered.value ? '继续追问，或换个问题…' : '问任何事，或描述一次客户沟通…'
+  return hasAnswered.value ? '继续追问，或换个问题…' : '随时记跟进、发会议纪要或问客户数据（不填下一步也可直接记录）...'
 })
 
 const EXPLICIT_ACTION_LABELS: Record<TaskKind, string> = {

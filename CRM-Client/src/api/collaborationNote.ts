@@ -3,19 +3,29 @@ import request from '@/utils/request'
 import {
   CollaborationNoteConflictDetailSchema,
   CollaborationNoteResponseSchema,
+  CollaborationNoteVersionDetailResponseSchema,
+  CollaborationNoteVersionListResponseSchema,
   CustomerCollaborationOverviewResponseSchema,
   type CollaborationNoteConflictDetail,
   type CollaborationNoteEntityType,
   type CollaborationNoteResponse,
+  type CollaborationNoteVersionDetailResponse,
+  type CollaborationNoteVersionListResponse,
   type CustomerCollaborationOverviewResponse,
 } from '@/schemas/collaborationNote'
 
 export type {
   CollaborationNoteConflictDetail,
+  CollaborationNoteContextSummary,
   CollaborationNoteEntityType,
+  CollaborationNoteRefineStatus,
   CollaborationNoteResponse,
   CollaborationNoteScopeType,
+  CollaborationNoteSourceType,
   CollaborationNoteUserSummary,
+  CollaborationNoteVersionDetailResponse,
+  CollaborationNoteVersionListResponse,
+  CollaborationNoteVersionSummary,
   CustomerCollaborationOverviewResponse,
   CustomerDealNoteSummaryItem,
   RecentFormalActivityItem,
@@ -34,6 +44,33 @@ export interface SaveCollaborationNotePayload {
   title: string
   content: string
   expected_version: number
+}
+
+export interface RefineCollaborationNotePayload {
+  entity_type: CollaborationNoteEntityType
+  entity_id: string
+}
+
+export interface ListCollaborationNoteVersionsParams {
+  entityType: CollaborationNoteEntityType
+  entityId: string
+  limit?: number | undefined
+  offset?: number | undefined
+  signal?: AbortSignal | undefined
+}
+
+export interface GetCollaborationNoteVersionParams {
+  versionPublicId: string
+  entityType: CollaborationNoteEntityType
+  entityId: string
+  signal?: AbortSignal | undefined
+}
+
+export interface RestoreCollaborationNoteVersionPayload {
+  versionPublicId: string
+  entity_type: CollaborationNoteEntityType
+  entity_id: string
+  expected_version?: number | null | undefined
 }
 
 export function extractNoteConflictError(error: unknown): CollaborationNoteConflictDetail | null {
@@ -76,6 +113,62 @@ export const collaborationNoteApi = {
   save: async (payload: SaveCollaborationNotePayload): Promise<CollaborationNoteResponse> => {
     return CollaborationNoteResponseSchema.parse(
       await request.put('/v1/collaboration-notes', payload),
+    )
+  },
+
+  refine: async (payload: RefineCollaborationNotePayload): Promise<CollaborationNoteResponse> => {
+    return CollaborationNoteResponseSchema.parse(
+      await request.post('/v1/collaboration-notes/refine', payload),
+    )
+  },
+
+  listVersions: async (
+    params: ListCollaborationNoteVersionsParams,
+  ): Promise<CollaborationNoteVersionListResponse> => {
+    return CollaborationNoteVersionListResponseSchema.parse(
+      await request.get('/v1/collaboration-notes/versions', {
+        params: {
+          entity_type: params.entityType,
+          entity_id: params.entityId,
+          limit: params.limit ?? 20,
+          offset: params.offset ?? 0,
+        },
+        ...(params.signal !== undefined ? { signal: params.signal } : {}),
+      }),
+    )
+  },
+
+  getVersion: async (
+    params: GetCollaborationNoteVersionParams,
+  ): Promise<CollaborationNoteVersionDetailResponse> => {
+    return CollaborationNoteVersionDetailResponseSchema.parse(
+      await request.get(
+        `/v1/collaboration-notes/versions/${encodeURIComponent(params.versionPublicId)}`,
+        {
+          params: {
+            entity_type: params.entityType,
+            entity_id: params.entityId,
+          },
+          ...(params.signal !== undefined ? { signal: params.signal } : {}),
+        },
+      ),
+    )
+  },
+
+  restoreVersion: async (
+    payload: RestoreCollaborationNoteVersionPayload,
+  ): Promise<CollaborationNoteResponse> => {
+    return CollaborationNoteResponseSchema.parse(
+      await request.post(
+        `/v1/collaboration-notes/versions/${encodeURIComponent(payload.versionPublicId)}/restore`,
+        {
+          entity_type: payload.entity_type,
+          entity_id: payload.entity_id,
+          ...(payload.expected_version !== undefined
+            ? { expected_version: payload.expected_version }
+            : {}),
+        },
+      ),
     )
   },
 }

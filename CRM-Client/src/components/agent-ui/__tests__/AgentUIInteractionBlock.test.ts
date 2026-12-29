@@ -1753,3 +1753,58 @@ it('renders an issued 回到确认卡 as its own command, not as a question to a
   await reopen?.trigger('click')
   expect(wrapper.emitted('action')).toEqual([['reopen:ast_one']])
 })
+
+it('renders empty next_action in muted tone and shows optional next-step strip only on active activity confirmations', () => {
+  const emptyNextAction = '未填写（本次不自动生成跟进待办）'
+  const makeBlock = (state: 'ACTIVE' | 'READ_ONLY'): Extract<AgentUIBlock, { type: 'interaction' }> => InteractionBlockSchema.parse({
+    ...ACTIVITY_CARD,
+    state,
+    submit_action_id: state === 'ACTIVE' ? 'act_crm329' : null,
+    facts: [
+      { key: 'customer', label: '客户', value: '星云制造科技有限公司', group: 'write' },
+      { key: 'summary', label: '摘要', value: '信息部确认压测指标全部通过。', group: 'write' },
+      { key: 'next_action', label: '下一步', value: emptyNextAction, group: 'write' },
+      { key: 'activity_kind', label: '活动类型', value: '电话跟进', group: 'activity_kind' },
+    ],
+  })
+
+  const active = mount(AgentUIInteractionBlock, { props: { block: makeBlock('ACTIVE') } })
+  const nextActionRow = active.get('[data-activity-prop="next_action"]')
+  expect(nextActionRow.attributes('data-activity-next-action-empty')).toBe('true')
+  expect(nextActionRow.get('dd').text()).toBe(emptyNextAction)
+  expect(nextActionRow.get('dd').classes()).toContain('text-muted-foreground')
+  const hint = active.get('[data-activity-optional-next-step-hint]')
+  expect(hint.text()).toContain('下一步为选填，未填写也可直接保存')
+  expect(hint.text()).not.toContain('60 分')
+  expect(hint.text()).toContain('客户长期笔记')
+
+  // Historical READ_ONLY interaction card collapses and never displays the active-only optional next-step hint strip.
+  const historical = mount(AgentUIInteractionBlock, { props: { block: makeBlock('READ_ONLY') } })
+  expect(historical.find('[data-activity-optional-next-step-hint]').exists()).toBe(false)
+})
+
+it('allows clearing next_action to blank in an edit_confirmation form', async () => {
+  const block = InteractionBlockSchema.parse({
+    id: 'b_edit_blank_next',
+    type: 'interaction',
+    interaction_id: 'ix_edit_blank_next',
+    interaction_type: 'form',
+    business_action: 'edit_confirmation',
+    state: 'ACTIVE',
+    prompt: '修改活动内容',
+    allow_cancel: true,
+    fields: [
+      { key: 'next_action', label: '下一步', field_type: 'text', required: false, default_value: '周三发报价', min_length: 0, max_length: 500 },
+      { key: 'customer_commitment', label: '客户承诺', field_type: 'text', required: false, default_value: '下周回复', min_length: 0, max_length: 500 },
+    ],
+    submit_label: '提交',
+    submit_action_id: 'act_edit_blank',
+  })
+  const wrapper = mount(AgentUIInteractionBlock, { props: { block } })
+  const [nextActionInput] = wrapper.findAll('input')
+  await nextActionInput?.setValue('')
+  await wrapper.findAll('button').find(button => button.text() === '提交')?.trigger('click')
+
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.emitted('submit')).toEqual([['act_edit_blank', { next_action: '', customer_commitment: '下周回复' }]])
+})

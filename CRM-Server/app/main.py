@@ -258,6 +258,11 @@ async def startup_event():
     start_dashboard_snapshot_scheduler()
     from app.tasks.todo_overdue_reminder import start_todo_overdue_reminder_scheduler
     start_todo_overdue_reminder_scheduler()
+    logger.info("启动客户长期笔记 AI 提炼持久任务恢复扫描...")
+    from app.tasks.collaboration_note_refine_recovery import (
+        start_collaboration_note_refine_recovery_scheduler,
+    )
+    start_collaboration_note_refine_recovery_scheduler()
 
     logger.info("审批超时自动催办任务已停用，催办改为审批中心手动触发")
 
@@ -311,6 +316,10 @@ async def shutdown_event():
     stop_dashboard_snapshot_scheduler()
     from app.tasks.todo_overdue_reminder import stop_todo_overdue_reminder_scheduler
     stop_todo_overdue_reminder_scheduler()
+    from app.tasks.collaboration_note_refine_recovery import (
+        stop_collaboration_note_refine_recovery_scheduler,
+    )
+    stop_collaboration_note_refine_recovery_scheduler()
     from app.services.assistant.turns import stop_turn_runner
     stop_turn_runner()
     stop_customer_evidence_sync_scheduler()

@@ -424,6 +424,7 @@ class DealJourneyService:
         if journey.last_event_at is None or normalized_event_time > journey.last_event_at:
             journey.last_event_at = normalized_event_time
         self._enqueue_automation_event(db, event, metadata=metadata)
+        self._enqueue_collaboration_note_refine(db, event, journey=journey, metadata=metadata)
         return event
 
     def _upsert_event_evidence(self, db: Session, event: CustomerDealJourneyEvent) -> None:
@@ -467,6 +468,49 @@ class DealJourneyService:
             metadata=metadata,
         )
 
+    @staticmethod
+    def _enqueue_collaboration_note_refine(
+        db: Session,
+        event: CustomerDealJourneyEvent,
+        *,
+        journey: CustomerDealJourney,
+        metadata: JsonObject | None = None,
+    ) -> None:
+        key_event_types = {
+            DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED,
+            DealJourneyEventType.OPPORTUNITY_WON,
+            DealJourneyEventType.OPPORTUNITY_LOST,
+            DealJourneyEventType.CONTRACT_SIGNED,
+        }
+        event_type = str(event.event_type)
+        if event_type not in key_event_types:
+            return
+        if (
+            event_type == DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED
+            and isinstance(metadata, dict)
+            and metadata.get("is_initial_stage") is True
+        ):
+            return
+        if event_type == DealJourneyEventType.OPPORTUNITY_STAGE_CHANGED:
+            stage_name = str(metadata.get("stage_name") or "").strip() if isinstance(metadata, dict) else ""
+            reason = f"旅程「{journey.name}」推进至{stage_name}" if stage_name else f"旅程「{journey.name}」阶段推进"
+        elif event_type == DealJourneyEventType.OPPORTUNITY_WON:
+            reason = f"业务旅程赢单\uff08{journey.name}\uff09"
+        elif event_type == DealJourneyEventType.OPPORTUNITY_LOST:
+            reason = f"业务旅程输单\uff08{journey.name}\uff09"
+        else:
+            reason = f"合同签约完成\uff08{journey.name}\uff09"
+        from app.services.collaboration_note_refine_job_service import (
+            collaboration_note_refine_job_service,
+        )
+
+        collaboration_note_refine_job_service.enqueue_auto_in_savepoint(
+            db,
+            team_id=int(event.team_id),
+            customer_id=int(event.customer_id),
+            trigger_reason=reason,
+        )
+
     def record_opportunity_created(self, db: Session, opportunity, actor_id: str | None = None) -> None:
         journey = self.ensure_for_opportunity(db, opportunity, actor_id)
         self.record_event(
@@ -497,7 +541,15 @@ class DealJourneyService:
             summary=f"商机审批通过\uff1a{opportunity.opportunity_name}",
         )
 
-    def record_opportunity_stage_changed(self, db: Session, opportunity, snapshot, actor_id: str | None = None) -> None:
+    def record_opportunity_stage_changed(
+        self,
+        db: Session,
+        opportunity,
+        snapshot,
+        actor_id: str | None = None,
+        *,
+        is_initial_stage: bool = False,
+    ) -> None:
         journey = self.ensure_for_opportunity(db, opportunity, actor_id)
         self.record_event(
             db,
@@ -514,6 +566,7 @@ class DealJourneyService:
                 "stage_name": snapshot.stage_name,
                 "win_probability": snapshot.win_probability,
                 "template_code": snapshot.template_code,
+                "is_initial_stage": is_initial_stage,
             },
         )
 
@@ -658,10 +711,22 @@ class DealJourneyService:
         # contribution: context derives status from eligible events/opportunity.
         # The source writer advances its own progress; an aggregate replay must
         # neither add a revision nor manufacture a fresh closure timestamp.
+        previous_status = str(journey.status or "")
         if journey.status != status:
             journey.status = status
         if journey.closed_at != closed_at:
             journey.closed_at = closed_at
+        if previous_status != DealJourneyStatus.COMPLETED and status == DealJourneyStatus.COMPLETED:
+            from app.services.collaboration_note_refine_job_service import (
+                collaboration_note_refine_job_service,
+            )
+
+            collaboration_note_refine_job_service.enqueue_auto_in_savepoint(
+                db,
+                team_id=int(team_id),
+                customer_id=int(customer_id),
+                trigger_reason=f"业务旅程回款完成\uff08{journey.name}\uff09",
+            )
         return journey
 
     def _closing_time(self, opportunity: object) -> datetime | None:

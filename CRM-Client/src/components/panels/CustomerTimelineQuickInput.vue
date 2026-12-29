@@ -514,8 +514,8 @@ defineExpose({ expand })
             id="timeline-quick-input-next-time"
             :error="errorMessage ?? ''"
             :model-value="value ? new Date(value as string) : null"
-            label="下次跟进时间"
-            placeholder="如有下一步安排，请选择时间"
+            label="下次跟进时间（可选）"
+            placeholder="如有安排再选，可留空"
             @update:model-value="(date: Date | null) => handleChange(date ? formatLocalDate(date) : '')"
           />
         </Field>
@@ -524,9 +524,9 @@ defineExpose({ expand })
             id="timeline-quick-input-next-action"
             :error="errorMessage ?? ''"
             :model-value="String(value ?? '')"
-            label="下一步动作"
+            label="下一步动作（可选）"
             :rows="2"
-            placeholder="请输入下一步动作"
+            placeholder="可留空；填写后自动生成待办"
             control-class="resize-none"
             @update:model-value="handleChange"
           />
@@ -534,28 +534,33 @@ defineExpose({ expand })
       </FormCollapsibleSection>
 
       <div class="timeline-quick-input__footer">
-        <Select
-          v-if="!isJourneyLocked && props.journeys.length > 0"
-          :model-value="journeyId"
-          @update:model-value="journeyId = typeof $event === 'string' ? $event : AUTO_JOURNEY"
-        >
-          <SelectTrigger
-            class="timeline-quick-input__journey"
-            aria-label="关联业务旅程"
-            data-testid="timeline-quick-input-journey"
+        <div class="flex min-w-0 flex-wrap items-center gap-space-2">
+          <Select
+            v-if="!isJourneyLocked && props.journeys.length > 0"
+            :model-value="journeyId"
+            @update:model-value="journeyId = typeof $event === 'string' ? $event : AUTO_JOURNEY"
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem :value="AUTO_JOURNEY">自动关联业务旅程</SelectItem>
-            <SelectItem v-for="journey in props.journeys" :key="journey.public_id" :value="journey.public_id">
-              {{ journey.name }}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        <span v-else-if="isJourneyLocked" class="text-caption text-muted-foreground">
-          归属：{{ lockedJourneyName || '本业务旅程' }}
-        </span>
+            <SelectTrigger
+              class="timeline-quick-input__journey"
+              aria-label="关联业务旅程"
+              data-testid="timeline-quick-input-journey"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem :value="AUTO_JOURNEY">自动关联业务旅程</SelectItem>
+              <SelectItem v-for="journey in props.journeys" :key="journey.public_id" :value="journey.public_id">
+                {{ journey.name }}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          <span v-else-if="isJourneyLocked" class="text-caption text-muted-foreground">
+            归属：{{ lockedJourneyName || '本业务旅程' }}
+          </span>
+          <span class="text-caption text-muted-foreground" data-testid="timeline-quick-input-hint">
+            提交后后台自动触发更新「客户长期笔记」
+          </span>
+        </div>
 
         <div class="timeline-quick-input__actions">
           <Button

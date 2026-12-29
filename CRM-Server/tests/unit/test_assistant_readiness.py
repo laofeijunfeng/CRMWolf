@@ -8,7 +8,6 @@ from app.services.assistant.action_evidence import SourceSegment
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.quality_gate import QualityGateOutcome
 from app.services.assistant.readiness import (
-    NEXT_ACTION_QUESTION,
     TIME_GAP_MESSAGE,
     draft_gaps,
     next_action_gap,
@@ -33,7 +32,12 @@ def _draft(text: str, *, next_action: str = "", status: str = "MISSING") -> Task
 
 def _score(passed: bool, score: int = 82, question: str | None = None) -> QualityGateOutcome:
     return QualityGateOutcome(
-        passed, score, "业务信息完整" if passed else "缺乏事实", None if passed else "content", question, {"score": score}
+        passed,
+        score,
+        "业务信息完整" if passed else "缺乏事实",
+        None if passed else "content",
+        question,
+        {"score": score},
     )
 
 
@@ -45,7 +49,7 @@ def test_the_time_gap_comes_first_with_its_question_and_the_phrase_it_is_about()
 
     gaps = draft_gaps(draft, _score(False, 45, "客户明确反馈了什么？"))
 
-    assert [gap.field for gap in gaps] == ["next_follow_time", "content", "next_action"]
+    assert [gap.field for gap in gaps] == ["next_follow_time", "content"]
     assert (gaps[0].kind, gaps[0].anchor, gaps[0].question) == ("FACT", "过阵子", VAGUE_QUESTION)
     assert (gaps[1].kind, gaps[1].question) == ("QUALITY", "客户明确反馈了什么？")
     assert TIME_GAP_MESSAGE == "仍需确认当前动作的时间信息。"
@@ -57,11 +61,22 @@ def test_a_failed_score_is_a_quality_gap_and_a_passed_score_is_no_gap() -> None:
     assert quality_gap(_score(True)) is None
 
 
-def test_a_record_with_no_next_step_owes_it_unless_the_owner_said_there_is_none() -> None:
-    gap = next_action_gap(_draft("聊了聊"))
-    assert gap is not None and (gap.field, gap.kind, gap.question) == ("next_action", "FACT", NEXT_ACTION_QUESTION)
+def test_next_action_is_optional_and_never_produces_a_gap() -> None:
+    assert next_action_gap(_draft("聊了聊")) is None
     assert next_action_gap(_draft("聊了聊", next_action="发方案", status="ACCEPTED")) is None
     assert next_action_gap(_draft("聊了聊", status="EXPLICITLY_NONE")) is None
+    assert draft_gaps(_draft("客户确认方案可行，预算已纳入Q4计划"), _score(True, 82)) == ()
+
+
+def test_vague_time_still_produces_time_gap_even_without_next_action() -> None:
+    text = "过阵子再联系"
+    draft = _draft(text)
+    attach_reading_evidence(draft, reading(next_follow_time=slot("过阵子", vague=True)), source_text=text)
+
+    gaps = draft_gaps(draft, _score(True, 82))
+
+    assert len(gaps) == 1
+    assert (gaps[0].field, gaps[0].kind, gaps[0].anchor) == ("next_follow_time", "FACT", "过阵子")
 
 
 def test_a_record_that_only_record_a_customer_promise_owes_no_next_step() -> None:

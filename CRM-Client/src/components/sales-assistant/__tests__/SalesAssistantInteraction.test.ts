@@ -306,4 +306,14 @@ describe('SalesAssistant CRM-181 interactions', () => {
     expect(animated[0]?.text()).toContain('已为你整理本次沟通')
     expect(animated[0]?.text()).not.toContain('历史助手回复')
   })
+
+  it('shows updated optional-next-step idle composer placeholder while preserving waiting placeholder', async () => {
+    openConversation.mockResolvedValue(emptyView())
+    const wrapper = mount(SalesAssistantChat)
+    mounted = wrapper
+    await flushPromises()
+
+    expect(wrapper.get('textarea').attributes('placeholder'))
+      .toBe('随时记跟进、发会议纪要或问客户数据（不填下一步也可直接记录）...')
+  })
 })

@@ -169,6 +169,17 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
       created_time: null,
       updated_time: null,
       recent_activities: [],
+      last_source_type: null,
+      last_trigger_summary: null,
+      context_summary: null,
+      version_count: 0,
+      can_refine: true,
+      can_restore: true,
+      has_refine_context: false,
+      refine_status: 'IDLE',
+      refine_trigger_reason: null,
+      refine_error: null,
+      refine_updated_at: null,
     })
     vi.spyOn(internalDiscussionApi, 'listMentionCandidates').mockResolvedValue({
       entity_type: 'CUSTOMER',

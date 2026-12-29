@@ -153,7 +153,7 @@ interface Props {
   activeRecord?: JourneyActiveRecord | null
   /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
   hideFooter?: boolean
-  /** 右栏正在编辑或查看当前旅程的大单协作笔记时高亮左栏卡片 */
+  /** 右栏正在查看或微调客户长期笔记时高亮左栏卡片 */
   noteActiveInSplit?: boolean
 }
 
@@ -185,6 +185,7 @@ const emit = defineEmits<{
   'view-license': [application: LicenseApplicationResponse]
   'view-opportunity': [opportunity: Opportunity]
   'open-note': [note: CollaborationNoteResponse | null]
+  'open-note-history': [note: CollaborationNoteResponse | null]
   'create-contract': [{
     opportunityId: string
     customerId: string
@@ -282,16 +283,16 @@ async function guardClose(): Promise<boolean> {
 }
 
 async function loadDealNote(): Promise<void> {
-  const cid = props.customerId
-  if (!cid) return
+  const jid = props.journeyId
+  if (!jid) return
   const reqId = ++dealNoteRequestId
   dealNoteLoading.value = true
   dealNoteError.value = null
   customerNoteHiddenByPermission.value = false
   try {
     const resp = await collaborationNoteApi.get({
-      entityType: 'CUSTOMER',
-      entityId: cid,
+      entityType: 'DEAL_JOURNEY',
+      entityId: jid,
     })
     if (reqId !== dealNoteRequestId) return
     dealNote.value = resp
@@ -419,11 +420,13 @@ async function handleTimelineActivityDelete(activity: CustomerTimelineActivity):
 async function handleMobileFollowUpSuccess(): Promise<void> {
   followUpDialogOpen.value = false
   await loadJourneyTimeline('merge')
+  void loadDealNote()
   emit('refresh')
 }
 
 async function handleMobileDiscussionCreated(): Promise<void> {
   await loadJourneyTimeline('merge')
+  void loadDealNote()
   emit('refresh')
 }
 const winDialogOpen = ref(false)
@@ -2306,9 +2309,9 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               </EntryRow>
             </section>
 
-            <!-- 唯一客户长期笔记（与客户详情共用同一份 scope_type=CUSTOMER，无客户权时静默降级） -->
+            <!-- 唯一客户长期笔记（通过 DEAL_JOURNEY 视图按 Q1=1A 权限收敛到客户单篇长期笔记） -->
             <CollaborationNoteCard
-              v-if="customerId && !customerNoteHiddenByPermission"
+              v-if="journeyId && !customerNoteHiddenByPermission"
               :note="dealNote"
               :loading="dealNoteLoading"
               :error="dealNoteError"
@@ -2316,6 +2319,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               scope-hint="customer"
               data-testid="deal-journey-customer-note-card"
               @open="emit('open-note', dealNote)"
+              @open-history="emit('open-note-history', dealNote)"
+              @updated="syncDealNote"
               @retry="loadDealNote"
             />
             <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
@@ -2342,7 +2347,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <!-- 手机（< 768px）：沿用原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板），皮肤不变 -->
           <div v-else class="deal-journey-mobile-groups">
             <CollaborationNoteCard
-              v-if="customerId && !customerNoteHiddenByPermission"
+              v-if="journeyId && !customerNoteHiddenByPermission"
               compact-mobile
               :note="dealNote"
               :loading="dealNoteLoading"
@@ -2350,6 +2355,8 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               scope-hint="customer"
               data-testid="deal-journey-customer-note-card"
               @open="emit('open-note', dealNote)"
+              @open-history="emit('open-note-history', dealNote)"
+              @updated="syncDealNote"
               @retry="loadDealNote"
             />
             <DetailGroup v-if="!hasPrimaryOpportunity || opportunity === null" title="基本信息" mobile-card>

@@ -844,7 +844,7 @@ async def _upsert_activity_draft(
         and existing_cmd.get("fingerprint") == command_fingerprint(existing_cmd)
     )
 
-    # Mode 2: Supplement / gap-fill a DRAFTING activity task (missing customer, low score, next action, time, kind).
+    # Mode 2: Supplement / gap-fill a DRAFTING activity task (customer, score, time, kind, legacy next_action).
     if not is_ready_confirm:
         draft = load_draft(task)
         time_answer_text = (call.next_follow_time or call.source_text or "").strip()
@@ -860,7 +860,7 @@ async def _upsert_activity_draft(
             and not call.explicit_no_next_action
         ):
             from app.services.assistant.intake_flow import apply_quality_score
-            from app.services.assistant.readiness import gap_waiting, next_action_gap
+            from app.services.assistant.readiness import gap_waiting
             from app.services.assistant.temporal_evidence import TemporalContractError, temporal_waiting
             from app.services.assistant.time_reading import is_bare_time_answer, read_time_answer
 
@@ -912,7 +912,7 @@ async def _upsert_activity_draft(
                     )
                     cur_draft.score_reason = score_res.reason
                     cur_draft.score_detail = {**(score_res.detail or {})}
-                    passed = score_res.passed and next_action_gap(cur_draft) is None
+                    passed = score_res.passed
                     if passed:
                         apply_quality_score(cur_draft, score_res.score)
                     task = apply_task_update(

@@ -1,7 +1,7 @@
 """What a record still lacks before it can be confirmed.
 
-The gaps are read off typed data only: the stored time evidence, the score the gate returned and the next-step
-slot. Nothing here calls a model or reads a sentence. The tuple is in the default order the environment falls
+The gaps are read off typed data only: the stored time evidence and the score the gate returned.
+Nothing here calls a model or reads a sentence. The tuple is in the default order the environment falls
 back to when the model is not asked or its answer is not usable.
 """
 # ruff: noqa: RUF001
@@ -63,20 +63,16 @@ def quality_gap(outcome: QualityGateOutcome) -> Gap | None:
 
 
 def next_action_gap(draft: TaskDraft) -> Gap | None:
-    """A next step is owed unless written down, ruled out by the owner, or the record holds only a promise."""
+    """Next action is optional for both follow-ups and meeting minutes and never blocks confirmation."""
 
-    from app.services.assistant.temporal_evidence import commitment_only
-
-    settled = draft.next_action.status == "EXPLICITLY_NONE" or (draft.next_action.value or "").strip()
-    if settled or commitment_only(draft):
-        return None
-    return Gap("next_action", "FACT", "记录里没有下一步行动", NEXT_ACTION_QUESTION)
+    del draft
+    return None
 
 
 def draft_gaps(draft: TaskDraft, outcome: QualityGateOutcome) -> tuple[Gap, ...]:
-    """Every gap the record still has, in the default order: time, content, next step."""
+    """Every gap the record still has, in the default order: time, then content quality."""
 
-    return tuple(gap for gap in (time_gap(draft), quality_gap(outcome), next_action_gap(draft)) if gap is not None)
+    return tuple(gap for gap in (time_gap(draft), quality_gap(outcome)) if gap is not None)
 
 
 def gap_waiting(gap: Gap, question_id: str) -> TaskWaiting:

@@ -122,19 +122,42 @@ async def test_low_score_asks_quality_before_missing_next_action(db_session):
     assert (waiting.field, waiting.gate_stage) == ("content", "quality")
 
 
-async def test_next_action_gate_opens_only_after_quality_passes(db_session):
+async def test_missing_next_action_does_not_block_after_quality_passes(db_session):
     task = _make_task(db_session)
 
-    updated, message, waiting, _failed = await intake_step(
-        db_session, task, "聊得很好", NoActionStructurer(), PassGate()
+    updated, _message, waiting, failed = await intake_step(
+        db_session, task, "客户确认产品方案可行，预算进入审批阶段", NoActionStructurer(), PassGate()
     )
 
-    assert waiting is not None
-    assert (waiting.field, waiting.gate_stage) == ("next_action", "next_action")
-    assert "下一步" in message
-    # ADR 0001: a missing next action still blocks scoring and confirmation.
-    assert TaskDraft.model_validate(updated.draft_json).quality_score.status == "MISSING"
+    assert failed is False
+    assert waiting is None
+    assert updated.waiting_type is None
+    assert TaskDraft.model_validate(updated.draft_json).quality_score.value == "82"
     assert updated.authority_json.get("frozen_activity_command") is None
+
+
+async def test_meeting_without_next_action_passes_when_quality_passes(db_session):
+    class NoActionMeetingStructurer(NoActionStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return ActivityReading(kind="ONLINE_MEETING")
+
+        async def structure(self, db, *, team_id, kind, user_text):
+            return StructureDraftResult(
+                kind_confirmed="ONLINE_MEETING",
+                content="双方围绕私有化部署方案与安全合规要求完成首轮评审。",
+                customer_name="睿狐科技",
+                next_action="",
+            )
+
+    task = _make_task(db_session)
+    updated, _message, waiting, failed = await intake_step(
+        db_session, task, "和睿狐科技开了线上方案评审会", NoActionMeetingStructurer(), PassGate()
+    )
+
+    assert failed is False
+    assert waiting is None
+    assert updated.activity_kind == "ONLINE_MEETING"
+    assert TaskDraft.model_validate(updated.draft_json).quality_score.value == "82"
 
 
 async def test_passed_gate_scores_draft_without_freezing_confirmation(db_session):

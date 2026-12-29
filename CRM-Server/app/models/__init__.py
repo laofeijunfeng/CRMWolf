@@ -51,7 +51,12 @@ from app.models.campaign_list import (
 )
 from app.models.collaboration_note import (
     CollaborationNote,
+    CollaborationNoteRefineJob,
+    CollaborationNoteRefineStatus,
+    CollaborationNoteRefineTriggerMode,
     CollaborationNoteScopeType,
+    CollaborationNoteSourceType,
+    CollaborationNoteVersion,
 )
 from app.models.command_execution import CommandExecution, CommandExecutionStatus
 from app.models.contract import Contract, ContractStatus, PaymentStatus
@@ -264,7 +269,12 @@ __all__ = [
     "ChartTemplate",
     "ChartTemplateScope",
     "CollaborationNote",
+    "CollaborationNoteRefineJob",
+    "CollaborationNoteRefineStatus",
+    "CollaborationNoteRefineTriggerMode",
     "CollaborationNoteScopeType",
+    "CollaborationNoteSourceType",
+    "CollaborationNoteVersion",
     "CommandExecution",
     "CommandExecutionStatus",
     "CompanyScale",

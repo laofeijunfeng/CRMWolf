@@ -454,7 +454,7 @@ async def test_supplement_low_score_clears_old_score_and_asks_new_gap(db_session
     assert low_gate.calls[0]["content_json"] == draft.content_json
 
 
-async def test_high_gate_score_never_bypasses_missing_next_action(db_session):
+async def test_high_gate_score_passes_without_next_action(db_session):
     task = _make_task(db_session)
     structurer = FakeStructurer(
         KindDecision(kind="FOLLOW_UP"),
@@ -463,8 +463,8 @@ async def test_high_gate_score_never_bypasses_missing_next_action(db_session):
     updated, _, waiting, failed = await intake_step(
         db_session, task, "客户确认项目进度", structurer, RecordingGate(_score())
     )
-    assert not failed and waiting is not None and waiting.field == "next_action"
-    assert TaskDraft.model_validate(updated.draft_json).quality_score.status == "MISSING"
+    assert not failed and waiting is None
+    assert TaskDraft.model_validate(updated.draft_json).quality_score.value == "82"
 
 
 async def test_accepted_slots_keep_canonical_values_through_model_supplement(db_session):

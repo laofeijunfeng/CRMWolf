@@ -1,4 +1,9 @@
 import MarkdownIt from 'markdown-it'
+import type {
+  CollaborationNoteContextSummary,
+  CollaborationNoteResponse,
+  CollaborationNoteSourceType,
+} from '@/api/collaborationNote'
 
 export type NoteBlockType = 'heading' | 'paragraph' | 'bullet' | 'checklist'
 
@@ -19,10 +24,22 @@ export interface CollaborationNotePaneHeaderRef {
   headerTitle: string
   sharedScopeLabel: string
   versionStamp: string
+  sourceVersionBadge: string
+  updatedTimeStamp: string
+  canRefine: boolean
+  hasRefineContext: boolean
+  isRefining: boolean
+  showHistoryToggle: boolean
+  historyExpanded: boolean
+  isPreviewingSnapshot: boolean
+  versionCount: number
   linkedJourneyPublicId: string | null
   guardDiscard: (kind?: 'close' | 'leave') => Promise<boolean>
   handleSave: () => Promise<void>
   handleCancel: () => Promise<void>
+  handleRefine: () => Promise<void>
+  toggleHistory: () => void
+  openHistory: () => void
   handleViewJourney: () => Promise<void>
   refresh: () => Promise<void>
 }
@@ -238,6 +255,88 @@ export function formatNoteStamp(
   }
   const who = name || '团队成员'
   return rel !== '' ? `${who}更新于 ${rel}` : `${who}已保存`
+}
+
+export function formatNoteSourceLabel(
+  sourceType: CollaborationNoteSourceType | null | undefined,
+): string {
+  if (sourceType === 'AI_AUTO' || sourceType === 'AI_MANUAL') return 'AI 提炼'
+  if (sourceType === 'MANUAL') return '人工微调'
+  if (sourceType === 'RESTORE') return '版本恢复'
+  return ''
+}
+
+export function formatNoteSourceVersionBadge(
+  note: Pick<CollaborationNoteResponse, 'exists' | 'version' | 'last_source_type'> | null,
+): string {
+  if (note === null || !note.exists) return '未创建'
+  const source = formatNoteSourceLabel(note.last_source_type)
+  return source !== '' ? `${source} · v${note.version}` : `v${note.version}`
+}
+
+export function formatNoteUpdatedTimeStamp(updatedTime: string | null | undefined): string {
+  const rel = formatNoteRelativeTime(updatedTime)
+  if (rel === '') return ''
+  return rel === '刚刚' ? '刚刚更新' : `${rel}更新`
+}
+
+export function formatNoteFooterMetadata(note: CollaborationNoteResponse | null): string {
+  if (note === null || !note.exists) return ''
+  const rel = formatNoteRelativeTime(note.updated_time)
+  const source = note.last_source_type
+  const ctx = note.context_summary
+
+  if (source === 'AI_AUTO' || source === 'AI_MANUAL') {
+    const prefix = rel !== '' ? `AI 提炼于 ${rel}` : 'AI 提炼'
+    if (ctx !== null && ctx !== undefined) {
+      const parts: string[] = []
+      if (ctx.activity_count > 0) parts.push(`${ctx.activity_count} 条跟进`)
+      if (ctx.journey_count > 0) parts.push(`${ctx.journey_count} 条业务旅程`)
+      if (parts.length > 0) {
+        return `${prefix} · 融合 ${parts.join('与 ')}`
+      }
+    }
+    return prefix
+  }
+
+  if (source === 'RESTORE') {
+    const actorName = (note.updated_by?.name ?? '').trim()
+    if (actorName !== '' && rel !== '') return `${actorName}恢复自历史版本 · ${rel}`
+    return rel !== '' ? `恢复自历史版本 · ${rel}` : '恢复自历史版本'
+  }
+
+  const actorName = (note.updated_by?.name ?? '').trim()
+  if (actorName !== '') {
+    return rel !== '' ? `${actorName}微调于 ${rel}` : `${actorName}已保存`
+  }
+  return rel !== '' ? `更新于 ${rel}` : ''
+}
+
+export function formatNoteContextStrip(
+  contextSummary: CollaborationNoteContextSummary | null | undefined,
+): string {
+  if (contextSummary !== null && contextSummary !== undefined) {
+    return `综合客户档案、${contextSummary.activity_count} 条跟进、${contextSummary.journey_count} 条旅程与讨论提炼 · 已隐去合同与回款金额`
+  }
+  return '全客户唯一长期笔记 · 已隐去合同与回款金额'
+}
+
+export function formatNoteRefiningNotice(note: CollaborationNoteResponse | null): string {
+  if (note === null || !note.exists) {
+    return '正在后台首次提炼客户长期笔记，请稍候…'
+  }
+  const reason = (note.refine_trigger_reason ?? '').trim()
+  if (reason.includes('跟进') || reason.includes('纪要')) {
+    return `新跟进已保存，正在后台重新提炼客户长期笔记（当前先展示 v${note.version}）…`
+  }
+  return `正在后台重新提炼客户长期笔记（当前先展示 v${note.version}）…`
+}
+
+export function formatNoteRefineFailedNotice(note: CollaborationNoteResponse | null): string {
+  if (note !== null && note.exists) {
+    return `上次自动提炼未完成，原笔记 v${note.version} 已完整保留，不影响已保存的跟进。`
+  }
+  return '上次 AI 提炼未完成，不影响已保存的跟进。'
 }
 
 export interface NoteDiffLine {

@@ -256,6 +256,8 @@ class AssistantCoordinator:
             return await self._answer_profile(db, task, user_input, reporter)
         if waiting.field == "temporal_choice":
             return await self._answer_temporal_choice(db, task, waiting, user_input, reporter=reporter)
+        if waiting.type == AssistantWaitingType.FIELD and waiting.field == "next_action":
+            return await self._answer_legacy_next_action(db, task, waiting, user_input, reporter=reporter)
         raise InvalidTaskTransitionError("请直接发送文字补充信息，或点击当前卡片按钮。")
 
     async def _prepare_confirmation(
@@ -450,7 +452,7 @@ class AssistantCoordinator:
     ) -> AssistantTask | CoordinatorOutcome:
         from app.services.assistant.intake_flow import apply_quality_score
         from app.services.assistant.quality_gate import QualityGateOutcome
-        from app.services.assistant.readiness import gap_waiting, next_action_gap
+        from app.services.assistant.readiness import gap_waiting
 
         draft = load_draft(task)
         reporter.stage_start(stage("quality_gate"))
@@ -473,7 +475,7 @@ class AssistantCoordinator:
 
         draft.score_reason = gate_outcome.reason
         draft.score_detail = {**(gate_outcome.detail or {})}
-        passed = gate_outcome.passed and next_action_gap(draft) is None
+        passed = gate_outcome.passed
         if passed:
             apply_quality_score(draft, gate_outcome.score)
         updated = apply_task_update(
@@ -501,6 +503,92 @@ class AssistantCoordinator:
             )
             return self._waiting_outcome(result.task, waiting.prompt)
         return updated
+
+    async def _answer_legacy_next_action(
+        self,
+        db: Session,
+        task: AssistantTask,
+        waiting: TaskWaiting,
+        user_input: AssistantInput,
+        reporter: ProgressReporter | None = None,
+    ) -> CoordinatorOutcome:
+        """Backward-compatible handler for legacy in-flight next_action field waits."""
+        from app.services.assistant.action_evidence import append_source, reconcile_action_evidence
+        from app.services.assistant.contracts import DraftField
+        from app.services.assistant.intake_flow import apply_quality_score
+
+        if reporter is None:
+            reporter = NullProgressReporter()
+        if user_input.kind not in {"submit_field", "text"}:
+            raise InvalidTaskTransitionError("请直接发送文字补充信息，或点击当前卡片按钮。")
+
+        draft = load_draft(task)
+        raw_text = (user_input.text or "").strip()
+        if user_input.choice == "EXPLICITLY_NONE":
+            reason_text = raw_text or "暂无下一步计划"
+            draft.next_action = DraftField(status="EXPLICITLY_NONE", value=None)
+            draft.content_json["next_action"] = ""
+            draft.content_json["next_action_absence_reason"] = reason_text
+            draft.content_json["action_items"] = []
+            draft.content_json["next_follow_time_text"] = ""
+            draft.next_follow_time = DraftField(status="MISSING")
+            reconcile_action_evidence(draft, task.activity_kind or "FOLLOW_UP")
+            if raw_text:
+                append_source(db, task, draft, raw_text)
+        elif raw_text:
+            draft.next_action = DraftField(status="ACCEPTED", value=raw_text)
+            draft.content_json["next_action"] = raw_text
+            append_source(db, task, draft, raw_text)
+        else:
+            return self._waiting_outcome(task, waiting.prompt)
+
+        if (
+            draft.quality_score.status != "CANDIDATE"
+            and self._structurer is None
+            and self._quality_gate is None
+            and draft.score_detail.get("is_valid") is True
+            and isinstance(draft.score_detail.get("score"), int)
+        ):
+            apply_quality_score(draft, int(draft.score_detail["score"]))
+
+        updated = apply_task_update(
+            db,
+            task,
+            TaskUpdate(
+                clear_waiting=True,
+                draft=draft,
+                action_actor="USER",
+                action_name="submit_field",
+                action_input={
+                    "field": "next_action",
+                    "choice": user_input.choice,
+                    "text": raw_text[:500] if raw_text else None,
+                },
+                action_result={"accepted": True, "legacy_next_action": True},
+            ),
+        ).task
+
+        if self._structurer is not None:
+            intake_text = raw_text or (draft.source_segments[-1] if draft.source_segments else updated.goal or "")
+            step = await run_activity_intake_pipeline(
+                db,
+                updated,
+                user_text=intake_text,
+                structurer=self._structurer,
+                quality_gate=self._quality_gate,  # type: ignore[arg-type]
+                follow_up=self._follow_up,
+                reporter=reporter,
+                accept_source=False,
+            )
+            return self._from_draft_step(step)
+
+        if self._quality_gate is not None and load_draft(updated).quality_score.status != "CANDIDATE":
+            scored = await self._rescore_temporal_choice(db, updated, reporter)
+            if isinstance(scored, CoordinatorOutcome):
+                return scored
+            updated = scored
+
+        return await self._prepare_confirmation(db, updated, reporter=reporter)
 
     async def _answer_proposal_form(
         self,

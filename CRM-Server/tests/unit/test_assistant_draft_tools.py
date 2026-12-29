@@ -804,6 +804,58 @@ async def test_upsert_activity_draft_mode1_create_issues_ready_to_confirm_card(d
     assert load_waiting(task).type == "CONFIRMATION"  # type: ignore[union-attr]
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("activity_kind", ["PHONE_FOLLOW_UP", "ONLINE_MEETING"])
+async def test_upsert_activity_draft_without_next_action_issues_confirmation_directly(
+    draft_db, activity_kind: str
+) -> None:
+    class _NoNextActionStructurer(_FakeActivityStructurer):
+        async def structure(self, db, *, team_id: int, kind: str, user_text: str) -> StructureDraftResult:
+            res = await super().structure(db, team_id=team_id, kind=kind, user_text=user_text)
+            return res.model_copy(
+                update={
+                    "next_action": "",
+                    "content_json": {**res.content_json, "next_action": ""},
+                }
+            )
+
+    session, conv = draft_db
+    res = await execute_draft_tool(
+        UpsertActivityDraftCall(
+            tool="upsert_activity_draft",
+            customer_name="睿狐科技",
+            activity_kind=activity_kind,
+            source_text="和睿狐科技李总完成首轮方案沟通，客户确认技术方案符合私有化安全要求，预算正在走内部审批。",
+        ),
+        db=session,
+        team_id=1,
+        user_id=2,
+        permission_codes=ALL_PERMS,
+        conversation_id=conv.id,
+        allow_write=True,
+        structurer=_NoNextActionStructurer(kind=activity_kind),
+        quality_gate=StubQualityGate(
+            QualityGateOutcome(
+                passed=True,
+                score=84,
+                reason="沟通事实、客户反馈与推进信息清晰",
+                detail={"completeness": 84},
+                gap_field=None,
+                question=None,
+            )
+        ),
+    )
+
+    assert res.card_issued is True
+    assert res.payload["status"] == "READY_TO_CONFIRM"
+    assert res.payload["waiting_type"] == "CONFIRMATION"
+    assert res.payload["quality_score"] == "84"
+    task = session.query(AssistantTask).filter(AssistantTask.public_id == res.task_public_id).one()
+    frozen = load_authority(task).frozen_activity_command
+    assert frozen is not None
+    assert frozen["next_action"] is None
+
 @pytest.mark.asyncio
 async def test_upsert_activity_draft_mode2_supplements_drafting_task_to_ready_to_confirm(draft_db) -> None:
     session, conv = draft_db

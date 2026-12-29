@@ -344,10 +344,16 @@ const scheduleFollowUpPolling = (customerId: string, attempt = 0): void => {
   }, FOLLOW_UP_POLL_INTERVAL_MS)
 }
 
+let customerNoteRefreshTimer: number | null = null
+
 const clearFollowUpPollingTimer = (): void => {
   if (followUpPollingTimer !== null) {
     window.clearTimeout(followUpPollingTimer)
     followUpPollingTimer = null
+  }
+  if (customerNoteRefreshTimer !== null) {
+    window.clearTimeout(customerNoteRefreshTimer)
+    customerNoteRefreshTimer = null
   }
 }
 
@@ -502,20 +508,20 @@ type CustomerFocus =
   | { kind: 'reader' }
   | {
       kind: 'note'
-      entityType: 'CUSTOMER' | 'DEAL_JOURNEY'
+      entityType: 'CUSTOMER'
       entityId: string
       initialNote: CollaborationNoteResponse | null
-      journeyPublicId?: string | null
+      initialShowHistory?: boolean
     }
 const isMobile = useMobileViewport()
 const splitHostRef = ref<(SplitFocusHost & { guardClose?: () => Promise<boolean> }) | null>(null)
 const notePaneRef = ref<CollaborationNotePaneHeaderRef | null>(null)
 const noteModalOpen = ref(false)
 const noteModalTarget = ref<{
-  entityType: 'CUSTOMER' | 'DEAL_JOURNEY'
+  entityType: 'CUSTOMER'
   entityId: string
   initialNote: CollaborationNoteResponse | null
-  showViewJourney: boolean
+  initialShowHistory?: boolean
 } | null>(null)
 const customerLabel = (): string => {
   const accountName = customer.value?.account_name?.trim()
@@ -535,7 +541,7 @@ const split = useDetailSplitFocus<CustomerFocus>({
       return leafSplitShape(null, count === null ? title : `${title} · ${count}`)
     }
     if (current.kind === 'note') {
-      return leafSplitShape(null, current.entityType === 'CUSTOMER' ? '客户长期笔记' : '大单协作笔记')
+      return leafSplitShape(null, '客户长期笔记')
     }
     return leafSplitShape(null, '客户动态')
   },
@@ -606,10 +612,16 @@ const handleGuardedSplitEscape = (event: KeyboardEvent): void => {
   void handleGuardedSplitBack()
 }
 
-const handleOpenCustomerNote = async (): Promise<void> => {
+const handleOpenCustomerNote = async (options?: { showHistory?: boolean }): Promise<void> => {
   const targetId = customer.value?.public_id
   if (targetId === undefined || targetId === '') return
-  if (focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER') return
+  const showHistory = options?.showHistory === true
+  if (focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER') {
+    if (showHistory) {
+      notePaneRef.value?.openHistory()
+    }
+    return
+  }
   if (!(await confirmDropQuickInputDraft('leave'))) return
   const snapshot = customerNote.value
   if (isMobile.value || isSourceMode.value) {
@@ -617,7 +629,7 @@ const handleOpenCustomerNote = async (): Promise<void> => {
       entityType: 'CUSTOMER',
       entityId: targetId,
       initialNote: snapshot,
-      showViewJourney: false,
+      initialShowHistory: showHistory,
     }
     noteModalOpen.value = true
     return
@@ -627,14 +639,16 @@ const handleOpenCustomerNote = async (): Promise<void> => {
     entityType: 'CUSTOMER',
     entityId: targetId,
     initialNote: snapshot,
+    initialShowHistory: showHistory,
   })
+}
+
+const handleCustomerNoteUpdated = (updated: CollaborationNoteResponse): void => {
+  customerNote.value = updated
 }
 
 const handleCollaborationNoteSaved = (): void => {
   void loadCustomerNote()
-}
-const handleNoteViewJourney = (journeyPublicId: string): void => {
-  handleViewJourney(journeyPublicId)
 }
 
 const handleTabChange = async (panel: string): Promise<void> => {
@@ -1221,9 +1235,18 @@ const handleFollowUpSuccess = async (): Promise<void> => {
   followUpDialogOpen.value = false
   clearFollowUpPollingTimer()
   if (props.customerId !== null) {
-    const refreshed = await loadAllData(props.customerId)
+    const targetCustomerId = props.customerId
+    const refreshed = await loadAllData(targetCustomerId)
     warnIfCustomerDetailRefreshFailed(refreshed, '客户动态更新')
-    scheduleFollowUpPolling(props.customerId, 0)
+    scheduleFollowUpPolling(targetCustomerId, 0)
+    if (typeof window !== 'undefined') {
+      customerNoteRefreshTimer = window.setTimeout(() => {
+        customerNoteRefreshTimer = null
+        if (props.visible && props.customerId === targetCustomerId) {
+          void loadCustomerNote(customer.value?.public_id ?? targetCustomerId)
+        }
+      }, 1200)
+    }
   }
   emit('refresh')
 }
@@ -2623,7 +2646,9 @@ const focusAddLabel = computed<string>(() => {
                 :force-readonly="isSourceMode"
                 scope-hint="customer"
                 data-testid="customer-info-long-note-card"
-                @open="handleOpenCustomerNote"
+                @open="handleOpenCustomerNote()"
+                @open-history="handleOpenCustomerNote({ showHistory: true })"
+                @updated="handleCustomerNoteUpdated"
                 @retry="loadCustomerNote()"
               />
               <MobileAttributeCard
@@ -3363,12 +3388,12 @@ const focusAddLabel = computed<string>(() => {
             :entity-type="focus.entityType"
             :entity-id="focus.entityId"
             :initial-note="focus.initialNote"
+            :initial-show-history="focus.initialShowHistory === true"
             :force-readonly="isSourceMode"
             :elevated="elevated"
-            :show-view-journey-link="focus.entityType === 'DEAL_JOURNEY'"
             @saved="handleCollaborationNoteSaved"
+            @updated="handleCustomerNoteUpdated"
             @close="handleSplitBack"
-            @view-journey="handleNoteViewJourney"
           />
         </template>
 
@@ -3381,7 +3406,6 @@ const focusAddLabel = computed<string>(() => {
             v-if="focus?.kind === 'note'"
             part="actions"
             :pane="notePaneRef"
-            :show-view-journey="focus.entityType === 'DEAL_JOURNEY'"
           />
           <template v-else>
             <FieldHelpTip v-if="focusHelp" :label="focusHelp.label">{{ focusHelp.text }}</FieldHelpTip>
@@ -3523,12 +3547,12 @@ const focusAddLabel = computed<string>(() => {
     :entity-type="noteModalTarget.entityType"
     :entity-id="noteModalTarget.entityId"
     :initial-note="noteModalTarget.initialNote"
+    :initial-show-history="noteModalTarget.initialShowHistory === true"
     :force-readonly="isSourceMode"
-    :show-view-journey-link="noteModalTarget.showViewJourney"
     :elevated="true"
     @update:open="noteModalOpen = $event"
     @saved="handleCollaborationNoteSaved"
-    @view-journey="handleNoteViewJourney"
+    @updated="handleCustomerNoteUpdated"
   />
 </template>
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, get_args
 
+import pytest
+
 from app.schemas.assistant import AssistantTaskView
 from app.schemas.assistant_conversation import ConversationBoundary, ConversationMessage
 from app.services.assistant.activity_channel import (
@@ -365,11 +367,21 @@ def test_missing_meeting_action_does_not_fall_back_to_the_draft() -> None:
     envelope = project_assistant_message(message, active_waiting=False, active_boundary=False)
     interaction = next(block for block in envelope.blocks if block.type == "interaction")
     values = {fact.key: fact.value for fact in interaction.facts}
-    assert values["next_action"] == "未提供行动项"
+    assert values["next_action"] == "未填写（本次不自动生成跟进待办）"
     assert "后来讨论" not in values.values()
     assert "后来行动" not in values.values()
     assert interaction.state == "READ_ONLY"
     assert interaction.submit_action_id is None
+
+
+@pytest.mark.parametrize("activity_kind", ["PHONE_FOLLOW_UP", "WECHAT_FOLLOW_UP", "ONLINE_MEETING", "OFFLINE_MEETING"])
+def test_empty_next_action_projects_optional_copy_for_follow_ups_and_meetings(activity_kind: str) -> None:
+    waiting = _confirmation(_preview(activity_kind=activity_kind, next_action=None))
+    message = _message("m1", waiting.prompt, _task(waiting=waiting, activity_kind=activity_kind))
+    envelope = project_assistant_message(message, active_waiting=True, active_boundary=False)
+    interaction = next(block for block in envelope.blocks if block.type == "interaction")
+    values = {fact.key: fact.value for fact in interaction.facts}
+    assert values["next_action"] == "未填写（本次不自动生成跟进待办）"
 
 
 def test_only_the_latest_matching_wait_stays_active() -> None:

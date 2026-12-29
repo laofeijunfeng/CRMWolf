@@ -49,7 +49,7 @@ describe('SalesAssistantChat composer while a card is open (CRM-294)', () => {
   })
 
   it.each([
-    ['an untouched conversation', view(), '问任何事，或描述一次客户沟通…'],
+    ['an untouched conversation', view(), '随时记跟进、发会议纪要或问客户数据（不填下一步也可直接记录）...'],
     ['after an answer', view({ messages: [message('u', '本月回款率多少', null, 'user'), answer('acm_a:reply', '本月回款率 62%。')] }), '继续追问，或换个问题…'],
     ['while a card waits', (() => {
       const task = makeTask({ waiting: field({ field: 'content', prompt: '请补充沟通内容' }) })

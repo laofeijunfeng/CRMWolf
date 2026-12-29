@@ -94,11 +94,17 @@ vi.mock('@/components/crmwolf', async (importOriginal) => ({
   ...(await importOriginal<typeof CrmwolfModule>()),
   DateField: defineComponent({
     name: 'DateField',
-    props: { id: { type: String, default: '' } },
+    props: {
+      id: { type: String, default: '' },
+      label: { type: String, default: '' },
+      placeholder: { type: String, default: '' },
+    },
     emits: ['update:modelValue'],
     setup: (props, { emit }) => (): VNode => h('input', {
       id: props.id,
       type: 'date',
+      'data-label': props.label,
+      placeholder: props.placeholder,
       onChange: (event: Event) => emit('update:modelValue', new Date(`${(event.target as HTMLInputElement).value}T00:00:00`)),
     }),
   }),
@@ -236,5 +242,14 @@ describe('CustomerTimelineQuickInput (3-in-1)', () => {
       linked_entity_id: JOURNEY_ID,
     }))
     expect(wrapper.emitted('todo-created')).toHaveLength(1)
+  })
+
+  it('displays optional next-step labels, placeholders, and long-term note footer hint', () => {
+    const wrapper = mountQuickInput()
+    expect(wrapper.get('#timeline-quick-input-next-time').attributes('data-label')).toBe('下次跟进时间（可选）')
+    expect(wrapper.get('#timeline-quick-input-next-time').attributes('placeholder')).toBe('如有安排再选，可留空')
+    expect(wrapper.text()).toContain('下一步动作（可选）')
+    expect(wrapper.get('#timeline-quick-input-next-action').attributes('placeholder')).toBe('可留空；填写后自动生成待办')
+    expect(wrapper.get('[data-testid="timeline-quick-input-hint"]').text()).toBe('提交后后台自动触发更新「客户长期笔记」')
   })
 })

@@ -1875,3 +1875,76 @@ async def test_confirmation_promotes_candidate_customer_alias_to_canonical_froze
         "status": "ACCEPTED",
         "value": customer.account_name,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user_input", "expected_status", "expected_next_action"),
+    [
+        (
+            AssistantInput(kind="submit_field", text="下周三发正式报价单"),
+            "ACCEPTED",
+            "下周三发正式报价单",
+        ),
+        (
+            AssistantInput(kind="submit_field", choice="EXPLICITLY_NONE", text="暂不约定下一步"),
+            "EXPLICITLY_NONE",
+            None,
+        ),
+    ],
+)
+async def test_legacy_in_flight_next_action_wait_resolves_to_confirmation(
+    db, user_input, expected_status, expected_next_action
+):
+    from app.models.assistant import AssistantWaitingType
+    from app.services.assistant.contracts import TaskWaiting
+    from app.services.assistant.llm_contracts import ActivityReading, StructureDraftResult
+    from app.services.assistant.task_state import TaskUpdate, apply_task_update
+
+    session, _, _ = db
+    task, customer, draft = prepared(db)
+    draft.next_action = DraftField(status="MISSING")
+    draft.content_json["next_action"] = ""
+    draft.quality_score = DraftField(status="MISSING")
+    task = apply_task_update(
+        session,
+        task,
+        TaskUpdate(
+            draft=draft,
+            waiting=TaskWaiting(
+                type=AssistantWaitingType.FIELD,
+                field="next_action",
+                question_id="q_legacy_next_action",
+                prompt="下一步是谁在什么时间做什么？",
+                gate_stage="next_action",
+            ),
+            action_actor="SYSTEM",
+            action_name="ask_quality_gap",
+        ),
+    ).task
+    session.commit()
+
+    class LegacyStructurer(RecordingStructurer):
+        async def read(self, db, *, team_id, user_text, question=None):
+            return ActivityReading(kind="FOLLOW_UP", confidence=0.9)
+
+        async def structure(self, db, *, team_id, kind, user_text):
+            return StructureDraftResult(
+                kind_confirmed=kind,
+                content=draft.content.value or "客户认可方案，反馈预算正在审批中。",
+                customer_name=customer.account_name,
+                next_action=expected_next_action or "",
+            )
+
+    outcome = await AssistantCoordinator(
+        structurer=LegacyStructurer(),
+        quality_gate=RecordingGate(),
+    ).handle_task(session, task, user_input)
+
+    assert outcome.reply.waiting is not None
+    assert outcome.reply.waiting.type == AssistantWaitingType.CONFIRMATION
+    updated_draft = load_draft(outcome.task)
+    assert updated_draft.next_action.status == expected_status
+    assert updated_draft.next_action.value == expected_next_action
+    frozen = outcome.task.authority_json["frozen_activity_command"]
+    assert frozen["next_action"] == expected_next_action

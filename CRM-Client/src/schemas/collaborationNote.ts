@@ -11,6 +11,31 @@ export type CollaborationNoteEntityType = z.infer<typeof CollaborationNoteEntity
 export const CollaborationNoteScopeTypeSchema = z.enum(['CUSTOMER', 'DEAL_JOURNEY'])
 export type CollaborationNoteScopeType = z.infer<typeof CollaborationNoteScopeTypeSchema>
 
+export const CollaborationNoteSourceTypeSchema = z.enum([
+  'MANUAL',
+  'AI_AUTO',
+  'AI_MANUAL',
+  'RESTORE',
+])
+export type CollaborationNoteSourceType = z.infer<typeof CollaborationNoteSourceTypeSchema>
+
+export const CollaborationNoteRefineStatusSchema = z.enum([
+  'IDLE',
+  'PENDING',
+  'RUNNING',
+  'FAILED',
+])
+export type CollaborationNoteRefineStatus = z.infer<typeof CollaborationNoteRefineStatusSchema>
+
+export const CollaborationNoteContextSummarySchema = z.object({
+  activity_count: z.number().int().nonnegative().default(0),
+  journey_count: z.number().int().nonnegative().default(0),
+  discussion_count: z.number().int().nonnegative().default(0),
+  absorbed_legacy_deal_note_count: z.number().int().nonnegative().default(0),
+  absorbed_manual_version: z.number().int().positive().nullable().optional().default(null),
+})
+export type CollaborationNoteContextSummary = z.infer<typeof CollaborationNoteContextSummarySchema>
+
 export const CollaborationNoteUserSummarySchema = z.object({
   id: z.number().int(),
   name: z.string(),
@@ -61,6 +86,17 @@ export const CollaborationNoteResponseSchema = z.object({
   created_time: z.string().nullable().optional().default(null),
   updated_time: z.string().nullable().optional().default(null),
   recent_activities: z.array(RecentFormalActivityItemSchema).optional().default([]),
+  last_source_type: CollaborationNoteSourceTypeSchema.nullable().optional().default(null),
+  last_trigger_summary: z.string().nullable().optional().default(null),
+  context_summary: CollaborationNoteContextSummarySchema.nullable().optional().default(null),
+  version_count: z.number().int().nonnegative().optional().default(0),
+  can_refine: z.boolean().optional().default(false),
+  can_restore: z.boolean().optional().default(false),
+  has_refine_context: z.boolean().optional().default(false),
+  refine_status: CollaborationNoteRefineStatusSchema.optional().default('IDLE'),
+  refine_trigger_reason: z.string().nullable().optional().default(null),
+  refine_error: z.string().nullable().optional().default(null),
+  refine_updated_at: z.string().nullable().optional().default(null),
 })
 export type CollaborationNoteResponse = z.infer<typeof CollaborationNoteResponseSchema>
 
@@ -98,3 +134,38 @@ export const CollaborationNoteConflictDetailSchema = z.object({
   latest_note: CollaborationNoteResponseSchema,
 })
 export type CollaborationNoteConflictDetail = z.infer<typeof CollaborationNoteConflictDetailSchema>
+
+export const CollaborationNoteVersionSummarySchema = z.object({
+  public_id: z.string(),
+  version: z.number().int().positive(),
+  title: z.string(),
+  source_type: CollaborationNoteSourceTypeSchema,
+  source_label: z.string(),
+  trigger_summary: z.string().nullable().optional().default(null),
+  change_summary: z.string().nullable().optional().default(null),
+  restored_from_version: z.number().int().positive().nullable().optional().default(null),
+  actor: CollaborationNoteUserSummarySchema.nullable().optional().default(null),
+  created_time: z.string(),
+  is_current: z.boolean(),
+})
+export type CollaborationNoteVersionSummary = z.infer<typeof CollaborationNoteVersionSummarySchema>
+
+export const CollaborationNoteVersionListResponseSchema = z.object({
+  note_public_id: z.string().nullable().optional().default(null),
+  current_version: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  can_restore: z.boolean(),
+  items: z.array(CollaborationNoteVersionSummarySchema),
+})
+export type CollaborationNoteVersionListResponse = z.infer<
+  typeof CollaborationNoteVersionListResponseSchema
+>
+
+export const CollaborationNoteVersionDetailResponseSchema = CollaborationNoteVersionSummarySchema.extend({
+  content: z.string(),
+  context_summary: CollaborationNoteContextSummarySchema.nullable().optional().default(null),
+  can_restore: z.boolean(),
+})
+export type CollaborationNoteVersionDetailResponse = z.infer<
+  typeof CollaborationNoteVersionDetailResponseSchema
+>

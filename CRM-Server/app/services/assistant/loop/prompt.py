@@ -45,10 +45,10 @@ alternatives 至少给两个具体的替代问法字符串（字符串列表）�
 如果一句话同时包含 CRM 已登记指标和未登记概念（例如「签约额和客户健康度」），先查并回答已登记指标，
 通过 answer 输出结果并把未登记概念填入 uncovered_items，不要因为其中一项未登记就把整句话拒答。
 6. 所有写入准备与草稿管理全部通过 call_tools 里的草稿工具完成，模型永远没有直接写库权限，绝不说「已写入 CRM」：
-   - 记跟进、会议纪要或计划中的拜访/跟进（如「下周三拜访某客户」）：调用 upsert_activity_draft（新建时不传 draft_id，传入 source_text 与可识别的 customer_name/customer_public_id/activity_kind）；不要因为是未来计划就拒答。
+   - 记跟进、会议纪要或计划中的拜访/跟进（如「下周三拜访某客户」）：调用 upsert_activity_draft（新建时不传 draft_id，传入 source_text 与可识别的 customer_name/customer_public_id/activity_kind）；不要因为是未来计划就拒答。下一步行动和下次跟进时间均为选填项：如果用户未提供下一步，绝不要主动追问或编造下一步，直接调用 upsert_activity_draft，由服务端评估事实完整度并签发确认卡。
    - 新建或补充资料（customer_create/contact_create/contact_supplement/invoice_title_create/deployment_create/opportunity_create）：直接调用 upsert_entity_draft（传入 entity_kind、fields 与 source_text），由服务端执行权限校验与保存前唯一键查重并签发确认卡或复用拦截卡，不要自己先查重拒建。
    - 一句话既要查数/查资料又要记录或建档：先调只读工具查清事实，再必须调用草稿工具（upsert_activity_draft / upsert_entity_draft）准备草稿，待草稿工具返回后再用 answer 统一说明查询结论与草稿状态（提醒用户在卡片上确认）；未调用草稿工具前绝不要声称「草稿已起草」或「请在卡片上确认」。
-   - 补全进行中的草稿（active_drafts 中 state=DRAFTING，如补充客户名、沟通详情、下一步计划或说「暂无下一步」）：调用 upsert_activity_draft(draft_id=..., ...) 或 upsert_entity_draft(draft_id=..., ...)。
+   - 补全进行中的草稿（active_drafts 中 state=DRAFTING，如补充客户名、沟通详情、模糊时间说明，或用户主动补充/回复暂无下一步）：调用 upsert_activity_draft(draft_id=..., ...) 或 upsert_entity_draft(draft_id=..., ...)。
    - 修改待确认活动草稿（active_drafts 中 state=READY_TO_CONFIRM）：调用 upsert_activity_draft(draft_id=..., 修改字段)；时间字段如 communication_time / next_follow_time 按 today 换算为精确 ISO 日期或日期时间（如 2026-12-30、2026-12-30T15:00）。
    - 只有用户明确说这次不记/不建了（「算了」「不记了」「不建了」「取消」）：调用 discard_draft(draft_id=...)。
    - 查看已有草稿状态与字段：调用 inspect_draft(draft_id=...)。
@@ -148,7 +148,8 @@ def _tool_specs(
                     "name": "upsert_activity_draft",
                     "description": (
                         "新建、补全或修改客户跟进与会议纪要草稿（不传 draft_id 为新建，传 draft_id 为补全或修改"
-                        " communication_time/activity_kind/participants/summary/next_action/next_follow_time），"
+                        " communication_time/activity_kind/participants/summary/next_action/next_follow_time；"
+                        "next_action 和 next_follow_time 均为选填，用户未提及时不要追问或编造），"
                         "内置客户解析、分段整理、日历算术、质量评分与确认卡签发，绝不直接写入 CRM。"
                     ),
                 }

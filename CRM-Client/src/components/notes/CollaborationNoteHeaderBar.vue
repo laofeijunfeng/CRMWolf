@@ -2,19 +2,16 @@
 /**
  * CollaborationNoteHeaderBar.vue - 供 DetailSplitSheet #focus-title 与 #focus-extra 复用的右栏抬头槽内容
  */
-import { ExternalLink } from 'lucide-vue-next'
+import { History, Sparkles } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import type { CollaborationNotePaneHeaderRef } from './noteFormat'
 
 interface Props {
   part: 'title' | 'actions'
   pane: CollaborationNotePaneHeaderRef | null
-  showViewJourney?: boolean
 }
 
-withDefaults(defineProps<Props>(), {
-  showViewJourney: false,
-})
+defineProps<Props>()
 </script>
 
 <template>
@@ -27,14 +24,17 @@ withDefaults(defineProps<Props>(), {
       {{ pane.headerTitle }}
     </span>
     <span
-      v-if="pane.sharedScopeLabel !== ''"
-      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-sm px-space-2 py-0.5 text-caption font-medium"
+      class="inline-flex shrink-0 items-center whitespace-nowrap rounded-pill px-space-2 py-0.5 text-caption font-medium tabular-nums"
       :class="pane.canEdit ? 'bg-brand/10 text-brand' : 'bg-surface-inset text-muted-foreground'"
+      data-testid="note-header-version-badge"
     >
-      {{ pane.sharedScopeLabel }}
+      {{ pane.sourceVersionBadge }}
     </span>
-    <span class="min-w-0 flex-1 truncate text-caption text-muted-foreground tabular-nums">
-      {{ pane.versionStamp }}
+    <span
+      v-if="pane.updatedTimeStamp !== ''"
+      class="min-w-0 flex-1 truncate text-caption text-muted-foreground tabular-nums"
+    >
+      {{ pane.updatedTimeStamp }}
     </span>
   </div>
 
@@ -44,18 +44,36 @@ withDefaults(defineProps<Props>(), {
     data-testid="note-split-head-actions"
   >
     <Button
-      v-if="showViewJourney && pane.linkedJourneyPublicId !== null && pane.linkedJourneyPublicId !== ''"
+      v-if="pane.showHistoryToggle"
       type="button"
-      variant="ghost"
+      :variant="pane.historyExpanded ? 'secondary' : 'outline'"
       size="sm"
-      data-testid="note-view-journey-btn"
-      @click="pane.handleViewJourney()"
+      :class="pane.historyExpanded ? 'border border-brand/40 bg-brand/10 text-brand' : ''"
+      data-testid="note-history-toggle-btn"
+      @click="pane.toggleHistory()"
     >
-      <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
-      查看所属旅程
+      <History class="h-3.5 w-3.5" aria-hidden="true" />
+      历史版本
     </Button>
-    <template v-if="pane.canEdit">
+
+    <Button
+      v-if="pane.canRefine"
+      type="button"
+      variant="outline"
+      size="sm"
+      :loading="pane.isRefining"
+      :disabled="pane.isRefining || !pane.hasRefineContext"
+      v-bind="!pane.hasRefineContext ? { title: '暂无可提炼的跟进、旅程或讨论上下文' } : {}"
+      data-testid="note-refine-btn"
+      @click="pane.handleRefine()"
+    >
+      <Sparkles v-if="!pane.isRefining" class="h-3.5 w-3.5" aria-hidden="true" />
+      {{ pane.isRefining ? '提炼中…' : '重新提炼' }}
+    </Button>
+
+    <template v-if="pane.canEdit && !pane.isPreviewingSnapshot">
       <Button
+        v-if="pane.isDirty"
         type="button"
         variant="outline"
         size="sm"
@@ -74,7 +92,7 @@ withDefaults(defineProps<Props>(), {
         data-testid="note-save-btn"
         @click="pane.handleSave()"
       >
-        保存笔记
+        保存修改
       </Button>
     </template>
   </div>

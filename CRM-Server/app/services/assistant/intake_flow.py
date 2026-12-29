@@ -33,7 +33,6 @@ from app.services.assistant.readiness import (
     TIME_GAP_MESSAGE,
     draft_gaps,
     gap_waiting,
-    next_action_gap,
 )
 from app.services.assistant.segmented_structure import SINGLE_CALL_LIMIT, structure_in_segments
 from app.services.assistant.task_state import TaskUpdate, apply_task_update
@@ -578,8 +577,7 @@ async def intake_step(
         **(gate_outcome.detail or {}),
         "structuring_model_name": structured_model or None,
     }
-    # Scoring and next-action presence are independent prerequisites.
-    passed = gate_outcome.passed and next_action_gap(draft) is None
+    passed = gate_outcome.passed
     if passed:
         apply_quality_score(draft, gate_outcome.score)
     result = apply_task_update(

@@ -151,6 +151,7 @@ const focusContractRef = ref<{ askAssistant: () => void; canAskAssistant: boolea
 const notePaneRef = ref<CollaborationNotePaneHeaderRef | null>(null)
 const openedNoteSnapshot = ref<CollaborationNoteResponse | null>(null)
 const noteForceReadonly = ref(false)
+const noteInitialShowHistory = ref(false)
 const noteModalOpen = ref(false)
 const contractDialogOpen = ref(false)
 const editingContract = ref<ContractResponse | null>(null)
@@ -263,7 +264,7 @@ function createOpportunityNode(opportunity: Opportunity, journeyNodeId: string):
 function createDealNoteNode(journeyNodeId: string): DetailContextNode {
   return {
     type: 'deal-note',
-    id: props.customerId,
+    id: props.journeyId,
     label: '客户长期笔记',
     parentType: 'journey',
     parentId: journeyNodeId,
@@ -391,11 +392,21 @@ async function guardDirtyNote(kind: 'close' | 'leave' = 'close'): Promise<boolea
   return await notePaneRef.value.guardDiscard(kind)
 }
 
-async function handleOpenDealNote(snapshot: CollaborationNoteResponse | null, forceReadonly = false): Promise<void> {
-  if (isDealNoteFocused.value && noteForceReadonly.value === forceReadonly) return
+async function handleOpenDealNote(
+  snapshot: CollaborationNoteResponse | null,
+  forceReadonly = false,
+  showHistory = false,
+): Promise<void> {
+  if (isDealNoteFocused.value && noteForceReadonly.value === forceReadonly) {
+    if (showHistory) {
+      notePaneRef.value?.openHistory()
+    }
+    return
+  }
   if (!(await guardDirtyNote('leave'))) return
   openedNoteSnapshot.value = snapshot
   noteForceReadonly.value = forceReadonly
+  noteInitialShowHistory.value = showHistory
   if (!isSplitLayout.value) {
     noteModalOpen.value = true
     return
@@ -412,6 +423,11 @@ function handleNoteSaved(saved: CollaborationNoteResponse): void {
   openedNoteSnapshot.value = saved
   journeyContentRef.value?.syncDealNote?.(saved)
   emit('note-saved', saved)
+}
+
+function handleNoteUpdated(updated: CollaborationNoteResponse): void {
+  openedNoteSnapshot.value = updated
+  journeyContentRef.value?.syncDealNote?.(updated)
 }
 
 async function handleNotePaneClose(): Promise<void> {
@@ -784,7 +800,8 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         @view-invoice="handleViewInvoice"
         @view-license="handleViewLicense"
         @view-opportunity="handleViewOpportunity"
-        @open-note="handleOpenDealNote($event, false)"
+        @open-note="handleOpenDealNote($event, false, false)"
+        @open-note-history="handleOpenDealNote($event, false, true)"
       />
     </div>
     </template>
@@ -802,13 +819,15 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     <CollaborationNoteSplitPane
       v-if="isDealNoteFocused"
       ref="notePaneRef"
-      :key="`customer-note-${customerId}-${noteForceReadonly ? 'ro' : 'rw'}`"
-      entity-type="CUSTOMER"
-      :entity-id="customerId"
+      :key="`journey-note-${journeyId}-${noteForceReadonly ? 'ro' : 'rw'}`"
+      entity-type="DEAL_JOURNEY"
+      :entity-id="journeyId"
       :initial-note="openedNoteSnapshot"
+      :initial-show-history="noteInitialShowHistory"
       :force-readonly="noteForceReadonly"
       :elevated="elevated"
       @saved="handleNoteSaved"
+      @updated="handleNoteUpdated"
       @close="handleNotePaneClose"
     />
 
@@ -920,12 +939,14 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
 
   <CollaborationNoteModal
     :open="noteModalOpen"
-    entity-type="CUSTOMER"
-    :entity-id="customerId"
+    entity-type="DEAL_JOURNEY"
+    :entity-id="journeyId"
     :initial-note="openedNoteSnapshot"
+    :initial-show-history="noteInitialShowHistory"
     :force-readonly="noteForceReadonly"
     :elevated="true"
     @update:open="noteModalOpen = $event"
     @saved="handleNoteSaved"
+    @updated="handleNoteUpdated"
   />
 </template>

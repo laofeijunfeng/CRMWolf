@@ -176,8 +176,8 @@ function handleOpenChange(open: boolean): void {
 
 <template>
   <Dialog :open="props.open" @update:open="handleOpenChange">
-    <DialogContent v-bind="elevated ? { elevated: true } : {}" class="follow-up-form-dialog">
-      <DialogHeader>
+    <DialogContent v-bind="elevated ? { elevated: true } : {}" class="follow-up-form-dialog flex flex-col">
+      <DialogHeader class="shrink-0">
         <div class="follow-up-form-dialog__title">
           <DialogTitle>添加客户跟进</DialogTitle>
           <FollowUpPrinciplesHint />
@@ -185,7 +185,7 @@ function handleOpenChange(open: boolean): void {
         <DialogDescription class="sr-only">记录本次客户活动的详细信息</DialogDescription>
       </DialogHeader>
 
-      <div class="follow-up-form-dialog__body">
+      <div class="follow-up-form-dialog__body flex-1">
 
       <form id="follow-up-form" class="space-y-4" @submit="onSubmit">
         <FormErrorSummary :items="validationErrorItems" />
@@ -229,7 +229,7 @@ function handleOpenChange(open: boolean): void {
             :error="errorMessage ?? ''"
             :model-value="value ? new Date(value as string) : null"
             label="下次跟进时间（可选）"
-            placeholder="如有下一步安排，请选择时间"
+            placeholder="如有安排再选，可留空"
             @update:model-value="(date: Date | null) => handleNextFollowTimeChange(handleChange, date)"
           />
         </Field>
@@ -241,8 +241,8 @@ function handleOpenChange(open: boolean): void {
             :error="errorMessage ?? ''"
             :model-value="String(value ?? '')"
             label="下一步动作（可选）"
-            :rows="3"
-            placeholder="请输入下一步动作"
+            :rows="2"
+            placeholder="可留空；填写后自动生成待办"
             control-class="resize-none"
             @update:model-value="handleChange"
           />
@@ -252,28 +252,33 @@ function handleOpenChange(open: boolean): void {
         </form>
       </div>
 
-        <DialogFooter class="follow-up-form-dialog__footer">
-          <Button variant="outline" type="button" :disabled="submittingMode !== null" @click="handleCancel">
-            取消
-          </Button>
-          <Button
-            variant="outline"
-            type="submit"
-            form="follow-up-form"
-            :loading="submittingMode === 'activity'"
-            :disabled="submittingMode !== null"
-          >
-            提交
-          </Button>
-          <Button
-            v-if="canSubmitAndCompleteTracking"
-            type="button"
-            :loading="submittingMode === 'activity_and_complete_tracking'"
-            :disabled="submittingMode !== null"
-            @click="submitAndCompleteTracking"
-          >
-            提交并完成追踪
-          </Button>
+        <DialogFooter class="follow-up-form-dialog__footer shrink-0 items-stretch sm:items-center sm:justify-between">
+          <p class="m-0 min-w-0 flex-1 text-center text-caption text-muted-foreground sm:text-left" data-testid="follow-up-footer-hint">
+            提交后后台自动触发更新「客户长期笔记」
+          </p>
+          <div class="flex shrink-0 items-center justify-end gap-space-2">
+            <Button variant="outline" type="button" :disabled="submittingMode !== null" @click="handleCancel">
+              取消
+            </Button>
+            <Button
+              :variant="canSubmitAndCompleteTracking ? 'outline' : 'default'"
+              type="submit"
+              form="follow-up-form"
+              :loading="submittingMode === 'activity'"
+              :disabled="submittingMode !== null"
+            >
+              提交
+            </Button>
+            <Button
+              v-if="canSubmitAndCompleteTracking"
+              type="button"
+              :loading="submittingMode === 'activity_and_complete_tracking'"
+              :disabled="submittingMode !== null"
+              @click="submitAndCompleteTracking"
+            >
+              提交并完成追踪
+            </Button>
+          </div>
         </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -284,8 +289,8 @@ function handleOpenChange(open: boolean): void {
 
 /* 非 scoped：DialogContent 经 Portal 渲染，scoped data 属性不随 class 传递 */
 .follow-up-form-dialog {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   max-height: min(90vh, 90dvh);
   overflow: hidden;
 }

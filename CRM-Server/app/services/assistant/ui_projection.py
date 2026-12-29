@@ -1457,8 +1457,15 @@ def _activity_facts(
     clean_next_action = strip_internal_action_ids(preview.next_action) if preview.next_action else ""
     if clean_next_action:
         _add_fact(facts, "next_action", "下一步", clean_next_action, group="write", previous=previous("next_action"))
-    elif preview.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}:
-        _add_fact(facts, "next_action", "下一步", "未提供行动项", group="write")
+    else:
+        _add_fact(
+            facts,
+            "next_action",
+            "下一步",
+            "未填写（本次不自动生成跟进待办）",
+            group="write",
+            previous=previous("next_action"),
+        )
     from app.services.assistant.temporal_evidence import confirmation_time_labels
 
     try:

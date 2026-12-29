@@ -17,22 +17,22 @@ interface Props {
   entityType: CollaborationNoteEntityType
   entityId: string
   initialNote?: CollaborationNoteResponse | null | undefined
+  initialShowHistory?: boolean | undefined
   forceReadonly?: boolean | undefined
   elevated?: boolean | undefined
-  showViewJourneyLink?: boolean | undefined
 }
 
 withDefaults(defineProps<Props>(), {
   initialNote: null,
+  initialShowHistory: false,
   forceReadonly: false,
   elevated: true,
-  showViewJourneyLink: false,
 })
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
   saved: [note: CollaborationNoteResponse]
-  'view-journey': [journeyPublicId: string]
+  updated: [note: CollaborationNoteResponse]
 }>()
 
 interface SplitPaneExpose {
@@ -48,11 +48,6 @@ async function handleOpenChange(nextOpen: boolean): Promise<void> {
   }
   emit('update:open', nextOpen)
 }
-
-function handleViewJourney(journeyPublicId: string): void {
-  emit('update:open', false)
-  emit('view-journey', journeyPublicId)
-}
 </script>
 
 <template>
@@ -64,7 +59,7 @@ function handleViewJourney(journeyPublicId: string): void {
       data-testid="collab-note-modal"
     >
       <DialogTitle class="sr-only">
-        {{ entityType === 'CUSTOMER' ? '客户长期笔记' : '大单协作笔记' }}
+        客户长期笔记
       </DialogTitle>
       <CollaborationNoteSplitPane
         v-if="open && entityId"
@@ -72,13 +67,13 @@ function handleViewJourney(journeyPublicId: string): void {
         :entity-type="entityType"
         :entity-id="entityId"
         :initial-note="initialNote"
+        :initial-show-history="initialShowHistory"
         :force-readonly="forceReadonly"
         :elevated="elevated"
-        :show-view-journey-link="showViewJourneyLink"
         show-header
         @saved="emit('saved', $event)"
+        @updated="emit('updated', $event)"
         @close="emit('update:open', false)"
-        @view-journey="handleViewJourney"
       />
     </DialogContent>
   </Dialog>

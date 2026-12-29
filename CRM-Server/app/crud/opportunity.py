@@ -589,7 +589,9 @@ class OpportunityCRUD:
         db_obj.current_stage_entered_at = snapshot.entered_at
 
         deal_journey_service.record_opportunity_created(db, db_obj, creator_id)
-        deal_journey_service.record_opportunity_stage_changed(db, db_obj, snapshot, creator_id)
+        deal_journey_service.record_opportunity_stage_changed(
+            db, db_obj, snapshot, creator_id, is_initial_stage=True
+        )
         self.assign_product(
             db,
             db_obj,
