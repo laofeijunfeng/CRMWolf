@@ -8,6 +8,27 @@ const { requestGet, confirmDialog } = vi.hoisted(() => ({
 
 vi.mock('@/utils/request', () => ({ default: { get: requestGet } }))
 vi.mock('@/utils/confirmDialog', () => ({ confirmDialog }))
+const { followUpTaskList, internalDiscussionMock } = vi.hoisted(() => ({
+  followUpTaskList: vi.fn(),
+  internalDiscussionMock: {
+    create: vi.fn(),
+    reply: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    listMentionCandidates: vi.fn(),
+  },
+}))
+vi.mock('@/api/followUpTask', () => ({
+  followUpTaskApi: {
+    list: followUpTaskList,
+    transition: vi.fn(),
+    createCollaborationTodo: vi.fn(),
+    updateCollaborationTodo: vi.fn(),
+  },
+}))
+vi.mock('@/api/internalDiscussion', () => ({
+  internalDiscussionApi: internalDiscussionMock,
+}))
 
 import CustomerTimelinePanel from '@/components/panels/CustomerTimelinePanel.vue'
 import { useCustomerTimeline, type CustomerTimelineState } from '@/composables/useCustomerTimeline'
@@ -74,7 +95,7 @@ const rawPage = (
   page: 1,
   page_size: 50,
   total_pages: Math.ceil(total / 50),
-  counts: { all: total, activity: total, journey: 0 },
+  counts: { all: total, activity: total, discussion: 0, journey: 0 },
   journey_options: [{ ...journey, count: 1 }],
   unfiltered_total: total,
   status_band: statusBand,
@@ -100,6 +121,8 @@ const itemIds = (timeline: CustomerTimelineState): string[] => timeline.items.va
 beforeEach(() => {
   requestGet.mockReset()
   confirmDialog.mockReset()
+  followUpTaskList.mockReset()
+  followUpTaskList.mockResolvedValue({ items: [], total: 0 })
 })
 
 afterEach(() => {
@@ -307,6 +330,112 @@ describe('CustomerTimelinePanel', () => {
     )
     expect(itemIds(timeline)).toEqual(['activity:3', 'activity:2', 'activity:1'])
     expect(wrapper.find('[data-testid="timeline-load-more"]').exists()).toBe(false)
+  })
+  it('renders unified internal discussion cards with historical source badge and filters by discussion tab', async () => {
+    const timeline = useCustomerTimeline()
+    const discussionItem: Record<string, unknown> = {
+      kind: 'discussion',
+      id: 'discussion:dsc_hist_1',
+      occurred_at: '2026-12-09T11:30:00',
+      journey,
+      discussion: {
+        public_id: 'dsc_hist_1',
+        entity_type: 'CONTRACT',
+        entity_id: '89',
+        customer_public_id: CUSTOMER_ID,
+        deal_journey_public_id: journey.public_id,
+        source_badge: {
+          entity_type: 'CONTRACT',
+          entity_id: '89',
+          label: '历史来源：合同 HT-2026-089',
+          short_label: '合同 HT-2026-089',
+        },
+        parent_public_id: null,
+        author: { id: 2, name: '李明', avatar_url: null, role_label: '售前经理' },
+        content: '@王芳 合同交付排期确认一下',
+        mentions: [{ user_id: 3, name: '王芳' }],
+        is_deleted: false,
+        is_edited: false,
+        can_edit: false,
+        can_delete: false,
+        created_time: '2026-12-09T11:30:00',
+        edited_at: null,
+        replies: [],
+      },
+    }
+    requestGet.mockResolvedValueOnce({
+      items: [discussionItem],
+      total: 1,
+      page: 1,
+      page_size: 50,
+      total_pages: 1,
+      counts: { all: 1, activity: 0, discussion: 1, journey: 0 },
+      journey_options: [{ ...journey, count: 1 }],
+      unfiltered_total: 1,
+      status_band: null,
+    })
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'replace')
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    const card = wrapper.find('[data-discussion-id="dsc_hist_1"]')
+    expect(card.exists()).toBe(true)
+    expect(card.text()).toContain('仅内部')
+    expect(card.text()).toContain('历史来源：合同 HT-2026-089')
+    expect(card.text()).toContain('@王芳')
+
+    await wrapper.find('[data-testid="timeline-filter-discussion"]').trigger('mousedown', { button: 0 })
+    expect(timeline.filter.value).toEqual({ type: 'discussion', journeyId: null, keyword: '' })
+    expect(wrapper.emitted('filter-change')).toHaveLength(1)
+  })
+
+  it('hides journey filter dropdown and uses journey timeline endpoint in lockedJourneyId mode', async () => {
+    const timeline = useCustomerTimeline()
+    requestGet.mockResolvedValueOnce(rawPage([activityItem(1, '2026-12-08T10:00:00', '旅程内沟通')]))
+    timeline.applyFirstPage(await timeline.fetchFirstPage({ kind: 'journey', journeyId: journey.public_id }), 'replace')
+    expect(requestGet).toHaveBeenLastCalledWith(
+      `/v1/business-journeys/${journey.public_id}/timeline`,
+      { params: { type: 'all', skip: 0, limit: 50 } },
+    )
+    timeline.journeyOptions.value = [
+      { ...journey, count: 1 },
+      { public_id: `djy_${'b'.repeat(32)}`, name: '另一旅程', status: 'ACTIVE', count: 2 },
+    ]
+    const wrapper = mount(CustomerTimelinePanel, {
+      props: {
+        timeline,
+        customerId: CUSTOMER_ID,
+        currentUserId: '1',
+        canCreate: true,
+        lockedJourneyId: journey.public_id,
+        lockedJourneyName: journey.name,
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-journey-filter"]').exists()).toBe(false)
+  })
+
+  it('auto-switches to discussion filter when targetDiscussionId is not in current items', async () => {
+    const timeline = useCustomerTimeline()
+    requestGet.mockResolvedValueOnce({
+      ...rawPage([activityItem(1, '2026-12-08T10:00:00', '普通跟进')], 2),
+      counts: { all: 2, activity: 1, discussion: 1, journey: 0 },
+    })
+    timeline.applyFirstPage(await timeline.fetchFirstPage(CUSTOMER_ID), 'replace')
+    const wrapper = mount(CustomerTimelinePanel, {
+      props: {
+        timeline,
+        customerId: CUSTOMER_ID,
+        currentUserId: '1',
+        canCreate: true,
+        targetDiscussionId: 'dsc_deep_999',
+      },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(timeline.filter.value.type).toBe('discussion')
+    expect(wrapper.emitted('filter-change')).toHaveLength(1)
   })
 })
 

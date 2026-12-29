@@ -105,7 +105,6 @@ const handleOpportunitySelectionLimitExceeded = (): void => {
 // 抽屉状态
 const sheetVisible = ref(false)
 const selectedOpportunityId = ref<string | null>(null)
-const targetDiscussionId = ref<string | null>(null)
 const opportunityDetailSheetRef = ref<OpportunityDetailSheetExpose | null>(null)
 
 // 新建商机弹窗状态
@@ -697,8 +696,7 @@ const handleViewCustomer = (customerId: string): void => {
 }
 
 // 打开商机详情抽屉
-const openOpportunitySheet = (id: string, discussionId: string | null = null): void => {
-  targetDiscussionId.value = discussionId
+const openOpportunitySheet = (id: string): void => {
   selectedOpportunityId.value = id
   sheetVisible.value = true
 }
@@ -709,11 +707,8 @@ const handleViewDetail = (row: OpportunityListResponse): void => {
 
 const openOpportunityFromRoute = (): void => {
   const opportunityId = typeof route.query['opportunityId'] === 'string' ? route.query['opportunityId'] : ''
-  const discussionId = typeof route.query['discussionId'] === 'string' && route.query['discussionId'].length > 0
-    ? route.query['discussionId']
-    : null
   if (isOpportunityPublicId(opportunityId)) {
-    openOpportunitySheet(opportunityId, discussionId)
+    openOpportunitySheet(opportunityId)
   }
 }
 
@@ -1084,17 +1079,11 @@ onMounted(async () => {
 })
 
 watch(
-  () => [route.query['opportunityId'], route.query['discussionId']],
+  () => route.query['opportunityId'],
   () => {
     openOpportunityFromRoute()
   }
 )
-
-watch(sheetVisible, (visible) => {
-  if (!visible) {
-    targetDiscussionId.value = null
-  }
-})
 
 useTopBarRegistration({
   tabs: allTabs,
@@ -1461,7 +1450,6 @@ defineExpose({
       v-model:visible="sheetVisible"
       ref="opportunityDetailSheetRef"
       :opportunity-id="selectedOpportunityId"
-      :target-discussion-id="targetDiscussionId"
       :elevated="false"
       @refresh="handleSheetRefresh"
     />

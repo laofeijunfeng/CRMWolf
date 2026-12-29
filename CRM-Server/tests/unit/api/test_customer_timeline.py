@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 -- Chinese test fixtures and labels.
 """Customer-detail unified timeline API contract tests (CRM-262)."""
 
 from __future__ import annotations
@@ -14,11 +15,13 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api import business_journeys as journey_api
 from app.api import customer_timeline as timeline_api
 from app.constants.approval_phase import ApprovalPhase
 from app.core import database, deps
 from app.core.database import Base
-from app.models.customer import Contact, Customer, CustomerProduct
+from app.models.contract import Contract, ContractStatus
+from app.models.customer import Contact, Customer, CustomerMember, CustomerProduct
 from app.models.customer_activity import CustomerActivity
 from app.models.deal_journey import (
     CustomerDealJourney,
@@ -26,10 +29,15 @@ from app.models.deal_journey import (
     DealJourneyEventType,
     DealJourneyStatus,
 )
+from app.models.internal_discussion import DiscussionNotification, InternalDiscussion
 from app.models.opportunity import Opportunity
+from app.models.permission import Permission
 from app.models.product import Product
+from app.models.role import Role
+from app.models.role_permission import RolePermission
 from app.models.team import UserTeam
 from app.models.user import User, UserStatus
+from app.models.user_role import UserRole
 from app.services.customer_activity_kinds import CustomerActivityKind
 
 
@@ -48,14 +56,22 @@ def env(monkeypatch):
     tables = [
         User.__table__,
         UserTeam.__table__,
+        Role.__table__,
+        Permission.__table__,
+        RolePermission.__table__,
+        UserRole.__table__,
         Customer.__table__,
+        CustomerMember.__table__,
         Contact.__table__,
         CustomerProduct.__table__,
         Product.__table__,
         Opportunity.__table__,
+        Contract.__table__,
         CustomerDealJourney.__table__,
         CustomerDealJourneyEvent.__table__,
         CustomerActivity.__table__,
+        InternalDiscussion.__table__,
+        DiscussionNotification.__table__,
     ]
     renamed_indexes = []
     for table in tables:
@@ -70,8 +86,29 @@ def env(monkeypatch):
             index.name = original_name
 
     db = sessionmaker(bind=engine)()
-    current_user = SimpleNamespace(id=1, name="销售张", status="active")
+    active_user = {"current": SimpleNamespace(id=1, name="销售张", status="active")}
     db.add(User(id=1, email="sales@example.com", name="销售张", status=UserStatus.ACTIVE))
+    db.add(UserTeam(user_id=1, team_id=1))
+    perm_codes = [
+        "customer:view:all",
+        "customer:view:own",
+        "opportunity:view:all",
+        "opportunity:view:own",
+        "contract:view:all",
+        "contract:view:own",
+    ]
+    perms: dict[str, Permission] = {}
+    for idx, code in enumerate(perm_codes, start=1):
+        resource, action = code.split(":", 1)
+        perm = Permission(id=idx, name=code, code=code, resource=resource, action=action, is_active=True)
+        db.add(perm)
+        perms[code] = perm
+    sales_role = Role(id=1, name="销售", team_id=1)
+    db.add(sales_role)
+    db.flush()
+    for code in ("customer:view:own", "opportunity:view:own", "contract:view:own"):
+        db.add(RolePermission(role_id=sales_role.id, permission_id=perms[code].id))
+    db.add(UserRole(user_id=1, role_id=sales_role.id, team_id=1))
     db.commit()
 
     def _check_view(customer_id, team_id, current_user, db):
@@ -84,12 +121,16 @@ def env(monkeypatch):
 
     app = FastAPI()
     app.include_router(timeline_api.router)
+    app.include_router(journey_api.router)
     app.dependency_overrides[database.get_db] = lambda: db
     app.dependency_overrides[deps.get_current_user_team] = lambda: 1
-    app.dependency_overrides[deps.get_current_active_user] = lambda: current_user
+    app.dependency_overrides[deps.get_current_active_user] = lambda: active_user["current"]
+
+    def _set_user(user_obj):
+        active_user["current"] = user_obj
 
     with TestClient(app) as client:
-        yield SimpleNamespace(client=client, db=db)
+        yield SimpleNamespace(client=client, db=db, perms=perms, set_user=_set_user)
 
     db.close()
     engine.dispose()
@@ -238,7 +279,7 @@ def test_merges_newest_first_with_activity_winning_same_instant_ties(env):
     assert tied["journey"] is None
     assert oldest["activity"]["display_summary"] == "王总确认下周三复盘。"
     assert oldest["activity"]["brief_summary"] == "王总确认下周三复盘。"
-    assert body["counts"] == {"all": 4, "activity": 2, "journey": 2}
+    assert body["counts"] == {"all": 4, "activity": 2, "discussion": 0, "journey": 2}
     assert body["total"] == 4
 
 
@@ -258,7 +299,7 @@ def test_excludes_bookkeeping_events_and_other_teams(env):
     body = get_timeline(env, customer).json()
 
     assert [item["id"] for item in body["items"]] == [f"event:{kept.id}"]
-    assert body["counts"] == {"all": 1, "activity": 0, "journey": 1}
+    assert body["counts"] == {"all": 1, "activity": 0, "discussion": 0, "journey": 1}
     assert body["unfiltered_total"] == 1
 
 
@@ -275,7 +316,7 @@ def test_counts_and_journey_options_follow_their_own_filter_axes(env):
     assert [item["id"] for item in body["items"]] == [f"event:{second_event.id}"]
     assert body["total"] == 1
     # counts honor the journey filter and ignore type; unassigned activities drop out.
-    assert body["counts"] == {"all": 1, "activity": 0, "journey": 1}
+    assert body["counts"] == {"all": 1, "activity": 0, "discussion": 0, "journey": 1}
     # journey options honor type and ignore the journey filter, newest journey first.
     assert [(option["public_id"], option["count"]) for option in body["journey_options"]] == [
         (second.public_id, 1),
@@ -311,7 +352,7 @@ def test_offset_pages_never_repeat_and_past_end_keeps_aggregates(env):
     past_end = get_timeline(env, customer, skip=10, limit=2).json()
     assert past_end["items"] == []
     assert past_end["total"] == 6
-    assert past_end["counts"] == {"all": 6, "activity": 3, "journey": 3}
+    assert past_end["counts"] == {"all": 6, "activity": 3, "discussion": 0, "journey": 3}
     assert [option["public_id"] for option in past_end["journey_options"]] == [journey.public_id]
 
 
@@ -356,7 +397,7 @@ def test_keyword_matches_activity_text_and_milestone_summary_within_team(env):
         f"activity:{by_brief.id}",
         f"activity:{by_title.id}",
     ]
-    assert body["counts"] == {"all": 5, "activity": 4, "journey": 1}
+    assert body["counts"] == {"all": 5, "activity": 4, "discussion": 0, "journey": 1}
     assert [(option["public_id"], option["count"]) for option in body["journey_options"]] == [(journey.public_id, 1)]
     assert body["unfiltered_total"] == 7
 
@@ -377,7 +418,7 @@ def test_keyword_matches_author_names_and_stacks_with_type_and_journey(env):
     body = get_timeline(env, customer, keyword="李经", type="activity", deal_journey_id=first.public_id).json()
 
     assert [item["id"] for item in body["items"]] == [f"activity:{in_first.id}"]
-    assert body["counts"] == {"all": 2, "activity": 1, "journey": 1}
+    assert body["counts"] == {"all": 2, "activity": 1, "discussion": 0, "journey": 1}
     assert [(option["public_id"], option["count"]) for option in body["journey_options"]] == [(first.public_id, 1)]
     assert body["unfiltered_total"] == 5
 
@@ -436,3 +477,241 @@ def test_status_band_is_absent_without_a_qualifying_valid_activity(env):
     seed_activity(env, customer, at=datetime(2026, 5, 3, 9, 0), is_valid=True, next_action="他队", team_id=2)
 
     assert get_timeline(env, customer).json()["status_band"] is None
+
+
+def seed_contract(
+    env,
+    customer: Customer,
+    *,
+    journey: CustomerDealJourney,
+    number: str = "HT-2026-089",
+    owner_id: str = "1",
+) -> Contract:
+    contract = Contract(
+        team_id=1,
+        contract_number=number,
+        contract_name=f"合同{number}",
+        customer_id=customer.id,
+        opportunity_id=journey.primary_opportunity_id,
+        deal_journey_id=journey.id,
+        user_count=50,
+        license_type="SUBSCRIPTION",
+        standard_unit_price=Decimal("9600"),
+        total_amount=Decimal("480000"),
+        status=ContractStatus.SIGNED,
+        owner_id=owner_id,
+        creator_id=owner_id,
+    )
+    env.db.add(contract)
+    env.db.commit()
+    env.db.refresh(contract)
+    return contract
+
+
+def seed_discussion(
+    env,
+    customer: Customer,
+    *,
+    entity_type: str,
+    entity_id: int,
+    at: datetime,
+    content: str,
+    author_id: int = 1,
+    deal_journey_id: int | None = None,
+    parent_id: int | None = None,
+) -> InternalDiscussion:
+    disc = InternalDiscussion(
+        team_id=1,
+        customer_id=customer.id,
+        deal_journey_id=deal_journey_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        parent_id=parent_id,
+        author_id=author_id,
+        content=content,
+        mentioned_user_ids=[],
+        created_time=at,
+        updated_time=at,
+    )
+    env.db.add(disc)
+    env.db.commit()
+    env.db.refresh(disc)
+    return disc
+
+
+def _add_role_user(env, *, user_id: int, name: str, role_code: str, perm_codes: list[str]) -> User:
+    user = User(id=user_id, email=f"{role_code}_{user_id}@example.com", name=name, status=UserStatus.ACTIVE)
+    env.db.add(user)
+    env.db.add(UserTeam(user_id=user_id, team_id=1))
+    role = Role(id=100 + user_id, name=name, team_id=1)
+    env.db.add(role)
+    env.db.flush()
+    for code in perm_codes:
+        env.db.add(RolePermission(role_id=role.id, permission_id=env.perms[code].id))
+    env.db.add(UserRole(user_id=user_id, role_id=role.id, team_id=1))
+    env.db.commit()
+    return user
+
+
+def test_timeline_merges_discussions_with_strict_presales_contract_isolation(env):
+    customer = seed_customer(env, suffix="星云")
+    journey = seed_journey(env, customer, suffix="一期")
+    contract = seed_contract(env, customer, journey=journey, number="HT-2026-089")
+    presales = _add_role_user(
+        env,
+        user_id=2,
+        name="陈思远",
+        role_code="presales",
+        perm_codes=["customer:view:all", "opportunity:view:all"],
+    )
+
+    act = seed_activity(env, customer, journey=journey, at=datetime(2026, 5, 1, 9, 0), brief_summary="正式电话跟进")
+    cust_disc = seed_discussion(
+        env,
+        customer,
+        entity_type="CUSTOMER",
+        entity_id=customer.id,
+        at=datetime(2026, 5, 1, 10, 0),
+        content="客户采购窗口还剩两周",
+        author_id=presales.id,
+    )
+    journey_disc = seed_discussion(
+        env,
+        customer,
+        entity_type="DEAL_JOURNEY",
+        entity_id=journey.id,
+        deal_journey_id=journey.id,
+        at=datetime(2026, 5, 1, 11, 0),
+        content="高可用压测报告已定稿",
+        author_id=presales.id,
+    )
+    seed_discussion(
+        env,
+        customer,
+        entity_type="DEAL_JOURNEY",
+        entity_id=journey.id,
+        deal_journey_id=journey.id,
+        parent_id=journey_disc.id,
+        at=datetime(2026, 5, 1, 11, 30),
+        content="收到，准备发采购复核违约金",
+        author_id=1,
+    )
+    contract_disc = seed_discussion(
+        env,
+        customer,
+        entity_type="CONTRACT",
+        entity_id=contract.id,
+        deal_journey_id=journey.id,
+        at=datetime(2026, 5, 1, 12, 0),
+        content="主合同第 4 条违约金上限 10%，金额 48 万",
+        author_id=1,
+    )
+
+    # Sales (owner of customer, opp, contract) sees all 3 discussions + activity
+    sales_body = get_timeline(env, customer).json()
+    assert [item["id"] for item in sales_body["items"]] == [
+        f"discussion:{contract_disc.public_id}",
+        f"discussion:{journey_disc.public_id}",
+        f"discussion:{cust_disc.public_id}",
+        f"activity:{act.id}",
+    ]
+    assert sales_body["counts"] == {"all": 4, "activity": 1, "discussion": 3, "journey": 0}
+    assert sales_body["items"][0]["discussion"]["source_badge"]["short_label"] == "历史来源：合同 HT-2026-089"
+    assert sales_body["items"][1]["discussion"]["replies"][0]["content"] == "收到，准备发采购复核违约金"
+    assert [(opt["public_id"], opt["count"]) for opt in sales_body["journey_options"]] == [(journey.public_id, 3)]
+
+    # Keyword matches reply text and discussion author name
+    kw_body = get_timeline(env, customer, keyword="违约金", type="discussion").json()
+    assert [item["id"] for item in kw_body["items"]] == [
+        f"discussion:{contract_disc.public_id}",
+        f"discussion:{journey_disc.public_id}",
+    ]
+    author_body = get_timeline(env, customer, keyword="陈思远", type="discussion").json()
+    assert [item["id"] for item in author_body["items"]] == [
+        f"discussion:{journey_disc.public_id}",
+        f"discussion:{cust_disc.public_id}",
+    ]
+
+    # Presales (NO contract permission, NOT collaborator) sees ZERO contract discussions and ZERO count leakage
+    env.set_user(presales)
+    pre_customer_body = get_timeline(env, customer).json()
+    assert [item["id"] for item in pre_customer_body["items"]] == [
+        f"discussion:{journey_disc.public_id}",
+        f"discussion:{cust_disc.public_id}",
+        f"activity:{act.id}",
+    ]
+    assert pre_customer_body["counts"] == {"all": 3, "activity": 1, "discussion": 2, "journey": 0}
+    assert pre_customer_body["unfiltered_total"] == 3
+    assert "HT-2026-089" not in str(pre_customer_body)
+    assert "48 万" not in str(pre_customer_body)
+    assert [(opt["public_id"], opt["count"]) for opt in pre_customer_body["journey_options"]] == [
+        (journey.public_id, 2)
+    ]
+
+    # Journey timeline endpoint also hides contract discussion from presales and excludes customer-level discussion
+    pre_journey_resp = env.client.get(f"/v1/business-journeys/{journey.public_id}/timeline")
+    assert pre_journey_resp.status_code == 200
+    pre_journey_body = pre_journey_resp.json()
+    assert [item["id"] for item in pre_journey_body["items"]] == [
+        f"discussion:{journey_disc.public_id}",
+        f"activity:{act.id}",
+    ]
+    assert pre_journey_body["counts"] == {"all": 2, "activity": 1, "discussion": 1, "journey": 0}
+    assert pre_journey_body["unfiltered_total"] == 2
+    assert pre_journey_body["items"][0]["discussion"]["source_badge"]["short_label"] == "本旅程"
+
+
+def test_business_journey_timeline_allows_opportunity_only_owner_and_scopes_status_band(env):
+    customer = seed_customer(env, suffix="华东")
+    j1 = seed_journey(env, customer, suffix="一期")
+    j2 = seed_journey(env, customer, suffix="二期")
+    opp_only = _add_role_user(
+        env,
+        user_id=3,
+        name="仅商机销售",
+        role_code="opp_only",
+        perm_codes=["opportunity:view:own"],
+    )
+    # Transfer primary opp of j1 to opp_only (who has NO customer:view:* permission!)
+    primary_opp = env.db.query(Opportunity).filter(Opportunity.id == j1.primary_opportunity_id).one()
+    primary_opp.owner_id = str(opp_only.id)
+    env.db.commit()
+
+    seed_activity(
+        env,
+        customer,
+        journey=j1,
+        at=datetime(2026, 5, 1, 9, 0),
+        is_valid=True,
+        next_action="一期下周对齐压测",
+    )
+    seed_activity(
+        env,
+        customer,
+        journey=j2,
+        at=datetime(2026, 5, 2, 9, 0),
+        is_valid=True,
+        next_action="二期报价确认",
+    )
+    # Discussion newer than activity must never drive status_band
+    seed_discussion(
+        env,
+        customer,
+        entity_type="DEAL_JOURNEY",
+        entity_id=j1.id,
+        deal_journey_id=j1.id,
+        at=datetime(2026, 5, 3, 9, 0),
+        content="内部讨论不影响正式下一步",
+        author_id=opp_only.id,
+    )
+
+    env.set_user(opp_only)
+    resp = env.client.get(f"/v1/business-journeys/{j1.public_id}/timeline")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["counts"] == {"all": 2, "activity": 1, "discussion": 1, "journey": 0}
+    assert body["status_band"]["next_action"] == "一期下周对齐压测"
+
+    # j2 is NOT owned by opp_only -> 404 (same visibility as GET /v1/business-journeys/{id})
+    forbidden_resp = env.client.get(f"/v1/business-journeys/{j2.public_id}/timeline")
+    assert forbidden_resp.status_code == 404

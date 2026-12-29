@@ -1,15 +1,37 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, type Component, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CrmwolfModule from '@/components/crmwolf'
 
-const { createActivity, confirmDiscardChanges, toast } = vi.hoisted(() => ({
+const {
+  createActivity,
+  createDiscussion,
+  listMentionCandidates,
+  createCollaborationTodo,
+  confirmDiscardChanges,
+  toast,
+} = vi.hoisted(() => ({
   createActivity: vi.fn(),
+  createDiscussion: vi.fn(),
+  listMentionCandidates: vi.fn(),
+  createCollaborationTodo: vi.fn(),
   confirmDiscardChanges: vi.fn(),
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 
 vi.mock('@/api/customerActivity', () => ({ default: { createActivity } }))
+vi.mock('@/api/internalDiscussion', () => ({
+  internalDiscussionApi: {
+    create: createDiscussion,
+    listMentionCandidates,
+  },
+}))
+vi.mock('@/api/followUpTask', () => ({
+  followUpTaskApi: {
+    createCollaborationTodo,
+  },
+}))
 vi.mock('@/utils/confirmDialog', () => ({ confirmDiscardChanges }))
 vi.mock('vue-sonner', () => ({ toast }))
 
@@ -55,6 +77,19 @@ vi.mock('@/components/ui/dropdown-menu', () => {
   }
 })
 
+vi.mock('@/components/todo/AssigneePicker.vue', () => ({
+  default: defineComponent({
+    name: 'AssigneePicker',
+    props: { modelValue: { type: [String, Number, null], default: null } },
+    emits: ['update:modelValue'],
+    setup: (_, { emit }) => (): VNode => h('button', {
+      type: 'button',
+      'data-testid': 'mock-assignee-picker',
+      onClick: () => emit('update:modelValue', '42'),
+    }, '选负责人'),
+  }),
+}))
+
 vi.mock('@/components/crmwolf', async (importOriginal) => ({
   ...(await importOriginal<typeof CrmwolfModule>()),
   DateField: defineComponent({
@@ -73,26 +108,44 @@ import CustomerTimelineQuickInput from '@/components/panels/CustomerTimelineQuic
 
 const JOURNEY_ID = `djy_${'b'.repeat(32)}`
 
-const mountQuickInput = (): VueWrapper => mount(CustomerTimelineQuickInput, {
-  props: { customerId: 'cus_1', journeys: [{ public_id: JOURNEY_ID, name: '华东续约旅程' }] },
-})
+const mountQuickInput = (extraProps: Record<string, unknown> = {}): VueWrapper => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  return mount(CustomerTimelineQuickInput, {
+    props: {
+      customerId: 'cus_1',
+      customerName: '测试客户',
+      journeys: [{ public_id: JOURNEY_ID, name: '华东续约旅程' }],
+      canCreateActivity: true,
+      ...extraProps,
+    },
+    global: { plugins: [pinia] },
+  })
+}
 
 enableAutoUnmount(afterEach)
 
-describe('CustomerTimelineQuickInput', () => {
+describe('CustomerTimelineQuickInput (3-in-1)', () => {
   beforeEach(() => {
     createActivity.mockResolvedValue({})
+    createDiscussion.mockResolvedValue({ public_id: 'dsc_new_1' })
+    listMentionCandidates.mockResolvedValue({
+      customer_name: '测试客户',
+      can_grant_collaborator: false,
+      customer_team: [],
+      authorized_team: [],
+      unauthorized_team: [],
+    })
+    createCollaborationTodo.mockResolvedValue({ public_id: 'tsk_new_1' })
   })
 
   afterEach(() => {
     vi.clearAllMocks()
   })
 
-  it('submits on ⌘↵ with the chip method, chosen journey and next step, then collapses', async () => {
+  it('submits formal follow-up on ⌘↵ with chip method, chosen journey and next step', async () => {
     const wrapper = mountQuickInput()
-    await wrapper.find('[data-testid="timeline-quick-input-start-WECHAT_FOLLOW_UP"]').trigger('click')
-    await flushPromises()
-
+    await wrapper.find('[data-testid="timeline-quick-input-method-WECHAT_FOLLOW_UP"]').trigger('click')
     await wrapper.find('#timeline-quick-input-content').setValue('  客户确认下周走采购流程  ')
     await wrapper.find('[data-testid="journey-select"]').setValue(JOURNEY_ID)
     await wrapper.find('#timeline-quick-input-next-time').setValue('2026-12-20')
@@ -108,14 +161,10 @@ describe('CustomerTimelineQuickInput', () => {
       next_action: '发送报价单',
       deal_journey_public_id: JOURNEY_ID,
     })
-    expect(wrapper.find('[data-testid="timeline-quick-input-open"]').exists()).toBe(true)
   })
 
-  it('leaves the journey to server inference under 自动关联 and supports methods behind 更多', async () => {
+  it('leaves journey to server inference under 自动关联 and supports methods behind 更多', async () => {
     const wrapper = mountQuickInput()
-    await wrapper.find('[data-testid="timeline-quick-input-open"]').trigger('click')
-    await flushPromises()
-
     await wrapper.find('[data-testid="timeline-quick-input-method-EMAIL_FOLLOW_UP"]').trigger('click')
     await wrapper.find('#timeline-quick-input-content').setValue('邮件发送方案')
     await wrapper.find('form').trigger('submit')
@@ -130,9 +179,6 @@ describe('CustomerTimelineQuickInput', () => {
 
   it('does not submit without a method and keeps the draft open', async () => {
     const wrapper = mountQuickInput()
-    await wrapper.find('[data-testid="timeline-quick-input-open"]').trigger('click')
-    await flushPromises()
-
     await wrapper.find('#timeline-quick-input-content').setValue('只写了内容')
     await wrapper.find('form').trigger('keydown', { key: 'Enter', ctrlKey: true })
 
@@ -142,29 +188,53 @@ describe('CustomerTimelineQuickInput', () => {
     expect(createActivity).not.toHaveBeenCalled()
   })
 
-  it('confirms before cancel discards typed content', async () => {
+  it('confirms before reset/cancel discards typed content', async () => {
     const wrapper = mountQuickInput()
-    await wrapper.find('[data-testid="timeline-quick-input-open"]').trigger('click')
-    await flushPromises()
     await wrapper.find('#timeline-quick-input-content').setValue('还没写完')
     await vi.waitFor(() => expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([true]))
 
-    const cancel = wrapper.findAll('button').find((button) => button.text() === '取消')
+    const clearBtn = wrapper.findAll('button').find((button) => button.text() === '取消')
     confirmDiscardChanges.mockResolvedValueOnce(false)
-    await cancel?.trigger('click')
+    await clearBtn?.trigger('click')
     await flushPromises()
     expect(confirmDiscardChanges).toHaveBeenCalledWith('close')
     expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('还没写完')
 
     confirmDiscardChanges.mockResolvedValueOnce(true)
-    await cancel?.trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="timeline-quick-input-open"]').exists()).toBe(true)
-    await vi.waitFor(() => expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([false]))
-
-    await wrapper.find('[data-testid="timeline-quick-input-open"]').trigger('click')
+    await clearBtn?.trigger('click')
     await flushPromises()
     expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('')
-    expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([false])
+    await vi.waitFor(() => expect(wrapper.emitted('dirty-change')?.slice(-1)[0]).toEqual([false]))
+  })
+
+  it('hides 记跟进 and defaults to 内部讨论 when canCreateActivity is false', async () => {
+    const wrapper = mountQuickInput({ canCreateActivity: false })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-quick-mode-activity"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="timeline-quick-discussion-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timeline-quick-discussion-hint"]').text()).toContain('仅内部同事可见')
+  })
+
+  it('locks journey in journey mode and submits collaboration todo against DEAL_JOURNEY', async () => {
+    const wrapper = mountQuickInput({ lockedJourneyId: JOURNEY_ID, lockedJourneyName: '华东续约旅程' })
+    expect(wrapper.find('[data-testid="timeline-quick-locked-journey-badge"]').text()).toContain('自动关联：本业务旅程')
+
+    await wrapper.find('[data-testid="timeline-quick-mode-todo"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="timeline-quick-todo-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="timeline-quick-todo-target"]').exists()).toBe(false)
+
+    await wrapper.find('[data-testid="mock-assignee-picker"]').trigger('click')
+    await wrapper.find('[data-testid="timeline-quick-todo-title"]').setValue('请法务复核补充协议')
+    await wrapper.find('[data-testid="timeline-quick-todo-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(createCollaborationTodo).toHaveBeenCalledWith(expect.objectContaining({
+      title: '请法务复核补充协议',
+      assignee_id: '42',
+      linked_entity_type: 'DEAL_JOURNEY',
+      linked_entity_id: JOURNEY_ID,
+    }))
+    expect(wrapper.emitted('todo-created')).toHaveLength(1)
   })
 })

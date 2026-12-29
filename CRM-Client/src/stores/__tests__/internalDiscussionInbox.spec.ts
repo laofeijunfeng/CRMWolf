@@ -30,7 +30,7 @@ describe('useInternalDiscussionInboxStore', () => {
     apiMocks.getUnreadCount.mockResolvedValue({ unread_count: 0 })
   })
 
-  it('opens in-place GlobalSearch sheet with targetDiscussionId when resolve returns full access', async () => {
+  it('routes historical contract discussion with journey_public_id directly to deal_journey timeline', async () => {
     const resolved: DiscussionResolveResponse = {
       access_mode: 'full',
       discussion_public_id: 'dsc_aaaa1111222233334444555566667777',
@@ -39,9 +39,9 @@ describe('useInternalDiscussionInboxStore', () => {
       entity_type: 'CONTRACT',
       entity_type_label: '合同',
       open_target: {
-        entity_type: 'CONTRACT',
+        entity_type: 'DEAL_JOURNEY',
         customer_public_id: 'cus_1111',
-        contract_id: 401,
+        journey_public_id: 'djy_9999',
       },
       redacted_thread: null,
     }
@@ -54,12 +54,44 @@ describe('useInternalDiscussionInboxStore', () => {
     expect(ok).toBe(true)
     expect(inboxStore.redactedDialogOpen).toBe(false)
     expect(globalSearchStore.activeSheet).toEqual({
-      type: 'contract',
-      contractId: 401,
+      type: 'deal_journey',
+      customerId: 'cus_1111',
+      journeyId: 'djy_9999',
+      targetTab: 'timeline',
       targetDiscussionId: resolved.discussion_public_id,
     })
   })
 
+  it('falls back to customer followup timeline when resolve open_target has no journey_public_id', async () => {
+    const resolved: DiscussionResolveResponse = {
+      access_mode: 'full',
+      discussion_public_id: 'dsc_cccc1111222233334444555566667777',
+      root_discussion_public_id: 'dsc_cccc1111222233334444555566667777',
+      customer_name: '华宇智算科技有限公司',
+      entity_type: 'CONTRACT',
+      entity_type_label: '合同',
+      open_target: {
+        entity_type: 'CUSTOMER',
+        customer_public_id: 'cus_1111',
+      },
+      redacted_thread: null,
+    }
+    apiMocks.resolve.mockResolvedValue(resolved)
+
+    const inboxStore = useInternalDiscussionInboxStore()
+    const globalSearchStore = useGlobalSearchStore()
+
+    const ok = await inboxStore.openDiscussionByPublicId(resolved.discussion_public_id)
+    expect(ok).toBe(true)
+    expect(inboxStore.redactedDialogOpen).toBe(false)
+    expect(globalSearchStore.activeSheet).toEqual({
+      type: 'customer',
+      customerId: 'cus_1111',
+      targetPanel: 'followup',
+      targetActivityId: null,
+      targetDiscussionId: resolved.discussion_public_id,
+    })
+  })
   it('opens standalone redacted reply dialog when resolve returns redacted access', async () => {
     const resolved: DiscussionResolveResponse = {
       access_mode: 'redacted',

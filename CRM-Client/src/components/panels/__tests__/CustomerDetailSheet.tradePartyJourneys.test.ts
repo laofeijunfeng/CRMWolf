@@ -112,7 +112,7 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
       page: 1,
       page_size: 50,
       total_pages: 0,
-      counts: { all: 0, activity: 0, journey: 0 },
+      counts: { all: 0, activity: 0, discussion: 0, journey: 0 },
       journey_options: [],
       unfiltered_total: 0,
       status_band: null,

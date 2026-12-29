@@ -1,79 +1,131 @@
 <script setup lang="ts">
 /**
- * Customer-detail 「客户动态」: one newest-first timeline of customer activities and
- * deal-journey milestones, grouped by month. Data and paging live in
- * `useCustomerTimeline`; the host refetches page 1 on `filter-change`.
+ * 双锚点统一动态面板（「客户动态」与「业务旅程动态」100% 共用）：
+ * 顶部三合一快捷输入（桌面）+ 置顶可折叠「协作待办」+ 状态带 + 筛选栏 + 按月分组的统一时间线（正式跟进 / 内部讨论 / 里程碑）。
+ *
+ * - 通过 `lockedJourneyId` 区分客户全域模式与业务旅程锁定模式。
+ * - 数据与分页状态由 `useCustomerTimeline` 持有，宿主响应 `filter-change` 重拉第 1 页。
  */
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { watchDebounced } from '@vueuse/core'
-import { CircleDot, Loader2, Plus, Search, X } from 'lucide-vue-next'
+import { CircleDot, Loader2, MessageSquare, Plus, Search, X } from 'lucide-vue-next'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DataViewStatePanel } from '@/components/crmwolf'
-import type { CustomerTimelineActivity, CustomerTimelineActivityItem, CustomerTimelineItem } from '@/api/customerTimeline'
-import type { CustomerTimelineState } from '@/composables/useCustomerTimeline'
+import type {
+  CustomerTimelineActivity,
+  CustomerTimelineActivityItem,
+  CustomerTimelineItem,
+} from '@/api/customerTimeline'
+import type { CustomerTimelineState, CustomerTimelineTarget } from '@/composables/useCustomerTimeline'
 import { CustomerTimelineTypeSchema, type CustomerTimelineType } from '@/schemas/customerTimeline'
 import {
   getActivityMethodIcon,
   getActivityPrimaryContent,
   getText,
   isActivityFailed,
-  isActivityProcessing
+  isActivityProcessing,
 } from '@/utils/activityPrimaryContent'
 import {
   JOURNEY_EVENT_ICONS,
   JOURNEY_EVENT_TONES,
   groupTimelineByMonth,
-  type TimelineTone
+  type TimelineTone,
 } from '@/utils/customerTimeline'
 import { confirmDialog } from '@/utils/confirmDialog'
 import CustomerTimelineActivityCard from './CustomerTimelineActivityCard.vue'
+import CustomerTimelineDiscussionCard from './CustomerTimelineDiscussionCard.vue'
 import CustomerTimelineJourneyNode from './CustomerTimelineJourneyNode.vue'
 import CustomerTimelineQuickInput from './CustomerTimelineQuickInput.vue'
 import CustomerTimelineReadingDialog from './CustomerTimelineReadingDialog.vue'
+import TimelinePinnedTodos from './TimelinePinnedTodos.vue'
 import type { DealJourney } from '@/schemas/dealJourney'
 
 const props = withDefaults(defineProps<{
   timeline: CustomerTimelineState
   customerId: string
+  customerName?: string
   currentUserId: string
   canCreate: boolean
   retryingIds?: number[]
   elevated?: boolean
-  /** Desktop inline composer; mobile keeps the 记跟进 dialog via `add`. */
+  /** 桌面端显示顶部三合一快捷框；移动端由顶栏「+」菜单触发弹窗。 */
   showQuickInput?: boolean
   journeys?: Pick<DealJourney, 'public_id' | 'name'>[]
-  /** 阅读器：手机端用居中弹窗；桌面端（v2）由宿主在右栏渲染，本面板只发 open-reading */
+  /** 业务旅程动态模式：锁定到指定旅程（隐藏旅程筛选下拉、置顶待办按旅程链拉取） */
+  lockedJourneyId?: string | null
+  lockedJourneyName?: string
+  lockedJourneyStageLabel?: string
+  /** 是否显示置顶协作待办区 */
+  showPinnedTodos?: boolean
+  /** 只读快照模式（审批快照等），禁止新建/回复/编辑/删除 */
+  readonly?: boolean
+  /** 讨论深链定位目标 public_id */
+  targetDiscussionId?: string | null
+  /** 阅读器：手机端与旅程动态用居中弹窗；客户动态桌面端由宿主右栏渲染 */
   reader?: 'dialog' | 'external'
   /** 右栏正在阅读的那一条；时间线里高亮 */
   highlightedReadingId?: string | null
 }>(), {
+  customerName: '',
   retryingIds: () => [],
   elevated: false,
   showQuickInput: false,
   journeys: () => [],
+  lockedJourneyId: null,
+  lockedJourneyName: '',
+  lockedJourneyStageLabel: '',
+  showPinnedTodos: true,
+  readonly: false,
+  targetDiscussionId: null,
   reader: 'dialog',
-  highlightedReadingId: null
+  highlightedReadingId: null,
 })
 
 const emit = defineEmits<{
   add: []
   created: []
+  'discussion-mutated': []
   'quick-input-dirty-change': [dirty: boolean]
   process: [activity: CustomerTimelineActivity]
   delete: [activity: CustomerTimelineActivity]
   'view-journey': [journeyPublicId: string]
   'filter-change': []
   'open-reading': [itemId: string, trigger?: HTMLElement]
+  'todo-count-change': [payload: { openCount: number; overdueCount: number }]
+  'todo-changed': []
+  'collaborators-granted': [userIds: number[]]
 }>()
 
-const quickInput = ref<{ expand: (method?: string) => Promise<void> } | null>(null)
+const panelRootRef = ref<HTMLElement | null>(null)
+const quickInput = ref<{ expand: (methodOrMode?: string) => Promise<void> } | null>(null)
+const pinnedTodosRef = ref<{ refresh: () => Promise<void> } | null>(null)
+
+const isJourneyMode = computed(
+  () => props.lockedJourneyId !== null && props.lockedJourneyId !== undefined && props.lockedJourneyId !== '',
+)
+
+const timelineTarget = computed<CustomerTimelineTarget>(() => (
+  isJourneyMode.value && props.lockedJourneyId !== null && props.lockedJourneyId !== ''
+    ? { kind: 'journey', journeyId: props.lockedJourneyId }
+    : props.customerId
+))
 
 const handleEmptyAdd = (): void => {
   if (quickInput.value !== null) void quickInput.value.expand()
   else emit('add')
+}
+
+const handleTodoCreated = (): void => {
+  void pinnedTodosRef.value?.refresh()
+  emit('todo-changed')
+}
+
+const refreshTodos = async (): Promise<void> => {
+  await pinnedTodosRef.value?.refresh()
 }
 
 /** Select sentinel for 「全部业务旅程」; journey public ids are `djy_…`, so it cannot collide. */
@@ -84,14 +136,20 @@ const filter = computed(() => props.timeline.filter.value)
 const counts = computed(() => props.timeline.counts.value)
 const monthGroups = computed(() => groupTimelineByMonth(items.value))
 const isFiltered = computed(() =>
-  filter.value.type !== 'all' || filter.value.journeyId !== null || filter.value.keyword !== ''
+  filter.value.type !== 'all' || (!isJourneyMode.value && filter.value.journeyId !== null) || filter.value.keyword !== '',
 )
 const showFilters = computed(() => props.timeline.unfilteredTotal.value > 0 || isFiltered.value)
+
 const typeOptions = computed<{ value: CustomerTimelineType; label: string }[]>(() => [
   { value: 'all', label: `全部 ${counts.value.all}` },
-  { value: 'activity', label: `客户跟进 ${counts.value.activity}` },
-  { value: 'journey', label: `业务旅程 ${counts.value.journey}` }
+  { value: 'activity', label: `正式跟进 ${counts.value.activity}` },
+  { value: 'discussion', label: `内部讨论 ${counts.value.discussion}` },
+  { value: 'journey', label: `里程碑 ${counts.value.journey}` },
 ])
+
+const searchPlaceholder = computed(() => (
+  isJourneyMode.value ? '搜索本旅程动态…' : '搜索跟进、讨论与里程碑…'
+))
 
 const statusBand = computed(() => props.timeline.statusBand.value)
 const nextStepText = computed(() => {
@@ -105,7 +163,9 @@ const nextStepText = computed(() => {
 const changeFilter = (next: { type?: CustomerTimelineType; journeyId?: string | null; keyword?: string }): void => {
   const current = filter.value
   const type = next.type ?? current.type
-  const journeyId = next.journeyId !== undefined ? next.journeyId : current.journeyId
+  const journeyId = isJourneyMode.value
+    ? null
+    : (next.journeyId !== undefined ? next.journeyId : current.journeyId)
   const keyword = next.keyword ?? current.keyword
   if (type === current.type && journeyId === current.journeyId && keyword === current.keyword) return
   props.timeline.setFilter({ type, journeyId, keyword })
@@ -130,16 +190,106 @@ const resetFilter = (): void => {
   emit('filter-change')
 }
 
-// Expansion is keyed by item id so it survives polling refreshes; several cards may be open.
+// ==================== 讨论深链高亮定位（AD-6） ====================
+const highlightedDiscussionId = ref<string | null>(null)
+let highlightTimer: number | undefined
+const focusedTargetKey = ref<string | null>(null)
+const autoSwitchedTargetKey = ref<string | null>(null)
+const autoLoadAttempts = ref(0)
+const MAX_DEEP_LINK_PAGES = 5
+
+const deepLinkKey = computed(() => {
+  const id = (props.targetDiscussionId ?? '').trim()
+  if (id === '') return ''
+  return `${props.customerId}|${props.lockedJourneyId ?? ''}|${id}`
+})
+
+const hasDiscussionInLoaded = (publicId: string): boolean => items.value.some(
+  (item) => item.kind === 'discussion' && (
+    item.discussion.public_id === publicId
+    || item.discussion.replies.some((reply) => reply.public_id === publicId)
+  ),
+)
+
+const focusDiscussionElement = async (publicId: string): Promise<boolean> => {
+  await nextTick()
+  const selector = `[data-discussion-id="${CSS.escape(publicId)}"]`
+  const el = panelRootRef.value?.querySelector<HTMLElement>(selector)
+    ?? document.querySelector<HTMLElement>(selector)
+  if (el === null) return false
+  highlightedDiscussionId.value = publicId
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  if (highlightTimer !== undefined) {
+    window.clearTimeout(highlightTimer)
+  }
+  highlightTimer = window.setTimeout(() => {
+    highlightedDiscussionId.value = null
+  }, 4000)
+  return true
+}
+
+watch(
+  deepLinkKey,
+  () => {
+    focusedTargetKey.value = null
+    autoSwitchedTargetKey.value = null
+    autoLoadAttempts.value = 0
+  },
+)
+
+watch(
+  [deepLinkKey, items],
+  async () => {
+    const key = deepLinkKey.value
+    const targetId = (props.targetDiscussionId ?? '').trim()
+    if (key === '' || targetId === '' || focusedTargetKey.value === key) return
+
+    if (hasDiscussionInLoaded(targetId)) {
+      const focused = await focusDiscussionElement(targetId)
+      if (focused) {
+        focusedTargetKey.value = key
+      }
+      return
+    }
+
+    // 尚未命中：若当前总数已加载完首页（unfilteredTotal > 0 且讨论总数 > 0），先自动切到「内部讨论」筛选快速定位
+    if (counts.value.discussion > 0 && filter.value.type !== 'discussion' && autoSwitchedTargetKey.value !== key) {
+      autoSwitchedTargetKey.value = key
+      props.timeline.setFilter({ type: 'discussion', journeyId: null, keyword: '' })
+      emit('filter-change')
+      return
+    }
+
+    // 已在「内部讨论」筛选下仍不在首页时，按上限翻页查找历史讨论
+    if (
+      filter.value.type === 'discussion'
+      && props.timeline.hasMore.value
+      && !props.timeline.loadingMore.value
+      && autoLoadAttempts.value < MAX_DEEP_LINK_PAGES
+    ) {
+      autoLoadAttempts.value += 1
+      await props.timeline.loadMore(timelineTarget.value)
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  if (highlightTimer !== undefined) {
+    window.clearTimeout(highlightTimer)
+  }
+})
+
+// ==================== 展开 & 操作 ====================
 const expandedIds = ref(new Set<string>())
 const toggleExpanded = (id: string): void => {
   if (!expandedIds.value.delete(id)) expandedIds.value.add(id)
 }
 
 const canDelete = (activity: CustomerTimelineActivity): boolean =>
-  props.currentUserId !== '' && String(activity.creator_id) === props.currentUserId
+  !props.readonly && props.currentUserId !== '' && String(activity.creator_id) === props.currentUserId
 const canProcess = (activity: CustomerTimelineActivity): boolean =>
-  getText(activity.customer_id) !== '' && isActivityFailed(activity)
+  !props.readonly && getText(activity.customer_id) !== '' && isActivityFailed(activity)
 
 interface TimelineNodeVisual {
   icon: Component
@@ -148,19 +298,26 @@ interface TimelineNodeVisual {
 }
 
 const getNodeVisual = (item: CustomerTimelineItem): TimelineNodeVisual => {
+  if (item.kind === 'discussion') {
+    return {
+      icon: MessageSquare,
+      tone: 'brand',
+      spinning: false,
+    }
+  }
   if (item.kind === 'journey_event') {
     return {
       icon: JOURNEY_EVENT_ICONS[item.event_type] ?? CircleDot,
       // v2 颜色克制：节点平时中性，只有好 / 需关注 / 坏着色（info 类事件也中性）
       tone: JOURNEY_EVENT_TONES[item.event_type] === 'info' ? undefined : JOURNEY_EVENT_TONES[item.event_type] ?? 'neutral',
-      spinning: false
+      spinning: false,
     }
   }
   if (isActivityProcessing(item.activity)) return { icon: Loader2, tone: undefined, spinning: true }
   return {
     icon: getActivityMethodIcon(item.activity),
     tone: isActivityFailed(item.activity) ? 'danger' : undefined,
-    spinning: false
+    spinning: false,
   }
 }
 
@@ -171,7 +328,7 @@ const handleDelete = async (activity: CustomerTimelineActivity): Promise<void> =
   const confirmed = await confirmDialog(
     `确定删除客户活动吗？${method}，${summary}。删除后无法恢复。`,
     '删除客户活动',
-    { variant: 'destructive', confirmText: '删除' }
+    { variant: 'destructive', confirmText: '删除' },
   )
   if (confirmed) emit('delete', activity)
 }
@@ -181,23 +338,26 @@ const handleProcess = (activity: CustomerTimelineActivity): void => {
   emit('process', activity)
 }
 
-// Reading dialog pages over loaded activity items; at the end it pulls further pages.
+const handleDiscussionDeleted = (publicId: string): void => {
+  props.timeline.removeDiscussion(publicId)
+}
+
+// ==================== 阅读器（仅对正式跟进翻页） ====================
 const readingId = ref<string | null>(null)
 const activityItems = computed(() =>
-  items.value.filter((item): item is CustomerTimelineActivityItem => item.kind === 'activity')
+  items.value.filter((item): item is CustomerTimelineActivityItem => item.kind === 'activity'),
 )
 const readingIndex = computed(() => activityItems.value.findIndex((item) => item.id === readingId.value))
 const readingItem = computed(() => activityItems.value[readingIndex.value] ?? null)
 const readingHasNext = computed(() =>
-  readingIndex.value >= 0 && (readingIndex.value < activityItems.value.length - 1 || props.timeline.hasMore.value)
+  readingIndex.value >= 0 && (readingIndex.value < activityItems.value.length - 1 || props.timeline.hasMore.value),
 )
 
 const showNextReading = async (): Promise<void> => {
   const currentId = readingId.value
-  // Later pages may hold only journey events; keep paging until an activity or the end.
   while (readingIndex.value === activityItems.value.length - 1 && props.timeline.hasMore.value) {
     const loaded = items.value.length
-    await props.timeline.loadMore(props.customerId)
+    await props.timeline.loadMore(timelineTarget.value)
     if (readingId.value !== currentId || items.value.length === loaded) return
   }
   const next = activityItems.value[readingIndex.value + 1]
@@ -233,6 +393,7 @@ defineExpose({
   showNextReading,
   openReading,
   closeReading,
+  refreshTodos,
   processReading: (): void => {
     if (readingItem.value !== null) handleProcess(readingItem.value.activity)
   },
@@ -243,15 +404,56 @@ defineExpose({
 </script>
 
 <template>
-  <section class="customer-timeline" data-testid="customer-timeline-panel">
+  <section ref="panelRootRef" class="customer-timeline" data-testid="customer-timeline-panel">
+    <!-- 桌面端顶部三合一快捷框（无跟进权角色自动隐藏「记跟进」仅留「内部讨论 / 建待办」） -->
     <CustomerTimelineQuickInput
-      v-if="canCreate && showQuickInput"
+      v-if="showQuickInput && !readonly"
       ref="quickInput"
       :customer-id="customerId"
+      :customer-name="props.customerName"
       :journeys="props.journeys"
+      :locked-journey-id="props.lockedJourneyId"
+      :locked-journey-name="props.lockedJourneyName"
+      :can-create-activity="canCreate"
       @success="emit('created')"
+      @discussion-created="emit('discussion-mutated')"
+      @todo-created="handleTodoCreated"
+      @collaborators-granted="emit('collaborators-granted', $event)"
       @dirty-change="emit('quick-input-dirty-change', $event)"
     />
+
+    <!-- 移动端旅程动态顶部锁定提示条（对齐设计稿图 3） -->
+    <div
+      v-if="isJourneyMode && !showQuickInput"
+      class="tone-surface flex flex-col gap-1 rounded-lg px-3 py-2.5"
+      data-tone="brand"
+      data-testid="journey-timeline-mobile-banner"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-body font-semibold">仅展示关联到本旅程的动态</span>
+        <Badge v-if="lockedJourneyStageLabel" variant="status" data-tone="brand" class="shrink-0 font-medium">
+          {{ lockedJourneyStageLabel }}
+        </Badge>
+      </div>
+      <span class="text-caption opacity-85">
+        点右上角「+」新建的跟进、讨论与待办均自动绑定本旅程
+      </span>
+    </div>
+
+    <!-- 顶部固定可折叠「协作待办」区（置顶常驻，不随时间线沉底） -->
+    <TimelinePinnedTodos
+      v-if="showPinnedTodos"
+      ref="pinnedTodosRef"
+      :mode="isJourneyMode ? 'journey' : 'customer'"
+      :customer-id="customerId"
+      :journey-id="props.lockedJourneyId"
+      :readonly="props.readonly"
+      :elevated="props.elevated"
+      @count-change="emit('todo-count-change', $event)"
+      @changed="emit('todo-changed')"
+    />
+
+    <!-- 正式跟进状态带（仅来源有效客户活动，绝不受内部讨论/协作待办污染） -->
     <div v-if="statusBand !== null" class="customer-timeline__band" data-testid="timeline-status-band">
       <p
         v-if="nextStepText !== ''"
@@ -279,6 +481,7 @@ defineExpose({
       </p>
     </div>
 
+    <!-- 类型筛选 + 业务旅程下拉（旅程模式隐藏）+ 关键词搜索 -->
     <div v-if="showFilters" class="customer-timeline__filters">
       <Tabs :model-value="filter.type" class="customer-timeline__type-tabs w-auto" @update:model-value="changeType">
         <TabsList
@@ -297,7 +500,7 @@ defineExpose({
         </TabsList>
       </Tabs>
       <Select
-        v-if="timeline.journeyOptions.value.length > 1 || filter.journeyId !== null"
+        v-if="!isJourneyMode && (timeline.journeyOptions.value.length > 1 || filter.journeyId !== null)"
         :model-value="filter.journeyId ?? ALL_JOURNEYS"
         @update:model-value="changeFilter({ journeyId: $event === ALL_JOURNEYS || typeof $event !== 'string' ? null : $event })"
       >
@@ -318,7 +521,7 @@ defineExpose({
         <InputGroupInput
           v-model="searchText"
           class="text-body"
-          placeholder="搜索动态…"
+          :placeholder="searchPlaceholder"
           aria-label="搜索动态"
           autocomplete="off"
           data-testid="timeline-search"
@@ -352,11 +555,11 @@ defineExpose({
     <DataViewStatePanel
       v-else-if="items.length === 0"
       state="empty"
-      empty-title="还没有客户动态"
+      :empty-title="isJourneyMode ? '还没有旅程动态' : '还没有客户动态'"
       density="compact"
       data-testid="timeline-empty"
     >
-      <template v-if="canCreate" #empty-action>
+      <template v-if="canCreate && !readonly" #empty-action>
         <Button variant="outline" size="sm" @click="handleEmptyAdd">
           <Plus class="customer-timeline__button-icon" />
           添加活动
@@ -373,7 +576,12 @@ defineExpose({
       >
         <h4 class="customer-timeline__month-label">{{ group.label }}</h4>
         <ol class="customer-timeline__list">
-          <li v-for="item in group.items" :key="item.id" class="customer-timeline__entry">
+          <li
+            v-for="item in group.items"
+            :key="item.id"
+            class="customer-timeline__entry"
+            :class="{ 'customer-timeline__entry--discussion': item.kind === 'discussion' }"
+          >
             <span class="customer-timeline__node" aria-hidden="true">
               <span
                 class="customer-timeline__node-surface"
@@ -401,6 +609,18 @@ defineExpose({
               @delete="handleDelete(item.activity)"
               @view-journey="emit('view-journey', $event)"
             />
+            <CustomerTimelineDiscussionCard
+              v-else-if="item.kind === 'discussion'"
+              :item="item"
+              :customer-name="props.customerName"
+              :is-journey-mode="isJourneyMode"
+              :readonly="props.readonly"
+              :highlighted-public-id="highlightedDiscussionId"
+              @view-journey="emit('view-journey', $event)"
+              @collaborators-granted="emit('collaborators-granted', $event)"
+              @deleted="handleDiscussionDeleted"
+              @mutated="emit('discussion-mutated')"
+            />
             <CustomerTimelineJourneyNode
               v-else
               :item="item"
@@ -419,7 +639,7 @@ defineExpose({
           size="sm"
           :disabled="timeline.loadingMore.value"
           data-testid="timeline-load-more"
-          @click="timeline.loadMore(customerId)"
+          @click="timeline.loadMore(timelineTarget)"
         >
           <Loader2 v-if="timeline.loadingMore.value" class="customer-timeline__button-icon is-spinning" />
           {{ timeline.loadMoreError.value ? '重试' : '加载更多' }}
@@ -472,7 +692,7 @@ defineExpose({
 }
 
 .customer-timeline__search {
-  width: 200px;
+  width: 220px;
   margin-left: auto;
 }
 
@@ -685,14 +905,21 @@ defineExpose({
     padding: var(--mobile-body-top) var(--mobile-page-x) var(--mobile-body-bottom);
   }
 
-  .customer-timeline__type-tabs,
-  .customer-timeline__type-list {
+  .customer-timeline__type-tabs {
     width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .customer-timeline__type-list {
+    width: max-content;
+    min-width: 100%;
   }
 
   .customer-timeline__type-trigger {
-    flex: 1;
+    flex: 1 0 auto;
     padding: 0 $space-2;
+    font-size: var(--font-size-caption);
   }
 
   .customer-timeline__journey-select,
@@ -728,7 +955,7 @@ defineExpose({
       border-top: 1px solid var(--hairline);
     }
 
-    &:hover {
+    &:hover:not(.customer-timeline__entry--discussion) {
       background: var(--wash-hover);
     }
 

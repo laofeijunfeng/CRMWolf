@@ -37,6 +37,7 @@ interface Props {
   customerId: string
   open: boolean
   sourceTaskPublicId?: string | null
+  dealJourneyPublicId?: string | null
 }
 
 interface Emits {
@@ -120,7 +121,12 @@ async function submitActivity(
   formValues: FollowUpFormValues,
   mode: SubmitMode,
 ): Promise<void> {
-  const activity = toFollowUpActivityPayload(formValues)
+  const activity = {
+    ...toFollowUpActivityPayload(formValues),
+    ...(props.dealJourneyPublicId !== undefined && props.dealJourneyPublicId !== null && props.dealJourneyPublicId !== ''
+      ? { deal_journey_public_id: props.dealJourneyPublicId }
+      : {}),
+  }
   submittingMode.value = mode
   try {
     if (mode === 'activity_and_complete_tracking') {

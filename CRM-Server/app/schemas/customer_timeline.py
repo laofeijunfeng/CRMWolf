@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 
 from app.schemas.common import PaginatedResponse
 from app.schemas.customer_activity import CustomerActivityResponse
+from app.schemas.internal_discussion import DiscussionItem
 
-CustomerTimelineType = Literal["all", "activity", "journey"]
-
+CustomerTimelineType = Literal["all", "activity", "discussion", "journey"]
 
 class CustomerTimelineJourney(BaseModel):
     public_id: str = Field(..., description="业务旅程对外ID")
@@ -40,9 +40,16 @@ class CustomerTimelineJourneyEventItem(BaseModel):
     operator_name: str | None = Field(None, description="操作人姓名")
     journey: CustomerTimelineJourney
 
+class CustomerTimelineDiscussionItem(BaseModel):
+    kind: Literal["discussion"] = "discussion"
+    id: str = Field(..., description="时间线条目ID")
+    occurred_at: datetime = Field(..., description="发生时间")
+    discussion: DiscussionItem
+    journey: CustomerTimelineJourney | None = Field(None, description="所属业务旅程")
+
 
 CustomerTimelineItem = Annotated[
-    CustomerTimelineActivityItem | CustomerTimelineJourneyEventItem,
+    CustomerTimelineActivityItem | CustomerTimelineDiscussionItem | CustomerTimelineJourneyEventItem,
     Field(discriminator="kind"),
 ]
 
@@ -50,8 +57,8 @@ CustomerTimelineItem = Annotated[
 class CustomerTimelineCounts(BaseModel):
     all: int = Field(..., description="当前旅程与关键词筛选下全部条目数")
     activity: int = Field(..., description="当前旅程与关键词筛选下跟进条目数")
+    discussion: int = Field(0, description="当前旅程与关键词筛选下可见内部讨论数")
     journey: int = Field(..., description="当前旅程与关键词筛选下旅程节点数")
-
 
 class CustomerTimelineJourneyOption(CustomerTimelineJourney):
     count: int = Field(..., description="当前类型与关键词筛选下该旅程条目数")

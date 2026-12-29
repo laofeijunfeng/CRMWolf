@@ -10,11 +10,13 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from sqlalchemy import ColumnElement, Select, String, func, literal, or_, select, union_all
+from sqlalchemy import ColumnElement, Select, String, and_, exists, false, func, literal, or_, select, union_all
+from sqlalchemy.orm import aliased
 
 from app.core.list_query.catalogs.common import escape_like_wildcards
 from app.models.customer_activity import CustomerActivity
 from app.models.deal_journey import CustomerDealJourneyEvent, DealJourneyEventType
+from app.models.internal_discussion import InternalDiscussion, InternalDiscussionEntityType
 from app.models.team import UserTeam
 from app.models.user import User
 from app.services.customer_activity_meeting_markdown import clean_str_list
@@ -24,9 +26,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-TimelineKind = Literal["activity", "journey_event"]
-
-# Business milestones only; activity mirrors and association bookkeeping would duplicate the activity rows.
+TimelineKind = Literal["activity", "discussion", "journey_event"]
 TIMELINE_JOURNEY_EVENT_TYPES = frozenset(
     {
         DealJourneyEventType.OPPORTUNITY_CREATED,
@@ -76,28 +76,57 @@ class TimelineKeyword:
 
     like: str
     author_ids: tuple[str, ...]
+    author_int_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class TimelineDiscussionScope:
+    """Entities under a customer whose root discussions are visible to the viewer."""
+
+    include_customer: bool = False
+    journey_ids: tuple[int, ...] = ()
+    opportunity_ids: tuple[int, ...] = ()
+    contract_ids: tuple[int, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.include_customer or self.journey_ids or self.opportunity_ids or self.contract_ids)
+
+
+@dataclass(frozen=True)
+class TimelineDiscussionEntityCount:
+    entity_type: str
+    entity_id: int
+    deal_journey_id: int | None
+    count: int
+    latest_at: datetime | None
 
 
 @dataclass(frozen=True)
 class TimelineCounts:
     activity: int
+    discussion: int
     journey: int
 
     @property
     def all(self) -> int:
-        return self.activity + self.journey
-
-
+        return self.activity + self.discussion + self.journey
 class CustomerTimelineCRUD:
     @staticmethod
     def resolve_keyword(db: Session, *, team_id: int, keyword: str) -> TimelineKeyword:
         like = f"%{escape_like_wildcards(keyword)}%"
-        author_ids = db.scalars(
-            select(User.id)
-            .join(UserTeam, UserTeam.user_id == User.id)
-            .where(UserTeam.team_id == team_id, User.name.ilike(like, escape="\\"))
-        ).all()
-        return TimelineKeyword(like=like, author_ids=tuple(str(user_id) for user_id in author_ids))
+        author_ids = list(
+            db.scalars(
+                select(User.id)
+                .join(UserTeam, UserTeam.user_id == User.id)
+                .where(UserTeam.team_id == team_id, User.name.ilike(like, escape="\\"))
+            ).all()
+        )
+        return TimelineKeyword(
+            like=like,
+            author_ids=tuple(str(user_id) for user_id in author_ids),
+            author_int_ids=tuple(int(user_id) for user_id in author_ids),
+        )
 
     @staticmethod
     def _activity_filters(
@@ -141,12 +170,104 @@ class CustomerTimelineCRUD:
             )
         return filters
 
+
+    @staticmethod
+    def _discussion_filters(
+        team_id: int,
+        customer_id: int,
+        scope: TimelineDiscussionScope | None,
+        keyword: TimelineKeyword | None,
+    ) -> list[ColumnElement[bool]]:
+        if scope is None or scope.is_empty:
+            return [false()]
+        entity_clauses: list[ColumnElement[bool]] = []
+        if scope.include_customer:
+            entity_clauses.append(
+                and_(
+                    InternalDiscussion.entity_type == InternalDiscussionEntityType.CUSTOMER,
+                    InternalDiscussion.entity_id == customer_id,
+                )
+            )
+        if scope.journey_ids:
+            entity_clauses.append(
+                and_(
+                    InternalDiscussion.entity_type == InternalDiscussionEntityType.DEAL_JOURNEY,
+                    InternalDiscussion.entity_id.in_(scope.journey_ids),
+                )
+            )
+        if scope.opportunity_ids:
+            entity_clauses.append(
+                and_(
+                    InternalDiscussion.entity_type == InternalDiscussionEntityType.OPPORTUNITY,
+                    InternalDiscussion.entity_id.in_(scope.opportunity_ids),
+                )
+            )
+        if scope.contract_ids:
+            entity_clauses.append(
+                and_(
+                    InternalDiscussion.entity_type == InternalDiscussionEntityType.CONTRACT,
+                    InternalDiscussion.entity_id.in_(scope.contract_ids),
+                )
+            )
+        filters: list[ColumnElement[bool]] = [
+            InternalDiscussion.team_id == team_id,
+            InternalDiscussion.customer_id == customer_id,
+            InternalDiscussion.parent_id.is_(None),
+            or_(*entity_clauses),
+        ]
+        if keyword is not None:
+            reply = aliased(InternalDiscussion)
+            reply_match_clauses: list[ColumnElement[bool]] = [
+                reply.content.ilike(keyword.like, escape="\\"),
+            ]
+            root_match_clauses: list[ColumnElement[bool]] = [
+                and_(
+                    InternalDiscussion.deleted_at.is_(None),
+                    InternalDiscussion.content.ilike(keyword.like, escape="\\"),
+                ),
+            ]
+            if keyword.author_int_ids:
+                root_match_clauses.append(
+                    and_(
+                        InternalDiscussion.deleted_at.is_(None),
+                        InternalDiscussion.author_id.in_(keyword.author_int_ids),
+                    )
+                )
+                reply_match_clauses.append(reply.author_id.in_(keyword.author_int_ids))
+            root_match_clauses.append(
+                exists(
+                    select(literal(1)).where(
+                        reply.team_id == team_id,
+                        reply.parent_id == InternalDiscussion.id,
+                        reply.deleted_at.is_(None),
+                        or_(*reply_match_clauses),
+                    )
+                )
+            )
+            filters.append(or_(*root_match_clauses))
+        return filters
     def counts(
-        self, db: Session, *, team_id: int, customer_id: int, journey_id: int | None, keyword: TimelineKeyword | None
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer_id: int,
+        journey_id: int | None,
+        discussion_scope: TimelineDiscussionScope | None,
+        keyword: TimelineKeyword | None,
     ) -> TimelineCounts:
         activity = db.scalar(
             select(func.count(CustomerActivity.id)).where(
                 *self._activity_filters(team_id, customer_id, journey_id, keyword)
+            )
+        )
+        discussion = (
+            0
+            if discussion_scope is None or discussion_scope.is_empty
+            else db.scalar(
+                select(func.count(InternalDiscussion.id)).where(
+                    *self._discussion_filters(team_id, customer_id, discussion_scope, keyword)
+                )
             )
         )
         journey = db.scalar(
@@ -154,7 +275,11 @@ class CustomerTimelineCRUD:
                 *self._event_filters(team_id, customer_id, journey_id, keyword)
             )
         )
-        return TimelineCounts(activity=int(activity or 0), journey=int(journey or 0))
+        return TimelineCounts(
+            activity=int(activity or 0),
+            discussion=int(discussion or 0),
+            journey=int(journey or 0),
+        )
 
     def page(
         self,
@@ -163,8 +288,10 @@ class CustomerTimelineCRUD:
         team_id: int,
         customer_id: int,
         include_activities: bool,
+        include_discussions: bool,
         include_events: bool,
         journey_id: int | None,
+        discussion_scope: TimelineDiscussionScope | None,
         keyword: TimelineKeyword | None,
         skip: int,
         limit: int,
@@ -177,6 +304,14 @@ class CustomerTimelineCRUD:
                     CustomerActivity.id.label("id"),
                     CustomerActivity.occurred_at.label("occurred_at"),
                 ).where(*self._activity_filters(team_id, customer_id, journey_id, keyword))
+            )
+        if include_discussions and discussion_scope is not None and not discussion_scope.is_empty:
+            parts.append(
+                select(
+                    literal("discussion", type_=String).label("kind"),
+                    InternalDiscussion.id.label("id"),
+                    InternalDiscussion.created_time.label("occurred_at"),
+                ).where(*self._discussion_filters(team_id, customer_id, discussion_scope, keyword))
             )
         if include_events:
             parts.append(
@@ -197,7 +332,6 @@ class CustomerTimelineCRUD:
             .limit(limit)
         ).all()
         return [TimelineRef(kind=row.kind, id=int(row.id)) for row in rows]
-
     def journey_counts(
         self,
         db: Session,
@@ -247,16 +381,61 @@ class CustomerTimelineCRUD:
                 merged[key] = TimelineJourneyCount(journey_id=key, count=previous.count + int(count), latest_at=latest)
         return list(merged.values())
 
+
+    def discussion_entity_counts(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer_id: int,
+        discussion_scope: TimelineDiscussionScope | None,
+        keyword: TimelineKeyword | None,
+    ) -> list[TimelineDiscussionEntityCount]:
+        if discussion_scope is None or discussion_scope.is_empty:
+            return []
+        query = (
+            select(
+                InternalDiscussion.entity_type,
+                InternalDiscussion.entity_id,
+                InternalDiscussion.deal_journey_id,
+                func.count(InternalDiscussion.id),
+                func.max(InternalDiscussion.created_time),
+            )
+            .where(
+                *self._discussion_filters(team_id, customer_id, discussion_scope, keyword),
+                InternalDiscussion.entity_type != InternalDiscussionEntityType.CUSTOMER,
+            )
+            .group_by(
+                InternalDiscussion.entity_type,
+                InternalDiscussion.entity_id,
+                InternalDiscussion.deal_journey_id,
+            )
+        )
+        return [
+            TimelineDiscussionEntityCount(
+                entity_type=str(entity_type),
+                entity_id=int(entity_id),
+                deal_journey_id=int(deal_journey_id) if deal_journey_id is not None else None,
+                count=int(count),
+                latest_at=latest_at,
+            )
+            for entity_type, entity_id, deal_journey_id, count, latest_at in db.execute(query).all()
+        ]
     @staticmethod
-    def status_source(db: Session, *, team_id: int, customer_id: int) -> TimelineStatusSource | None:
+    def status_source(
+        db: Session, *, team_id: int, customer_id: int, journey_id: int | None = None
+    ) -> TimelineStatusSource | None:
         """Latest valid activity carrying a next step or risks; risks live in JSON text, so scan newest-first."""
+        filters: list[ColumnElement[bool]] = [
+            CustomerActivity.team_id == team_id,
+            CustomerActivity.customer_id == customer_id,
+            CustomerActivity.effectiveness_is_valid.is_(True),
+        ]
+        if journey_id is not None:
+            filters.append(CustomerActivity.deal_journey_id == journey_id)
         query = (
             select(CustomerActivity.next_action, CustomerActivity.next_follow_time, CustomerActivity.content_json)
-            .where(
-                CustomerActivity.team_id == team_id,
-                CustomerActivity.customer_id == customer_id,
-                CustomerActivity.effectiveness_is_valid.is_(True),
-            )
+            .where(*filters)
             .order_by(CustomerActivity.occurred_at.desc(), CustomerActivity.id.desc())
         )
         batch_size = 50
@@ -289,6 +468,16 @@ class CustomerTimelineCRUD:
             return {}
         rows = db.query(CustomerDealJourneyEvent).filter(
             CustomerDealJourneyEvent.team_id == team_id, CustomerDealJourneyEvent.id.in_(ids)
+        )
+        return {int(row.id): row for row in rows}
+
+    @staticmethod
+    def discussions_by_ids(db: Session, *, team_id: int, ids: list[int]) -> dict[int, InternalDiscussion]:
+        if not ids:
+            return {}
+        rows = db.query(InternalDiscussion).filter(
+            InternalDiscussion.team_id == team_id,
+            InternalDiscussion.id.in_(ids),
         )
         return {int(row.id): row for row in rows}
 

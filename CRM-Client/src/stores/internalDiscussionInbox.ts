@@ -109,53 +109,23 @@ export const useInternalDiscussionInboxStore = defineStore('internalDiscussionIn
     target: DiscussionOpenTarget,
     discussionPublicId: string,
   ): void => {
-    if (
-      target.entity_type === 'CUSTOMER'
-      && target.customer_public_id !== null
-      && target.customer_public_id !== undefined
-      && target.customer_public_id !== ''
-    ) {
-      globalSearchStore.openCustomerSheet(target.customer_public_id, {
-        targetPanel: 'collaboration',
-        targetDiscussionId: discussionPublicId,
-      })
-      return
-    }
-    if (
-      target.entity_type === 'OPPORTUNITY'
-      && target.opportunity_public_id !== null
-      && target.opportunity_public_id !== undefined
-      && target.opportunity_public_id !== ''
-    ) {
-      globalSearchStore.openOpportunitySheet(target.opportunity_public_id, {
-        targetDiscussionId: discussionPublicId,
-      })
-      return
-    }
-    if (
-      target.entity_type === 'DEAL_JOURNEY'
-      && target.customer_public_id !== null
-      && target.customer_public_id !== undefined
-      && target.customer_public_id !== ''
-      && target.journey_public_id !== null
-      && target.journey_public_id !== undefined
-      && target.journey_public_id !== ''
-    ) {
+    const customerId = target.customer_public_id ?? ''
+    const journeyId = target.journey_public_id ?? ''
+    if (journeyId !== '' && customerId !== '') {
       globalSearchStore.openDealJourneySheet(
-        target.customer_public_id,
-        target.journey_public_id,
+        customerId,
+        journeyId,
         undefined,
-        { targetDiscussionId: discussionPublicId },
+        {
+          targetTab: 'timeline',
+          targetDiscussionId: discussionPublicId,
+        },
       )
       return
     }
-    if (
-      target.entity_type === 'CONTRACT'
-      && target.contract_id !== null
-      && target.contract_id !== undefined
-      && target.contract_id > 0
-    ) {
-      globalSearchStore.openContractSheet(target.contract_id, {
+    if (customerId !== '') {
+      globalSearchStore.openCustomerSheet(customerId, {
+        targetPanel: 'followup',
         targetDiscussionId: discussionPublicId,
       })
     }

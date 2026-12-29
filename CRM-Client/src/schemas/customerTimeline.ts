@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { BusinessDateTimeStringSchema, NullableStringSchema } from './common'
+import { DiscussionItemSchema } from './internalDiscussion'
 
-export const CustomerTimelineTypeSchema = z.enum(['all', 'activity', 'journey'])
-
+export const CustomerTimelineTypeSchema = z.enum(['all', 'activity', 'discussion', 'journey'])
 export const CustomerTimelineJourneySchema = z.object({
   public_id: z.string().min(1),
   name: z.string(),
@@ -62,6 +62,14 @@ export const CustomerTimelineActivityItemSchema = z.object({
   journey: CustomerTimelineJourneySchema.nullable()
 })
 
+export const CustomerTimelineDiscussionItemSchema = z.object({
+  kind: z.literal('discussion'),
+  id: z.string().min(1),
+  occurred_at: BusinessDateTimeStringSchema,
+  discussion: DiscussionItemSchema,
+  journey: CustomerTimelineJourneySchema.nullable()
+})
+
 export const CustomerTimelineJourneyEventItemSchema = z.object({
   kind: z.literal('journey_event'),
   id: z.string().min(1),
@@ -75,6 +83,7 @@ export const CustomerTimelineJourneyEventItemSchema = z.object({
 export const CustomerTimelineResponseSchema = z.object({
   items: z.array(z.discriminatedUnion('kind', [
     CustomerTimelineActivityItemSchema,
+    CustomerTimelineDiscussionItemSchema,
     CustomerTimelineJourneyEventItemSchema
   ])),
   total: z.number().int().min(0),
@@ -84,6 +93,7 @@ export const CustomerTimelineResponseSchema = z.object({
   counts: z.object({
     all: z.number().int().min(0),
     activity: z.number().int().min(0),
+    discussion: z.number().int().min(0),
     journey: z.number().int().min(0)
   }),
   journey_options: z.array(CustomerTimelineJourneySchema.extend({
@@ -101,6 +111,7 @@ export const CustomerTimelineResponseSchema = z.object({
 export type CustomerTimelineType = z.infer<typeof CustomerTimelineTypeSchema>
 export type CustomerTimelineJourney = z.infer<typeof CustomerTimelineJourneySchema>
 export type CustomerTimelineActivityPayload = z.infer<typeof CustomerTimelineActivitySchema>
+export type CustomerTimelineDiscussionItem = z.infer<typeof CustomerTimelineDiscussionItemSchema>
 export type CustomerTimelineJourneyEventItem = z.infer<typeof CustomerTimelineJourneyEventItemSchema>
 export type CustomerTimelineResponsePayload = z.infer<typeof CustomerTimelineResponseSchema>
 export type CustomerTimelineStatusBand = NonNullable<CustomerTimelineResponsePayload['status_band']>

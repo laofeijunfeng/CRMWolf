@@ -59,8 +59,8 @@ const props = withDefaults(defineProps<Props>(), {
 const emit = defineEmits<{
   submit: [payload: DiscussionComposerSubmitPayload]
   cancel: []
+  'dirty-change': [dirty: boolean]
 }>()
-
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const content = ref('')
 const selectedTargetKey = ref<string>(`${props.entityType}:${props.entityId}`)
@@ -165,7 +165,9 @@ const unauthorizedNamesText = computed(() =>
   unauthorizedMentioned.value.map(c => c.name).join('、'),
 )
 
-const canSubmit = computed(() => content.value.trim().length > 0 && !props.submitting)
+const isDirty = computed(() => content.value.trim().length > 0)
+const canSubmit = computed(() => isDirty.value && !props.submitting)
+watch(isDirty, (dirty) => emit('dirty-change', dirty), { flush: 'sync' })
 
 async function loadMentionCandidates(query: string): Promise<void> {
   if (props.mode === 'redacted') {
@@ -360,12 +362,12 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  if (isDirty.value) emit('dirty-change', false)
   if (debounceTimer !== undefined) {
     window.clearTimeout(debounceTimer)
   }
   abortController?.abort()
 })
-
 function flatIndexOf(userId: number): number {
   return flatCandidates.value.findIndex(c => c.user_id === userId)
 }

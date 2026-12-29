@@ -1076,3 +1076,135 @@ def test_redacted_reply_blocks_unauthorized_mention_escalation() -> None:
         ),
     )
     assert ok_reply.reply.content == "@陈思远 建议上限压到 10%"
+
+
+def test_crm330_discussion_routing_to_journey_or_customer_and_contract_only_redacted_fallback() -> None:
+    """CRM-330: contract/opp discussions route to DEAL_JOURNEY (or CUSTOMER fallback);
+    custom contract-only role without customer/journey access degrades to redacted with zero 403.
+    """
+    db = _make_session()
+    w = _seed_workspace(db)
+    svc = _service()
+
+    # Add custom contract-only role (contract:view:all ONLY, no customer:view:* or opportunity:view:*)
+    contract_only_user = User(id=20, email="contract_only@test.com", name="法务专员", status=UserStatus.ACTIVE)
+    db.add(contract_only_user)
+    db.add(UserTeam(user_id=20, team_id=1))
+    role_contract_only = Role(id=20, name="仅合同专员", team_id=1)
+    db.add(role_contract_only)
+    db.flush()
+    perm_contract_all = db.query(Permission).filter(Permission.code == "contract:view:all").one()
+    db.add(RolePermission(role_id=role_contract_only.id, permission_id=perm_contract_all.id))
+    db.add(UserRole(user_id=contract_only_user.id, role_id=role_contract_only.id, team_id=1))
+    db.commit()
+
+    # 1. Discussion on contract linked to journey: mentions finance (has customer+contract) AND contract_only
+    created = svc.create_discussion(
+        db,
+        team_id=1,
+        current_user=w["sales"],
+        payload=DiscussionCreateRequest(
+            entity_type="CONTRACT",
+            entity_id=str(w["contract"].id),
+            content="@许晴 @法务专员 复核第 4 条违约金",
+            mentioned_user_ids=[w["finance"].id, contract_only_user.id],
+        ),
+    )
+
+    # Finance (can view contract AND journey) -> routes straight to DEAL_JOURNEY timeline!
+    fin_inbox = svc.list_inbox(db, team_id=1, current_user=w["finance"], filter_mode="unread")
+    assert fin_inbox.items[0].access_mode == "full"
+    assert fin_inbox.items[0].open_target is not None
+    assert fin_inbox.items[0].open_target.entity_type == "DEAL_JOURNEY"
+    assert fin_inbox.items[0].open_target.journey_public_id == w["journey"].public_id
+
+    fin_resolved = svc.resolve_discussion(
+        db, team_id=1, current_user=w["finance"], public_id=created.item.public_id
+    )
+    assert fin_resolved.access_mode == "full"
+    assert fin_resolved.open_target is not None
+    assert fin_resolved.open_target.entity_type == "DEAL_JOURNEY"
+    assert fin_resolved.open_target.journey_public_id == w["journey"].public_id
+
+    # Contract-only user (can view contract, CANNOT view journey or customer) -> degrades to redacted, ZERO 403!
+    co_inbox = svc.list_inbox(db, team_id=1, current_user=contract_only_user, filter_mode="unread")
+    assert co_inbox.items[0].access_mode == "redacted"
+    assert co_inbox.items[0].open_target is None
+
+    co_resolved = svc.resolve_discussion(
+        db, team_id=1, current_user=contract_only_user, public_id=created.item.public_id
+    )
+    assert co_resolved.access_mode == "redacted"
+    assert co_resolved.open_target is None
+    assert co_resolved.redacted_thread is not None
+
+    # Contract-only user replies in redacted modal -> syncs back to same thread
+    co_reply = svc.create_redacted_reply(
+        db,
+        team_id=1,
+        current_user=contract_only_user,
+        public_id=created.item.public_id,
+        payload=RedactedReplyCreateRequest(content="违约金 10% 合规通过", mentioned_user_ids=[w["sales"].id]),
+    )
+    assert co_reply.reply.content == "违约金 10% 合规通过"
+
+    # Feishu jobs split cleanly: authorized (destination_label="所属旅程动态") for finance,
+    # redacted for contract_only.
+    jobs = (
+        db.query(OutboundNotificationJob)
+        .filter(OutboundNotificationJob.event_type == OutboundNotificationEventType.DISCUSSION_NOTIFY)
+        .all()
+    )
+    auth_jobs = [
+        j
+        for j in jobs
+        if j.payload_json.get("mode") == "authorized" and w["finance"].id in j.recipient_user_ids
+    ]
+    redacted_jobs = [
+        j
+        for j in jobs
+        if j.payload_json.get("mode") == "redacted" and contract_only_user.id in j.recipient_user_ids
+    ]
+    assert len(auth_jobs) == 1
+    assert auth_jobs[0].payload_json.get("destination_label") == "所属旅程动态"
+    assert len(redacted_jobs) == 1
+
+    # 2. Orphan opportunity (no journey) routes to CUSTOMER timeline for authorized viewer
+    orphan_opp = Opportunity(
+        id=999,
+        team_id=1,
+        opportunity_number="SJ-2026-999",
+        opportunity_name="无旅程商机",
+        customer_id=w["customer"].id,
+        deal_journey_id=None,
+        total_amount=Decimal("100000"),
+        user_count=5,
+        unit_price=Decimal("20000"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        purchase_type="NEW",
+        expected_closing_date=date(2026, 12, 31),
+        owner_id=str(w["sales"].id),
+        creator_id=str(w["sales"].id),
+    )
+    db.add(orphan_opp)
+    db.commit()
+    orphan_disc = svc.create_discussion(
+        db,
+        team_id=1,
+        current_user=w["sales"],
+        payload=DiscussionCreateRequest(
+            entity_type="OPPORTUNITY",
+            entity_id=orphan_opp.public_id,
+            content="@周敏 确认下这个历史无旅程商机",
+            mentioned_user_ids=[w["presales_collab"].id],
+        ),
+    )
+    orphan_resolved = svc.resolve_discussion(
+        db, team_id=1, current_user=w["presales_collab"], public_id=orphan_disc.item.public_id
+    )
+    assert orphan_resolved.access_mode == "full"
+    assert orphan_resolved.open_target is not None
+    assert orphan_resolved.open_target.entity_type == "CUSTOMER"
+    assert orphan_resolved.open_target.customer_public_id == w["customer"].public_id
+    assert orphan_resolved.open_target.journey_public_id is None

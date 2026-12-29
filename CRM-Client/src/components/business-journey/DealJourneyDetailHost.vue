@@ -47,6 +47,7 @@ interface Props {
   journeyId: string
   journeyName?: string
   journey?: DealJourney | null
+  targetTab?: 'overview' | 'timeline' | null | undefined
   targetDiscussionId?: string | null | undefined
   embedded?: boolean
   canEditCustomerBilling?: boolean | null
@@ -103,6 +104,7 @@ interface JourneyContentExpose {
   journeyName?: string
   refreshNote?: () => Promise<void>
   syncDealNote?: (saved: CollaborationNoteResponse) => void
+  guardClose?: () => Promise<boolean>
 }
 
 interface SelectedPaymentRecord {
@@ -121,6 +123,7 @@ const props = withDefaults(defineProps<Props>(), {
   customerName: '',
   journeyName: '',
   journey: null,
+  targetTab: null,
   targetDiscussionId: null,
   embedded: false,
   canEditCustomerBilling: null,
@@ -260,8 +263,8 @@ function createOpportunityNode(opportunity: Opportunity, journeyNodeId: string):
 function createDealNoteNode(journeyNodeId: string): DetailContextNode {
   return {
     type: 'deal-note',
-    id: props.journeyId,
-    label: '大单协作笔记',
+    id: props.customerId,
+    label: '客户长期笔记',
     parentType: 'journey',
     parentId: journeyNodeId,
     source: 'related-object',
@@ -422,7 +425,7 @@ async function handleNotePaneClose(): Promise<void> {
 }
 
 async function handleViewContract(contract: ContractListResponse): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const internalNodes = detailContextStack.nodes.value
   const journeyNode = internalNodes[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
@@ -434,7 +437,7 @@ async function handleViewContract(contract: ContractListResponse): Promise<void>
 
 // v3 图 75 / 88：旅程入口行（只有一份）或展开块里的记录行点了一条，右栏直接换成那份单据，路径末段是记录名
 async function handleViewInvoice(application: InvoiceApplicationResponse): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const journeyNode = detailContextStack.nodes.value[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
   const invoiceNode = createInvoiceNode(application, journeyNode.id)
@@ -444,7 +447,7 @@ async function handleViewInvoice(application: InvoiceApplicationResponse): Promi
 }
 
 async function handleViewLicense(application: LicenseApplicationResponse): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const journeyNode = detailContextStack.nodes.value[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
   selectedLicense.value = application
@@ -467,7 +470,7 @@ function handleInvoiceVisibleChange(open: boolean): void {
 
 // 商机入口行：点行直接进商机详情（路径 客户 › 旅程 › 商机名）
 async function handleViewOpportunity(opportunity: Opportunity): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const journeyNode = detailContextStack.nodes.value[0]
   if (journeyNode === undefined || journeyNode.type !== 'journey') return
   const opportunityNode = createOpportunityNode(opportunity, journeyNode.id)
@@ -477,7 +480,7 @@ async function handleViewOpportunity(opportunity: Opportunity): Promise<void> {
 }
 
 async function handleViewPaymentPlan(planId: number, plan?: PaymentPlanResponse): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const paymentPlan = plan === undefined ? null : (plan.id === planId ? plan : { ...plan, id: planId })
   if (paymentPlan === null) return
   const internalNodes = detailContextStack.nodes.value
@@ -530,7 +533,7 @@ function handlePlanViewContract(contractId: number, plan?: PaymentPlanResponse):
 }
 
 async function handleContextBack(): Promise<void> {
-  if (!(await guardDirtyNote('close'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('close'))) return
   if (detailContextStack.depth.value > 1) {
     const removedNodes = detailContextStack.nodes.value.slice(-1)
     detailContextStack.pop()
@@ -547,7 +550,7 @@ async function handleContextBack(): Promise<void> {
 }
 
 async function handleContextNavigate(displayIndex: number): Promise<void> {
-  if (!(await guardDirtyNote('leave'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   if (displayIndex < props.contextPrefix.length) {
     emit('view-customer', props.contextPrefix[displayIndex]?.id ?? props.customerId)
     return
@@ -563,7 +566,7 @@ async function handleContextNavigate(displayIndex: number): Promise<void> {
 }
 
 async function handleContextClose(): Promise<void> {
-  if (!(await guardDirtyNote('close'))) return
+  if (isDealNoteFocused.value && !(await guardDirtyNote('close'))) return
   emit('close')
 }
 
@@ -575,7 +578,11 @@ function handleContentViewJourney(): void {
 defineExpose({
   back: handleContextBack,
   navigate: handleContextNavigate,
-  guardClose: () => guardDirtyNote('close'),
+  guardClose: async (): Promise<boolean> => {
+    if (!(await guardDirtyNote('close'))) return false
+    if (journeyContentRef.value?.guardClose && !(await journeyContentRef.value.guardClose())) return false
+    return true
+  },
   nodes: displayNodes,
   /** 并排布局下外壳要跟着变宽（DetailSheetContent 的 split）；单栏栈永远是 single */
   splitMode,
@@ -754,6 +761,7 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
         :customer-id="customerId"
         :journey-id="journeyId"
         :journey="journey ?? null"
+        :target-tab="targetTab ?? null"
         :target-discussion-id="targetDiscussionId ?? null"
         :embedded="embedded ?? false"
         :show-breadcrumb="false"
@@ -794,9 +802,9 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     <CollaborationNoteSplitPane
       v-if="isDealNoteFocused"
       ref="notePaneRef"
-      :key="`deal-note-${journeyId}-${noteForceReadonly ? 'ro' : 'rw'}`"
-      entity-type="DEAL_JOURNEY"
-      :entity-id="journeyId"
+      :key="`customer-note-${customerId}-${noteForceReadonly ? 'ro' : 'rw'}`"
+      entity-type="CUSTOMER"
+      :entity-id="customerId"
       :initial-note="openedNoteSnapshot"
       :force-readonly="noteForceReadonly"
       :elevated="elevated"
@@ -815,7 +823,6 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       @close="handleContextClose"
       @refresh="refreshJourneyAfterChildAction"
       @view-journey="handleContentViewJourney"
-      @open-note="handleOpenDealNote($event, false)"
     />
 
     <ContractDetailContent v-bind="elevated ? { elevated: true } : {}"
@@ -831,7 +838,6 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
       @reject="refreshJourneyAfterChildAction"
       @view-journey="handleContentViewJourney"
       @close="handleContextClose"
-      @open-note="handleOpenDealNote($event, true)"
     />
 
     <PaymentPlanDetailContent v-bind="elevated ? { elevated: true } : {}"
@@ -914,8 +920,8 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
 
   <CollaborationNoteModal
     :open="noteModalOpen"
-    entity-type="DEAL_JOURNEY"
-    :entity-id="journeyId"
+    entity-type="CUSTOMER"
+    :entity-id="customerId"
     :initial-note="openedNoteSnapshot"
     :force-readonly="noteForceReadonly"
     :elevated="true"

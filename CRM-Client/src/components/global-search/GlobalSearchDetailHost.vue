@@ -73,7 +73,6 @@ function handleViewCustomer(customerId: string): void {
     v-else-if="activeSheet?.type === 'opportunity'"
     :visible="opportunityVisible"
     :opportunity-id="activeSheet.opportunityId"
-    :target-discussion-id="activeSheet.targetDiscussionId ?? null"
     @update:visible="opportunityVisible = $event"
   />
 
@@ -81,7 +80,6 @@ function handleViewCustomer(customerId: string): void {
     v-else-if="activeSheet?.type === 'contract'"
     :visible="contractVisible"
     :contract-id="activeSheet.contractId"
-    :target-discussion-id="activeSheet.targetDiscussionId ?? null"
     @update:visible="contractVisible = $event"
   />
 
@@ -98,6 +96,7 @@ function handleViewCustomer(customerId: string): void {
     :customer-id="activeSheet.customerId"
     :journey-id="activeSheet.journeyId"
     :journey-name="activeSheet.journeyName ?? ''"
+    :target-tab="activeSheet.targetTab ?? null"
     :target-discussion-id="activeSheet.targetDiscussionId ?? null"
     @update:visible="journeyVisible = $event"
     @view-customer="handleViewCustomer"

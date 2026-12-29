@@ -36,7 +36,6 @@ import {
   DetailInfoStrip,
   DetailRowList,
   DetailRecordMeta,
-  DetailSheetAddMenu,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -48,10 +47,8 @@ import {
   PlanRow,
   SpecTable,
   type DetailInfoItem,
-  type DetailSheetAddMenuItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
-import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
 import {
   Dialog,
   DialogContent,
@@ -1549,13 +1546,6 @@ onBeforeUnmount((): void => {
   revokeLocalFileUrl('complete-new')
   revokeLocalFileUrl('red-offset')
 })
-const invoiceTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
-const invoiceMobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
-  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !isSourceMode.value && Boolean(invoiceInfo.value) },
-])
-function handleInvoiceMobileAddSelect(id: string): void {
-  if (id === 'collaboration-todo') invoiceTodosGroupRef.value?.openMobileCreate()
-}
 </script>
 
 <template>
@@ -1588,12 +1578,8 @@ function handleInvoiceMobileAddSelect(id: string): void {
         title="发票详情"
         @back="handleOpenChange(false)"
       >
-        <template v-if="invoiceInfo" #right>
-          <DetailSheetAddMenu
-            :items="invoiceMobileAddItems"
-            @select="handleInvoiceMobileAddSelect"
-          />
-          <DropdownMenu v-if="canRedOffset || canDelete">
+        <template v-if="invoiceInfo && (canRedOffset || canDelete)" #right>
+          <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <Button type="button" variant="ghost" size="icon" class="mobile-detail-bar-action" aria-label="更多操作">
                 <MoreHorizontal aria-hidden="true" />
@@ -1739,16 +1725,6 @@ function handleInvoiceMobileAddSelect(id: string): void {
               :tiles="basicInfoMobileTiles"
               :items="basicInfoMobileItems"
               :audit="basicInfoMobileAudit"
-            />
-
-            <EntityCollaborationTodosGroup
-              v-if="isMobile && invoiceInfo"
-              ref="invoiceTodosGroupRef"
-              entity-type="INVOICE"
-              :entity-id="invoiceInfo.id"
-              :entity-label="invoiceInfo.application_number || invoiceInfo.invoice_title_text"
-              :readonly="isSourceMode"
-              @changed="emit('refresh')"
             />
             <template v-for="card in reissueTimeline" :key="card.reissue.id">
               <MobileAttributeCard
@@ -1912,15 +1888,6 @@ function handleInvoiceMobileAddSelect(id: string): void {
                     </template>
                   </DetailFieldTable>
                 </DetailGroup>
-
-                <EntityCollaborationTodosGroup
-                  ref="invoiceTodosGroupRef"
-                  entity-type="INVOICE"
-                  :entity-id="invoiceInfo.id"
-                  :entity-label="invoiceInfo.application_number || invoiceInfo.invoice_title_text"
-                  :readonly="isSourceMode"
-                  @changed="emit('refresh')"
-                />
 
                 <DetailGroup title="商品明细" :icon="Package" tone="warning">
                   <SpecTable :items="invoiceItemRows" :columns="3" />

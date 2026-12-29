@@ -133,7 +133,7 @@ beforeEach(() => {
   vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
   vi.spyOn(customerTimelineApi, 'getCustomerTimeline').mockResolvedValue({
     items: [], total: 0, page: 1, page_size: 50, total_pages: 0,
-    counts: { all: 0, activity: 0, journey: 0 }, journey_options: [], unfiltered_total: 0, status_band: null,
+    counts: { all: 0, activity: 0, discussion: 0, journey: 0 }, journey_options: [], unfiltered_total: 0, status_band: null,
   })
 })
 

@@ -3,11 +3,14 @@ import { normalizeActivity, type CustomerActivityResponse } from '@/api/customer
 import {
   CustomerTimelineResponseSchema,
   type CustomerTimelineActivityPayload,
+  type CustomerTimelineDiscussionItem,
   type CustomerTimelineJourney,
   type CustomerTimelineJourneyEventItem,
   type CustomerTimelineResponsePayload,
   type CustomerTimelineType
 } from '@/schemas/customerTimeline'
+
+export type { CustomerTimelineDiscussionItem }
 
 export type CustomerTimelineActivity = CustomerActivityResponse & { display_summary: string }
 
@@ -19,7 +22,10 @@ export interface CustomerTimelineActivityItem {
   journey: CustomerTimelineJourney | null
 }
 
-export type CustomerTimelineItem = CustomerTimelineActivityItem | CustomerTimelineJourneyEventItem
+export type CustomerTimelineItem =
+  | CustomerTimelineActivityItem
+  | CustomerTimelineDiscussionItem
+  | CustomerTimelineJourneyEventItem
 
 export type CustomerTimelinePage = Omit<CustomerTimelineResponsePayload, 'items'> & {
   items: CustomerTimelineItem[]
@@ -55,6 +61,13 @@ const toActivity = (activity: CustomerTimelineActivityPayload): CustomerTimeline
   })
 }
 
+const toTimelinePage = (parsed: CustomerTimelineResponsePayload): CustomerTimelinePage => ({
+  ...parsed,
+  items: parsed.items.map((item): CustomerTimelineItem =>
+    item.kind === 'activity' ? { ...item, activity: toActivity(item.activity) } : item
+  )
+})
+
 const customerTimelineApi = {
   getCustomerTimeline: async (customerPublicId: string, query: CustomerTimelineQuery): Promise<CustomerTimelinePage> => {
     const params = {
@@ -67,12 +80,22 @@ const customerTimelineApi = {
     const parsed = CustomerTimelineResponseSchema.parse(
       await request.get(`/v1/customers/${customerPublicId}/timeline`, { params })
     )
-    return {
-      ...parsed,
-      items: parsed.items.map((item): CustomerTimelineItem =>
-        item.kind === 'activity' ? { ...item, activity: toActivity(item.activity) } : item
-      )
+    return toTimelinePage(parsed)
+  },
+  getJourneyTimeline: async (
+    journeyPublicId: string,
+    query: Omit<CustomerTimelineQuery, 'dealJourneyId'>
+  ): Promise<CustomerTimelinePage> => {
+    const params = {
+      type: query.type,
+      skip: query.skip,
+      limit: query.limit,
+      ...(query.keyword !== '' ? { keyword: query.keyword } : {})
     }
+    const parsed = CustomerTimelineResponseSchema.parse(
+      await request.get(`/v1/business-journeys/${journeyPublicId}/timeline`, { params })
+    )
+    return toTimelinePage(parsed)
   }
 }
 

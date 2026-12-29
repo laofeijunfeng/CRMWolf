@@ -19,6 +19,7 @@ from app.models.deal_journey import CustomerDealJourney
 from app.models.opportunity import Opportunity
 from app.schemas.common import PaginatedResponse
 from app.schemas.customer import OwnerListResponse
+from app.schemas.customer_timeline import CustomerTimelineResponse, CustomerTimelineType
 from app.schemas.deal_journey import (
     BusinessJourneyBoardResponse,
     BusinessJourneyDetailResponse,
@@ -33,6 +34,7 @@ from app.services.business_journey_query_service import (
     JourneyScopeTab,
     business_journey_query_service,
 )
+from app.services.customer_timeline_service import build_customer_timeline
 from app.services.deal_journey_progress import load_cumulative_progress_percentages
 from app.utils.public_id import is_deal_journey_public_id
 
@@ -40,6 +42,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from app.core.list_query.types import FilterCondition, SortCondition
+    from app.models.user import User
 
 router = APIRouter(prefix="/v1/business-journeys", tags=["业务旅程"])
 _VIEW_ACCESS_LEVELS = tuple(
@@ -414,4 +417,50 @@ def get_business_journey_detail(
         permission_codes=request.permission_codes,
         member_customer_ids=_member_customer_ids(db, [row], team_id=team_id, user_id=current_user.id),
         viewer_id=current_user.id,
+    )
+
+
+@router.get(
+    "/{journey_public_id}/timeline",
+    response_model=CustomerTimelineResponse,
+    summary="业务旅程动态统一时间线",
+)
+def get_business_journey_timeline(
+    journey_public_id: str,
+    timeline_type: CustomerTimelineType = Query("all", alias="type", description="条目类型"),
+    keyword: str | None = Query(None, max_length=100, description="按标题/摘要/正文/记录人搜索"),
+    skip: int = Query(0, ge=0, description="跳过记录数"),
+    limit: int = Query(50, ge=1, le=100, description="每页数量"),
+    team_id: int = Depends(get_current_user_team),
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+) -> CustomerTimelineResponse:
+    request = _authorized_request(
+        db,
+        team_id=team_id,
+        user_id=current_user.id,
+        tab="all",
+        search=None,
+        filters=None,
+        sorts=None,
+    )
+    visible = business_journey_query_service.get_visible_journey_and_customer(
+        db,
+        request=request,
+        journey_public_id=journey_public_id,
+    )
+    if visible is None:
+        raise HTTPException(status_code=404, detail="业务旅程不存在")
+    journey, customer = visible
+    return build_customer_timeline(
+        db,
+        team_id=team_id,
+        customer=customer,
+        current_user=current_user,
+        timeline_type=timeline_type,
+        journey=journey,
+        keyword=(keyword or "").strip() or None,
+        skip=skip,
+        limit=limit,
+        locked_to_journey=True,
     )

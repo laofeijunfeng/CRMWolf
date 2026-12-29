@@ -4,6 +4,7 @@ import customerTimelineApi, {
   type CustomerTimelinePage
 } from '@/api/customerTimeline'
 import type { CustomerActivityResponse } from '@/api/customerActivity'
+import type { DiscussionItem } from '@/api/internalDiscussion'
 import type {
   CustomerTimelineResponsePayload,
   CustomerTimelineStatusBand,
@@ -28,15 +29,19 @@ export interface CustomerTimelineFetchResult {
 
 export type CustomerTimelineCounts = CustomerTimelineResponsePayload['counts']
 export type CustomerTimelineJourneyOption = CustomerTimelineResponsePayload['journey_options'][number]
+export type CustomerTimelineTarget =
+  | string
+  | { kind: 'customer'; customerId: string }
+  | { kind: 'journey'; journeyId: string }
 
 const DEFAULT_FILTER: CustomerTimelineFilter = { type: 'all', journeyId: null, keyword: '' }
-const EMPTY_COUNTS: CustomerTimelineCounts = { all: 0, activity: 0, journey: 0 }
+const EMPTY_COUNTS: CustomerTimelineCounts = { all: 0, activity: 0, discussion: 0, journey: 0 }
 
 export interface CustomerTimelineState {
   items: Ref<CustomerTimelineItem[]>
   counts: Ref<CustomerTimelineCounts>
   journeyOptions: Ref<CustomerTimelineJourneyOption[]>
-  /** Item count ignoring every filter; shown on the 「客户动态」 tab. */
+  /** Item count ignoring every filter; shown on the 「客户动态」 / 「旅程动态」 tab. */
   unfilteredTotal: Ref<number>
   /** Latest valid next step / risks; filter-independent, null when nothing qualifies. */
   statusBand: Ref<CustomerTimelineStatusBand | null>
@@ -47,11 +52,13 @@ export interface CustomerTimelineState {
   loadMoreError: Ref<boolean>
   hasMore: ComputedRef<boolean>
   hasPendingActivity: ComputedRef<boolean>
-  fetchFirstPage: (customerId: string) => Promise<CustomerTimelineFetchResult>
+  fetchFirstPage: (target: CustomerTimelineTarget) => Promise<CustomerTimelineFetchResult>
   applyFirstPage: (result: CustomerTimelineFetchResult, mode: 'replace' | 'merge') => void
-  loadMore: (customerId: string) => Promise<void>
+  loadMore: (target: CustomerTimelineTarget) => Promise<void>
   patchActivity: (updated: CustomerActivityResponse) => void
   removeActivity: (activityId: number) => void
+  patchDiscussion: (updated: DiscussionItem) => void
+  removeDiscussion: (publicId: string) => void
   setFilter: (next: CustomerTimelineFilter) => void
   reset: () => void
 }
@@ -100,14 +107,35 @@ export function useCustomerTimeline(): CustomerTimelineState {
     total.value = page.total
   }
 
-  const fetchFirstPage = async (customerId: string): Promise<CustomerTimelineFetchResult> => {
-    const snapshot = { ...filter.value }
-    const page = await customerTimelineApi.getCustomerTimeline(customerId, {
-      type: snapshot.type,
-      dealJourneyId: snapshot.journeyId,
-      keyword: snapshot.keyword,
-      skip: 0,
+  const fetchPageForTarget = (
+    target: CustomerTimelineTarget,
+    query: { type: CustomerTimelineType; journeyId: string | null; keyword: string; skip: number }
+  ): Promise<CustomerTimelinePage> => {
+    if (typeof target !== 'string' && target.kind === 'journey') {
+      return customerTimelineApi.getJourneyTimeline(target.journeyId, {
+        type: query.type,
+        keyword: query.keyword,
+        skip: query.skip,
+        limit: CUSTOMER_TIMELINE_PAGE_SIZE
+      })
+    }
+    const customerId = typeof target === 'string' ? target : target.customerId
+    return customerTimelineApi.getCustomerTimeline(customerId, {
+      type: query.type,
+      dealJourneyId: query.journeyId,
+      keyword: query.keyword,
+      skip: query.skip,
       limit: CUSTOMER_TIMELINE_PAGE_SIZE
+    })
+  }
+
+  const fetchFirstPage = async (target: CustomerTimelineTarget): Promise<CustomerTimelineFetchResult> => {
+    const snapshot = { ...filter.value }
+    const page = await fetchPageForTarget(target, {
+      type: snapshot.type,
+      journeyId: snapshot.journeyId,
+      keyword: snapshot.keyword,
+      skip: 0
     })
     return { filter: snapshot, page }
   }
@@ -139,18 +167,17 @@ export function useCustomerTimeline(): CustomerTimelineState {
     ]
   }
 
-  const loadMore = async (customerId: string): Promise<void> => {
+  const loadMore = async (target: CustomerTimelineTarget): Promise<void> => {
     if (loadingMore.value || !hasMore.value) return
     const requestGeneration = generation
     loadingMore.value = true
     loadMoreError.value = false
     try {
-      const page = await customerTimelineApi.getCustomerTimeline(customerId, {
+      const page = await fetchPageForTarget(target, {
         type: filter.value.type,
-        dealJourneyId: filter.value.journeyId,
+        journeyId: filter.value.journeyId,
         keyword: filter.value.keyword,
-        skip: items.value.length,
-        limit: CUSTOMER_TIMELINE_PAGE_SIZE
+        skip: items.value.length
       })
       if (requestGeneration !== generation) return
       const loadedIds = new Set(items.value.map((item) => item.id))
@@ -178,6 +205,28 @@ export function useCustomerTimeline(): CustomerTimelineState {
     items.value = next
   }
 
+  const patchDiscussion = (updated: DiscussionItem): void => {
+    items.value = items.value.map((item) => (
+      item.kind === 'discussion' && item.discussion.public_id === updated.public_id
+        ? { ...item, discussion: updated }
+        : item
+    ))
+  }
+
+  const removeDiscussion = (publicId: string): void => {
+    const next = items.value.filter((item) => !(item.kind === 'discussion' && item.discussion.public_id === publicId))
+    const removed = items.value.length - next.length
+    if (removed > 0) {
+      total.value = Math.max(0, total.value - removed)
+      counts.value = {
+        ...counts.value,
+        all: Math.max(0, counts.value.all - removed),
+        discussion: Math.max(0, counts.value.discussion - removed)
+      }
+      unfilteredTotal.value = Math.max(0, unfilteredTotal.value - removed)
+    }
+    items.value = next
+  }
   const setFilter = (next: CustomerTimelineFilter): void => {
     restart()
     filter.value = { ...next }
@@ -211,6 +260,8 @@ export function useCustomerTimeline(): CustomerTimelineState {
     loadMore,
     patchActivity,
     removeActivity,
+    patchDiscussion,
+    removeDiscussion,
     setFilter,
     reset
   }

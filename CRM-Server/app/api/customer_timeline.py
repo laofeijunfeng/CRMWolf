@@ -42,6 +42,7 @@ def get_customer_timeline(
         db,
         team_id=team_id,
         customer=customer,
+        current_user=current_user,
         timeline_type=timeline_type,
         journey=journey,
         keyword=(keyword or "").strip() or None,

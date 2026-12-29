@@ -161,7 +161,7 @@ const selectedCustomerId = ref<string | null>(null)
 const targetOpportunityId = ref<string | null>(null)
 const targetJourneyId = ref<string | null>(null)
 const targetDiscussionId = ref<string | null>(null)
-const targetCustomerDetailPanel = ref<'followup' | 'journeys' | 'collaboration' | null>(null)
+const targetCustomerDetailPanel = ref<'followup' | 'journeys' | null>(null)
 const targetCustomerDetailSection = ref<'licenses' | null>(null)
 
 const firstQueryValue = (value: unknown): string => {
@@ -218,10 +218,9 @@ const applyCustomerDetailFromRoute = (): void => {
   selectedCustomerId.value = customerId
   targetDiscussionId.value = discussionId.length > 0 ? discussionId : null
   targetCustomerDetailPanel.value = tab === 'journeys' || tab === 'opportunities' ? 'journeys'
-    : tab === 'followup' ? 'followup'
-      : tab === 'collaboration' ? 'collaboration'
-        : discussionId.length > 0 && tab.length === 0 ? 'collaboration'
-          : null
+    : tab === 'followup' || tab === 'collaboration' ? 'followup'
+      : discussionId.length > 0 && tab.length === 0 ? 'followup'
+        : null
   if (isDealJourneyPublicId(journeyId)) {
     targetJourneyId.value = journeyId
     targetOpportunityId.value = null

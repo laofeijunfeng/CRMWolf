@@ -16,16 +16,11 @@ import ContractDetailContent from '@/components/panels/ContractDetailContent.vue
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
-import CollaborationNoteSplitPane from '@/components/notes/CollaborationNoteSplitPane.vue'
-import CollaborationNoteHeaderBar from '@/components/notes/CollaborationNoteHeaderBar.vue'
-import type { CollaborationNotePaneHeaderRef } from '@/components/notes/noteFormat'
-import CollaborationNoteModal from '@/components/notes/CollaborationNoteModal.vue'
-import type { CollaborationNoteResponse } from '@/api/collaborationNote'
 import type { ApprovalSourceContext } from '@/types/approvalSource'
 import type { DealJourneyLink } from '@/types/dealJourneyLink'
 import { dealJourneyRoute } from '@/utils/customerRoutes'
 import { useMobileViewport } from '@/composables/useMobileViewport'
-import { useDetailSplitFocus, leafSplitShape, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
+import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 import { reportRecentViewSilently } from '@/stores/globalSearch'
 
 /** 内容组件暴露给宿主的：刷新、路径第一段用的名字、关闭行行尾的「问助手」 */
@@ -43,14 +38,12 @@ interface Props {
   elevated?: boolean
   embedded?: boolean
   sourceApproval?: ApprovalSourceContext | null
-  targetDiscussionId?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   canApprove: false,
   embedded: false,
   sourceApproval: null,
-  targetDiscussionId: null
 })
 
 const emit = defineEmits<{
@@ -82,15 +75,10 @@ function closeSheet(): void {
 const router = useRouter()
 const isMobile = useMobileViewport()
 
-/** 右栏：所属旅程下钻栈，或所属旅程大单协作笔记（严格只读） */
-type ContractFocus =
-  | { kind: 'journey'; link: DealJourneyLink }
-  | { kind: 'note'; initialNote: CollaborationNoteResponse | null }
+/** 右栏：所属旅程下钻栈 */
+interface ContractFocus { kind: 'journey'; link: DealJourneyLink }
 
 const hostRef = ref<SplitFocusHost | null>(null)
-const notePaneRef = ref<CollaborationNotePaneHeaderRef | null>(null)
-const noteModalOpen = ref(false)
-const noteModalSnapshot = ref<CollaborationNoteResponse | null>(null)
 
 /** 路径第一段 = 这份合同自己的名字（内容组件暴露 title），还没加载到就叫「合同」 */
 const rootLabel = computed<string>(() => {
@@ -101,27 +89,13 @@ const rootLabel = computed<string>(() => {
 const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handleBack, handleNavigate, handleEscape } =
   useDetailSplitFocus<ContractFocus>({
     disabled: () => props.embedded || props.sourceApproval !== null,
-    shape: (current) => (
-      current.kind === 'note'
-        ? leafSplitShape(null, '大单协作笔记')
-        : stackSplitShape(rootLabel.value, hostRef.value)
-    ),
+    shape: () => stackSplitShape(rootLabel.value, hostRef.value),
   })
 
-function handleOpenNote(snapshot: CollaborationNoteResponse | null): void {
-  if (isMobile.value || props.embedded || props.sourceApproval !== null) {
-    noteModalSnapshot.value = snapshot
-    noteModalOpen.value = true
-    return
-  }
-  openFocus({ kind: 'note', initialNote: snapshot })
-}
 /** 再从列表打开（或换了合同）时是一级单抽屉：上次的右栏不还原 */
 watch(
   [(): boolean => props.visible, (): number | null => props.contractId],
   ([visible, contractId]): void => {
-    noteModalOpen.value = false
-    noteModalSnapshot.value = null
     if (visible) {
       focus.value = null
       if (contractId !== null && !props.embedded && props.sourceApproval === null) {
@@ -171,12 +145,6 @@ async function handleFocusRefresh(): Promise<void> {
       <template v-if="contractDetailContentRef?.canAskAssistant" #bar-extra>
         <AskAssistantButton @click="contractDetailContentRef?.askAssistant()" />
       </template>
-      <template v-if="focus?.kind === 'note'" #focus-title>
-        <CollaborationNoteHeaderBar part="title" :pane="notePaneRef" />
-      </template>
-      <template v-if="focus?.kind === 'note'" #focus-extra>
-        <CollaborationNoteHeaderBar part="actions" :pane="notePaneRef" />
-      </template>
       <template #directory>
         <ApprovalSourceHeader
           v-if="sourceApproval"
@@ -193,14 +161,11 @@ async function handleFocusRefresh(): Promise<void> {
           :embedded="!!sourceApproval"
           :show-breadcrumb="!sourceApproval"
           :hide-footer="splitMode !== 'single'"
-          :target-discussion-id="targetDiscussionId"
-          :note-active-in-split="splitMode !== 'single' && focus?.kind === 'note'"
           @close="closeSheet"
           @approve="emit('approve', $event)"
           @reject="emit('reject', $event)"
           @refresh="emit('refresh')"
           @view-journey="handleViewJourney"
-          @open-note="handleOpenNote"
         />
         <ApprovalSourceFooter v-if="sourceApproval" @back="emit('back')" />
       </template>
@@ -219,31 +184,8 @@ async function handleFocusRefresh(): Promise<void> {
           :journey-name="focus.link.journeyName"
           @close="closeFocus"
           @refresh="handleFocusRefresh"
-          @note-saved="handleFocusRefresh"
-        />
-        <CollaborationNoteSplitPane
-          v-else-if="focus?.kind === 'note' && contractId !== null"
-          ref="notePaneRef"
-          :key="`contract-note-${contractId}`"
-          entity-type="CONTRACT"
-          :entity-id="String(contractId)"
-          :initial-note="focus.initialNote"
-          force-readonly
-          :elevated="elevated"
-          @close="closeFocus"
         />
       </template>
     </DetailSplitSheet>
   </DetailSheetSurface>
-
-  <CollaborationNoteModal
-    v-if="contractId !== null"
-    :open="noteModalOpen"
-    entity-type="CONTRACT"
-    :entity-id="String(contractId)"
-    :initial-note="noteModalSnapshot"
-    force-readonly
-    :elevated="true"
-    @update:open="noteModalOpen = $event"
-  />
 </template>

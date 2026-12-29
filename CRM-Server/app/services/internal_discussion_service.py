@@ -17,7 +17,7 @@ from app.crud.internal_discussion import internal_discussion_crud
 from app.crud.permission import permission_crud
 from app.models.contract import Contract
 from app.models.customer import Customer, CustomerMember
-from app.models.deal_journey import CustomerDealJourney
+from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.internal_discussion import (
     DiscussionNotificationType,
     InternalDiscussion,
@@ -275,6 +275,17 @@ class InternalDiscussionService:
         if journey_id is None and opp is not None and opp.deal_journey_id is not None:
             journey_id = int(opp.deal_journey_id)
         journey = self._find_journey_by_id(db, team_id, journey_id) if journey_id else None
+        if journey is None and opp is not None:
+            journey = (
+                db.query(CustomerDealJourney)
+                .filter(
+                    CustomerDealJourney.team_id == team_id,
+                    CustomerDealJourney.primary_opportunity_id == opp.id,
+                )
+                .first()
+            )
+            if journey is not None:
+                journey_id = int(journey.id)
         return ResolvedEntityContext(
             entity_type="CONTRACT",
             entity_numeric_id=int(contract.id),
@@ -420,9 +431,16 @@ class InternalDiscussionService:
                 result[int(member.user_id)] = member
         return result
 
+    def get_user_permission_codes(self, db: Session, user_id: int, team_id: int) -> frozenset[str]:
+        return self._user_permission_codes(db, user_id, team_id)
+
+    def get_active_customer_members_map(
+        self, db: Session, team_id: int, customer_id: int
+    ) -> dict[int, CustomerMember]:
+        return self._active_customer_members_map(db, team_id, customer_id)
+
     def _user_permission_codes(self, db: Session, user_id: int, team_id: int) -> frozenset[str]:
         return frozenset(p.code for p in permission_crud.get_user_permissions(db, user_id, team_id))
-
     @staticmethod
     def _has_team_wide_access(entity_type: str, permission_codes: frozenset[str]) -> bool:
         if entity_type == InternalDiscussionEntityType.CUSTOMER:
@@ -497,15 +515,132 @@ class InternalDiscussionService:
             )
         return members_map
 
-    def _build_open_target(self, ctx: ResolvedEntityContext) -> DiscussionOpenTarget:
-        return DiscussionOpenTarget(
-            entity_type=ctx.entity_type,
-            customer_public_id=str(ctx.customer.public_id),
-            opportunity_public_id=str(ctx.opportunity.public_id) if ctx.opportunity is not None else None,
-            journey_public_id=str(ctx.journey.public_id) if ctx.journey is not None else None,
-            contract_id=int(ctx.contract.id) if ctx.contract is not None else None,
+    @staticmethod
+    def _can_view_customer(
+        customer: Customer,
+        user_id: int,
+        permission_codes: frozenset[str],
+        is_collab: bool,
+    ) -> bool:
+        if "customer:view:all" in permission_codes or is_collab:
+            return True
+        return "customer:view:own" in permission_codes and customer.owner_id == str(user_id)
+
+    @staticmethod
+    def _can_view_journey(
+        journey: CustomerDealJourney,
+        customer: Customer,
+        primary_opp: Opportunity | None,
+        user_id: int,
+        permission_codes: frozenset[str],
+        is_collab: bool,
+    ) -> bool:
+        if journey.status == DealJourneyStatus.ARCHIVED:
+            return False
+        if bool(permission_codes & JOURNEY_TEAM_WIDE_PERMISSIONS) or is_collab:
+            return True
+        uid_str = str(user_id)
+        if "customer:view:own" in permission_codes and customer.owner_id == uid_str:
+            return True
+        return (
+            "opportunity:view:own" in permission_codes
+            and primary_opp is not None
+            and primary_opp.owner_id == uid_str
         )
 
+    @classmethod
+    def _resolve_destination_open_target(
+        cls,
+        *,
+        customer: Customer,
+        journey: CustomerDealJourney | None,
+        journey_primary_opp: Opportunity | None,
+        opportunity: Opportunity | None,
+        contract: Contract | None,
+        user_id: int,
+        permission_codes: frozenset[str],
+        is_collab: bool,
+    ) -> tuple[bool, DiscussionOpenTarget | None, str]:
+        active_journey = journey if (journey is not None and journey.status != DealJourneyStatus.ARCHIVED) else None
+        if active_journey is not None:
+            if not cls._can_view_journey(
+                active_journey,
+                customer,
+                journey_primary_opp,
+                user_id,
+                permission_codes,
+                is_collab,
+            ):
+                return False, None, ""
+            return (
+                True,
+                DiscussionOpenTarget(
+                    entity_type="DEAL_JOURNEY",
+                    customer_public_id=str(customer.public_id),
+                    opportunity_public_id=str(opportunity.public_id) if opportunity is not None else None,
+                    journey_public_id=str(active_journey.public_id),
+                    contract_id=int(contract.id) if contract is not None else None,
+                ),
+                "所属旅程动态",
+            )
+        if not cls._can_view_customer(customer, user_id, permission_codes, is_collab):
+            return False, None, ""
+        return (
+            True,
+            DiscussionOpenTarget(
+                entity_type="CUSTOMER",
+                customer_public_id=str(customer.public_id),
+                opportunity_public_id=str(opportunity.public_id) if opportunity is not None else None,
+                journey_public_id=None,
+                contract_id=int(contract.id) if contract is not None else None,
+            ),
+            "客户动态",
+        )
+
+    def _journey_primary_opportunity(
+        self,
+        db: Session,
+        team_id: int,
+        ctx: ResolvedEntityContext,
+    ) -> Opportunity | None:
+        if ctx.journey is None or ctx.journey.primary_opportunity_id is None:
+            return None
+        if ctx.opportunity is not None and int(ctx.opportunity.id) == int(ctx.journey.primary_opportunity_id):
+            return ctx.opportunity
+        return (
+            db.query(Opportunity)
+            .filter(
+                Opportunity.team_id == team_id,
+                Opportunity.id == ctx.journey.primary_opportunity_id,
+            )
+            .first()
+        )
+
+    def _resolve_open_target_for_context(
+        self,
+        ctx: ResolvedEntityContext,
+        *,
+        journey_primary_opp: Opportunity | None,
+        user_id: int,
+        permission_codes: frozenset[str],
+        active_collaborator_ids: set[int],
+    ) -> tuple[bool, bool, DiscussionOpenTarget | None, str]:
+        can_view_source = self._can_view_resolved_entity(
+            ctx, user_id, permission_codes, active_collaborator_ids
+        )
+        if not can_view_source:
+            return False, False, None, ""
+        can_open_dest, open_target, dest_label = self._resolve_destination_open_target(
+            customer=ctx.customer,
+            journey=ctx.journey,
+            journey_primary_opp=journey_primary_opp,
+            opportunity=ctx.opportunity,
+            contract=ctx.contract,
+            user_id=user_id,
+            permission_codes=permission_codes,
+            is_collab=user_id in active_collaborator_ids,
+        )
+        return can_view_source, can_open_dest, open_target, dest_label
     def _author_role_label(
         self,
         user_id: int,
@@ -1236,29 +1371,6 @@ class InternalDiscussionService:
         }
         contract_ids = {int(d.entity_id) for d in discussions if d.entity_type == InternalDiscussionEntityType.CONTRACT}
 
-        journeys_by_id = (
-            {
-                int(j.id): j
-                for j in db.query(CustomerDealJourney)
-                .filter(CustomerDealJourney.team_id == team_id, CustomerDealJourney.id.in_(list(journey_ids)))
-                .all()
-            }
-            if journey_ids
-            else {}
-        )
-        for j in journeys_by_id.values():
-            if j.primary_opportunity_id is not None:
-                opp_ids.add(int(j.primary_opportunity_id))
-        opps_by_id = (
-            {
-                int(o.id): o
-                for o in db.query(Opportunity)
-                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(list(opp_ids)))
-                .all()
-            }
-            if opp_ids
-            else {}
-        )
         contracts_by_id = (
             {
                 int(c.id): c
@@ -1273,7 +1385,58 @@ class InternalDiscussionService:
             if contract_ids
             else {}
         )
+        for c in contracts_by_id.values():
+            if c.opportunity_id is not None:
+                opp_ids.add(int(c.opportunity_id))
+            if c.deal_journey_id is not None:
+                journey_ids.add(int(c.deal_journey_id))
 
+        opps_by_id = (
+            {
+                int(o.id): o
+                for o in db.query(Opportunity)
+                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(list(opp_ids)))
+                .all()
+            }
+            if opp_ids
+            else {}
+        )
+        for o in opps_by_id.values():
+            if o.deal_journey_id is not None:
+                journey_ids.add(int(o.deal_journey_id))
+
+        journey_filters = []
+        if journey_ids:
+            journey_filters.append(CustomerDealJourney.id.in_(list(journey_ids)))
+        if opp_ids:
+            journey_filters.append(CustomerDealJourney.primary_opportunity_id.in_(list(opp_ids)))
+        journeys_by_id = (
+            {
+                int(j.id): j
+                for j in db.query(CustomerDealJourney)
+                .filter(CustomerDealJourney.team_id == team_id, or_(*journey_filters))
+                .all()
+            }
+            if journey_filters
+            else {}
+        )
+        journeys_by_primary_opp_id = {
+            int(j.primary_opportunity_id): j
+            for j in journeys_by_id.values()
+            if j.primary_opportunity_id is not None
+        }
+        missing_primary_opp_ids = {
+            int(j.primary_opportunity_id)
+            for j in journeys_by_id.values()
+            if j.primary_opportunity_id is not None and int(j.primary_opportunity_id) not in opps_by_id
+        }
+        if missing_primary_opp_ids:
+            for o in (
+                db.query(Opportunity)
+                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(list(missing_primary_opp_ids)))
+                .all()
+            ):
+                opps_by_id[int(o.id)] = o
         active_collab_customer_ids = customer_member_crud.active_customer_ids(
             db, team_id, int(current_user.id), customer_ids
         )
@@ -1298,6 +1461,7 @@ class InternalDiscussionService:
                 customer=customer,
                 opps_by_id=opps_by_id,
                 journeys_by_id=journeys_by_id,
+                journeys_by_primary_opp_id=journeys_by_primary_opp_id,
                 contracts_by_id=contracts_by_id,
                 user_id=int(current_user.id),
                 permission_codes=current_perms,
@@ -1427,9 +1591,16 @@ class InternalDiscussionService:
         ctx = self._resolve_entity(db, team_id, root.entity_type, root.entity_id)
         current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
         members_map = self._active_customer_members_map(db, team_id, int(ctx.customer.id))
-        has_access = self._can_view_resolved_entity(ctx, int(current_user.id), current_perms, set(members_map))
+        journey_primary_opp = self._journey_primary_opportunity(db, team_id, ctx)
+        can_view_source, can_open_full, open_target, _ = self._resolve_open_target_for_context(
+            ctx,
+            journey_primary_opp=journey_primary_opp,
+            user_id=int(current_user.id),
+            permission_codes=current_perms,
+            active_collaborator_ids=set(members_map),
+        )
 
-        if has_access:
+        if can_open_full and open_target is not None:
             if mark_read:
                 internal_discussion_crud.mark_thread_notifications_read(
                     db,
@@ -1445,12 +1616,12 @@ class InternalDiscussionService:
                 customer_name=ctx.customer.account_name,
                 entity_type=ctx.entity_type,
                 entity_type_label=ENTITY_TYPE_LABELS[ctx.entity_type],
-                open_target=self._build_open_target(ctx),
+                open_target=open_target,
                 redacted_thread=None,
             )
 
-        # No entity view permission: verify thread notification/participation entitlement
-        if not internal_discussion_crud.user_has_thread_entitlement(
+        # No full timeline access (missing source OR destination permission): verify source access or thread entitlement
+        if not can_view_source and not internal_discussion_crud.user_has_thread_entitlement(
             db,
             team_id=team_id,
             root_discussion_id=int(root.id),
@@ -1460,7 +1631,6 @@ class InternalDiscussionService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="没有查看该讨论的权限",
             )
-
         if mark_read:
             internal_discussion_crud.mark_thread_notifications_read(
                 db,
@@ -1516,8 +1686,15 @@ class InternalDiscussionService:
         ctx = self._resolve_entity(db, team_id, root.entity_type, root.entity_id)
         current_perms = self._user_permission_codes(db, int(current_user.id), team_id)
         members_map = self._active_customer_members_map(db, team_id, int(ctx.customer.id))
-        has_access = self._can_view_resolved_entity(ctx, int(current_user.id), current_perms, set(members_map))
-        if not has_access and not internal_discussion_crud.user_has_thread_entitlement(
+        journey_primary_opp = self._journey_primary_opportunity(db, team_id, ctx)
+        can_view_source, can_open_full, _, _ = self._resolve_open_target_for_context(
+            ctx,
+            journey_primary_opp=journey_primary_opp,
+            user_id=int(current_user.id),
+            permission_codes=current_perms,
+            active_collaborator_ids=set(members_map),
+        )
+        if not can_view_source and not internal_discussion_crud.user_has_thread_entitlement(
             db,
             team_id=team_id,
             root_discussion_id=int(root.id),
@@ -1526,7 +1703,7 @@ class InternalDiscussionService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权回复该讨论")
 
         team_ctx = self._load_team_users_context(db, team_id)
-        if has_access:
+        if can_open_full:
             allowed_mention_ids = team_ctx.active_user_ids
             mention_error_detail = "只能 @ 同团队活跃成员"
         else:
@@ -1675,12 +1852,19 @@ class InternalDiscussionService:
             return []
 
         active_collab_ids = set(members_map)
-        grouped: dict[tuple[str, str], list[int]] = {}
+        journey_primary_opp = self._journey_primary_opportunity(db, team_id, ctx)
+        grouped: dict[tuple[str, str, str], list[int]] = {}
         for uid, notif_type in recipient_types.items():
             perms = team_ctx.perms_by_user.get(uid, frozenset())
-            has_access = self._can_view_resolved_entity(ctx, uid, perms, active_collab_ids)
-            mode = "authorized" if has_access else "redacted"
-            grouped.setdefault((mode, notif_type), []).append(uid)
+            _, can_open_full, _, dest_label = self._resolve_open_target_for_context(
+                ctx,
+                journey_primary_opp=journey_primary_opp,
+                user_id=uid,
+                permission_codes=perms,
+                active_collaborator_ids=active_collab_ids,
+            )
+            mode = "authorized" if can_open_full else "redacted"
+            grouped.setdefault((mode, notif_type, dest_label), []).append(uid)
 
         author_roles = team_ctx.role_names_by_user.get(int(author.id), [])
         author_role_label = author_roles[0] if author_roles else ""
@@ -1689,7 +1873,7 @@ class InternalDiscussionService:
         deep_link_path = f"/discussions/open/{disc.public_id}"
 
         requests: list[OutboundNotificationJobRequest] = []
-        for (mode, notif_type), user_ids in grouped.items():
+        for (mode, notif_type, dest_label), user_ids in grouped.items():
             if mode == "authorized":
                 payload: dict[str, object] = {
                     "mode": "authorized",
@@ -1701,6 +1885,7 @@ class InternalDiscussionService:
                     "entity_type_label": entity_type_label,
                     "entity_display": ctx.feishu_entity_display,
                     "customer_name": ctx.customer.account_name,
+                    "destination_label": dest_label,
                     "content_excerpt": excerpt,
                     "deep_link_path": deep_link_path,
                 }
@@ -1920,6 +2105,125 @@ class InternalDiscussionService:
         )
         return {int(row.id): str(row.public_id) for row in rows}
 
+    def serialize_timeline_discussion_items(
+        self,
+        db: Session,
+        *,
+        team_id: int,
+        customer: Customer,
+        current_user_id: int,
+        roots: list[InternalDiscussion],
+        members_map: dict[int, CustomerMember],
+        journeys_by_id: dict[int, CustomerDealJourney],
+        opps_by_id: dict[int, Opportunity],
+        contracts_by_id: dict[int, Contract],
+        opp_journey_id_by_opp_id: dict[int, int | None],
+        contract_journey_id_by_contract_id: dict[int, int | None],
+        locked_journey_id: int | None = None,
+    ) -> dict[int, tuple[DiscussionItem, CustomerDealJourney | None]]:
+        if not roots:
+            return {}
+        replies = internal_discussion_crud.list_replies_by_parent_ids(
+            db, team_id, [int(r.id) for r in roots]
+        )
+        replies_by_parent: dict[int, list[InternalDiscussion]] = {}
+        for reply in replies:
+            if reply.parent_id is not None:
+                replies_by_parent.setdefault(int(reply.parent_id), []).append(reply)
+        team_ctx = self._load_team_users_context(db, team_id)
+        customer_public_id = str(customer.public_id)
+        result: dict[int, tuple[DiscussionItem, CustomerDealJourney | None]] = {}
+
+        for root in roots:
+            entity_public_id = customer_public_id
+            linked_journey_id: int | None = None
+            source_badge: DiscussionSourceBadge | None = None
+
+            if root.entity_type == InternalDiscussionEntityType.CUSTOMER:
+                entity_public_id = customer_public_id
+            elif root.entity_type == InternalDiscussionEntityType.DEAL_JOURNEY:
+                journey = journeys_by_id.get(int(root.entity_id))
+                if journey is not None:
+                    entity_public_id = str(journey.public_id)
+                    linked_journey_id = int(journey.id)
+                    short_label = (
+                        "本旅程"
+                        if locked_journey_id is not None and int(journey.id) == locked_journey_id
+                        else str(journey.name)
+                    )
+                    source_badge = DiscussionSourceBadge(
+                        entity_type="DEAL_JOURNEY",
+                        entity_id=entity_public_id,
+                        label=f"旅程 · {journey.name}",
+                        short_label=short_label,
+                    )
+                else:
+                    entity_public_id = str(root.entity_id)
+            elif root.entity_type == InternalDiscussionEntityType.OPPORTUNITY:
+                opp = opps_by_id.get(int(root.entity_id))
+                if opp is not None:
+                    entity_public_id = str(opp.public_id)
+                    linked_journey_id = opp_journey_id_by_opp_id.get(int(opp.id))
+                    source_badge = DiscussionSourceBadge(
+                        entity_type="OPPORTUNITY",
+                        entity_id=entity_public_id,
+                        label=f"商机 {opp.opportunity_number} · {opp.opportunity_name}",
+                        short_label=f"历史来源：商机 {opp.opportunity_number}",
+                    )
+                else:
+                    entity_public_id = str(root.entity_id)
+            elif root.entity_type == InternalDiscussionEntityType.CONTRACT:
+                contract = contracts_by_id.get(int(root.entity_id))
+                if contract is not None:
+                    entity_public_id = str(contract.id)
+                    linked_journey_id = contract_journey_id_by_contract_id.get(int(contract.id))
+                    source_badge = DiscussionSourceBadge(
+                        entity_type="CONTRACT",
+                        entity_id=entity_public_id,
+                        label=f"合同 {contract.contract_number} · {contract.contract_name}",
+                        short_label=f"历史来源：合同 {contract.contract_number}",
+                    )
+                else:
+                    entity_public_id = str(root.entity_id)
+
+            if linked_journey_id is None and root.deal_journey_id is not None:
+                candidate_jid = int(root.deal_journey_id)
+                if candidate_jid in journeys_by_id:
+                    linked_journey_id = candidate_jid
+            linked_journey = journeys_by_id.get(linked_journey_id) if linked_journey_id is not None else None
+            deal_journey_public_id = str(linked_journey.public_id) if linked_journey is not None else None
+
+            serialized = self._serialize_discussion_item(
+                row=root,
+                parent_public_id=None,
+                customer_public_id=customer_public_id,
+                customer_owner_id=customer.owner_id,
+                current_user_id=current_user_id,
+                members_map=members_map,
+                team_ctx=team_ctx,
+                entity_public_id=entity_public_id,
+                deal_journey_public_id=deal_journey_public_id,
+                source_badge=source_badge,
+                replies=[
+                    self._serialize_discussion_item(
+                        row=reply,
+                        parent_public_id=str(root.public_id),
+                        customer_public_id=customer_public_id,
+                        customer_owner_id=customer.owner_id,
+                        current_user_id=current_user_id,
+                        members_map=members_map,
+                        team_ctx=team_ctx,
+                        entity_public_id=entity_public_id,
+                        deal_journey_public_id=deal_journey_public_id,
+                        source_badge=None,
+                        replies=[],
+                    )
+                    for reply in replies_by_parent.get(int(root.id), [])
+                ],
+            )
+            result[int(root.id)] = (serialized, linked_journey)
+        return result
+
     def _evaluate_inbox_entry_access(
         self,
         *,
@@ -1928,6 +2232,7 @@ class InternalDiscussionService:
         customer: Customer,
         opps_by_id: dict[int, Opportunity],
         journeys_by_id: dict[int, CustomerDealJourney],
+        journeys_by_primary_opp_id: dict[int, CustomerDealJourney],
         contracts_by_id: dict[int, Contract],
         user_id: int,
         permission_codes: frozenset[str],
@@ -1935,43 +2240,33 @@ class InternalDiscussionService:
     ) -> tuple[bool, DiscussionOpenTarget | None, str]:
         is_collab = int(customer.id) in active_collab_customer_ids
         uid_str = str(user_id)
+        journey: CustomerDealJourney | None = None
+        opp: Opportunity | None = None
+        contract: Contract | None = None
+        full_source_badge = ""
 
         if entity_type == InternalDiscussionEntityType.CUSTOMER:
-            has_access = (
-                "customer:view:all" in permission_codes
-                or is_collab
-                or ("customer:view:own" in permission_codes and customer.owner_id == uid_str)
-            )
-            if not has_access:
+            can_view_source = self._can_view_customer(customer, user_id, permission_codes, is_collab)
+            if not can_view_source:
                 return False, None, ""
-            return (
-                True,
-                DiscussionOpenTarget(entity_type="CUSTOMER", customer_public_id=str(customer.public_id)),
-                f"客户 · {customer.account_name}",
-            )
-
-        if entity_type == InternalDiscussionEntityType.OPPORTUNITY:
+            full_source_badge = f"客户 · {customer.account_name}"
+        elif entity_type == InternalDiscussionEntityType.OPPORTUNITY:
             opp = opps_by_id.get(entity_id)
             if opp is None:
                 return False, None, ""
-            has_access = (
+            can_view_source = (
                 "opportunity:view:all" in permission_codes
                 or is_collab
                 or ("opportunity:view:own" in permission_codes and opp.owner_id == uid_str)
             )
-            if not has_access:
+            if not can_view_source:
                 return False, None, ""
-            return (
-                True,
-                DiscussionOpenTarget(
-                    entity_type="OPPORTUNITY",
-                    customer_public_id=str(customer.public_id),
-                    opportunity_public_id=str(opp.public_id),
-                ),
-                f"商机 · {opp.opportunity_name}",
-            )
-
-        if entity_type == InternalDiscussionEntityType.DEAL_JOURNEY:
+            if opp.deal_journey_id is not None:
+                journey = journeys_by_id.get(int(opp.deal_journey_id))
+            if journey is None:
+                journey = journeys_by_primary_opp_id.get(int(opp.id))
+            full_source_badge = f"商机 · {opp.opportunity_name}"
+        elif entity_type == InternalDiscussionEntityType.DEAL_JOURNEY:
             journey = journeys_by_id.get(entity_id)
             if journey is None:
                 return False, None, ""
@@ -1980,7 +2275,8 @@ class InternalDiscussionService:
                 if journey.primary_opportunity_id is not None
                 else None
             )
-            has_access = (
+            opp = primary_opp
+            can_view_source = (
                 bool(permission_codes & JOURNEY_TEAM_WIDE_PERMISSIONS)
                 or is_collab
                 or ("customer:view:own" in permission_codes and customer.owner_id == uid_str)
@@ -1990,39 +2286,49 @@ class InternalDiscussionService:
                     and primary_opp.owner_id == uid_str
                 )
             )
-            if not has_access:
+            if not can_view_source:
                 return False, None, ""
-            return (
-                True,
-                DiscussionOpenTarget(
-                    entity_type="DEAL_JOURNEY",
-                    customer_public_id=str(customer.public_id),
-                    journey_public_id=str(journey.public_id),
-                    opportunity_public_id=str(primary_opp.public_id) if primary_opp is not None else None,
-                ),
-                f"旅程 · {journey.name}",
+            full_source_badge = f"旅程 · {journey.name}"
+        else:
+            # CONTRACT
+            contract = contracts_by_id.get(entity_id)
+            if contract is None:
+                return False, None, ""
+            can_view_source = (
+                "contract:view:all" in permission_codes
+                or is_collab
+                or ("contract:view:own" in permission_codes and contract.owner_id == uid_str)
             )
+            if not can_view_source:
+                return False, None, ""
+            if contract.opportunity_id is not None:
+                opp = opps_by_id.get(int(contract.opportunity_id))
+            if contract.deal_journey_id is not None:
+                journey = journeys_by_id.get(int(contract.deal_journey_id))
+            if journey is None and opp is not None:
+                if opp.deal_journey_id is not None:
+                    journey = journeys_by_id.get(int(opp.deal_journey_id))
+                if journey is None:
+                    journey = journeys_by_primary_opp_id.get(int(opp.id))
+            full_source_badge = f"合同 · {contract.contract_number}"
 
-        # CONTRACT
-        contract = contracts_by_id.get(entity_id)
-        if contract is None:
-            return False, None, ""
-        has_access = (
-            "contract:view:all" in permission_codes
-            or is_collab
-            or ("contract:view:own" in permission_codes and contract.owner_id == uid_str)
+        journey_primary_opp = (
+            opps_by_id.get(int(journey.primary_opportunity_id))
+            if journey is not None and journey.primary_opportunity_id is not None
+            else None
         )
-        if not has_access:
-            return False, None, ""
-        return (
-            True,
-            DiscussionOpenTarget(
-                entity_type="CONTRACT",
-                customer_public_id=str(customer.public_id),
-                contract_id=int(contract.id),
-            ),
-            f"合同 · {contract.contract_number}",
+        can_open_dest, open_target, _ = self._resolve_destination_open_target(
+            customer=customer,
+            journey=journey,
+            journey_primary_opp=journey_primary_opp,
+            opportunity=opp,
+            contract=contract,
+            user_id=user_id,
+            permission_codes=permission_codes,
+            is_collab=is_collab,
         )
-
+        if not can_open_dest or open_target is None:
+            return False, None, ""
+        return True, open_target, full_source_badge
 
 internal_discussion_service = InternalDiscussionService()

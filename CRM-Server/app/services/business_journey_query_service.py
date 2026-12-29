@@ -295,6 +295,23 @@ class BusinessJourneyQueryService:
             return None
         return self._hydrate_rows(db, request.team_id, [raw_row])[0]
 
+    def get_visible_journey_and_customer(
+        self,
+        db: Session,
+        *,
+        request: BusinessJourneyQueryRequest,
+        journey_public_id: str,
+    ) -> tuple[CustomerDealJourney, Customer] | None:
+        raw_row = (
+            self.query_base(db, request=request)
+            .filter(CustomerDealJourney.public_id == journey_public_id)
+            .one_or_none()
+        )
+        if raw_row is None:
+            return None
+        journey, customer, _ = raw_row
+        return journey, customer
+
     def owner_options(
         self,
         db: Session,

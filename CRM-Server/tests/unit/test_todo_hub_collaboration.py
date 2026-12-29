@@ -828,3 +828,76 @@ async def test_feishu_delivery_masking_and_overdue_work_hours_and_suppression(en
     assert deleted_detail["linked_entity"]["entity_deleted"] is True
     assert deleted_detail["linked_entity"]["can_view"] is False
     assert deleted_detail["linked_entity"]["entity_status_warning"] == "原单据已删除"
+
+
+def test_customer_collaboration_todos_pin_open_above_completed_and_mask_contract(env):
+    """CRM-330: customer-scoped collaboration todos pin OPEN before COMPLETED ordered by due_at ASC."""
+    # Mirror production PRESALES template: can view all customers, still has NO contract permission.
+    presales_role_id = (
+        env.db.query(UserRole.role_id).filter(UserRole.user_id == env.seeded.presales.id).scalar()
+    )
+    env.db.add(
+        RolePermission(
+            role_id=presales_role_id,
+            permission_id=env.seeded.perms["customer:view:all"].id,
+        )
+    )
+    env.db.commit()
+    now = business_now()
+    early_completed = env.as_user(env.seeded.sales).post(
+        "/v1/follow-up-tasks",
+        json={
+            "title": "已完成早期任务",
+            "due_at": (now - timedelta(days=5)).isoformat(),
+            "assignee_id": str(env.seeded.sales.id),
+            "linked_entity_type": "CUSTOMER",
+            "linked_entity_id": env.seeded.customer.public_id,
+        },
+    ).json()
+    env.as_user(env.seeded.sales).post(
+        f"/v1/follow-up-tasks/{early_completed['public_id']}/transition",
+        json={"action": "complete"},
+    )
+
+    later_open = env.as_user(env.seeded.sales).post(
+        "/v1/follow-up-tasks",
+        json={
+            "title": "后到期未完成任务",
+            "due_at": (now + timedelta(days=3)).isoformat(),
+            "assignee_id": str(env.seeded.sales.id),
+            "linked_entity_type": "CUSTOMER",
+            "linked_entity_id": env.seeded.customer.public_id,
+        },
+    ).json()
+    sooner_open = env.as_user(env.seeded.sales).post(
+        "/v1/follow-up-tasks",
+        json={
+            "title": "先到期合同审核任务",
+            "due_at": (now + timedelta(hours=6)).isoformat(),
+            "assignee_id": str(env.seeded.presales.id),
+            "linked_entity_type": "CONTRACT",
+            "linked_entity_id": env.seeded.contract.id,
+        },
+    ).json()
+
+    resp = env.as_user(env.seeded.presales).get(
+        "/v1/follow-up-tasks",
+        params={
+            "owner_scope": "customer",
+            "customer_id": env.seeded.customer.public_id,
+            "status": "all",
+            "task_kind": "collaboration",
+            "limit": 100,
+        },
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert [i["public_id"] for i in items] == [
+        sooner_open["public_id"],
+        later_open["public_id"],
+        early_completed["public_id"],
+    ]
+    # Presales has no contract permission -> contract todo in customer list is strictly masked
+    assert items[0]["linked_entity"]["can_view"] is False
+    assert items[0]["linked_entity"]["number"] is None
+    assert "HT-2026-089" not in str(items[0])

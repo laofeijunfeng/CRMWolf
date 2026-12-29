@@ -981,6 +981,7 @@ class OutboundNotificationJobService:
                 deep_link_path=_optional_str(payload.get("deep_link_path")) or "/assistant",
                 entity_display=_optional_str(payload.get("entity_display")),
                 scope_text=_optional_str(payload.get("scope_text")),
+                destination_label=_optional_str(payload.get("destination_label")),
             )
         return None
 

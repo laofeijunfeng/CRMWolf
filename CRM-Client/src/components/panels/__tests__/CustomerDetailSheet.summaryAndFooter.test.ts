@@ -9,6 +9,9 @@ import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi } from '@/api/dealJourney'
 import invoiceApi from '@/api/invoice'
 import deploymentApi from '@/api/deployment'
+import { followUpTaskApi } from '@/api/followUpTask'
+import { collaborationNoteApi } from '@/api/collaborationNote'
+import { internalDiscussionApi } from '@/api/internalDiscussion'
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import type * as ConfirmDialogModule from '@/utils/confirmDialog'
@@ -138,13 +141,52 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     vi.spyOn(dealJourneyApi, 'listTradePartyByCustomer').mockResolvedValue([])
     vi.spyOn(invoiceApi, 'getInvoiceTitles').mockResolvedValue({ invoice_titles: [] })
     vi.spyOn(deploymentApi, 'list').mockResolvedValue([])
+    vi.spyOn(followUpTaskApi, 'list').mockResolvedValue({ items: [], total: 0 } as never)
+    vi.spyOn(collaborationNoteApi, 'get').mockResolvedValue({
+      available: true,
+      unavailable_reason: null,
+      exists: false,
+      public_id: null,
+      scope_type: 'CUSTOMER',
+      scope_label: '客户长期笔记',
+      scope_badge: '客户级',
+      shared_scope_label: '全客户共用',
+      entity_type: 'CUSTOMER',
+      entity_id: 'cust-1',
+      customer_public_id: 'cust-1',
+      customer_name: '测试客户有限公司',
+      deal_journey_public_id: null,
+      deal_journey_name: null,
+      primary_opportunity_number: null,
+      title: '客户长期笔记',
+      content: '',
+      excerpt: '',
+      version: 0,
+      can_edit: true,
+      readonly_reason: null,
+      created_by: null,
+      updated_by: null,
+      created_time: null,
+      updated_time: null,
+      recent_activities: [],
+    })
+    vi.spyOn(internalDiscussionApi, 'listMentionCandidates').mockResolvedValue({
+      entity_type: 'CUSTOMER',
+      entity_id: 'cust-1',
+      customer_public_id: 'cust-1',
+      customer_name: '测试客户有限公司',
+      can_grant_collaborator: false,
+      customer_team: [],
+      authorized_team: [],
+      unauthorized_team: [],
+    })
     vi.spyOn(customerTimelineApi, 'getCustomerTimeline').mockResolvedValue({
       items: [],
       total: 0,
       page: 1,
       page_size: 50,
       total_pages: 0,
-      counts: { all: 0, activity: 0, journey: 0 },
+      counts: { all: 0, activity: 0, discussion: 0, journey: 0 },
       journey_options: [],
       unfiltered_total: 7,
       status_band: null,
@@ -340,6 +382,9 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     // followup tab: desktop records via the inline composer (no tab-bar button); v2 底栏三个页签都是「编辑」，手机保留 记跟进
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
+    // 仅保留 3 个正式页签：客户信息 / 客户动态 / 业务旅程（无内部协作）
+    expect(wrapper.findAll('[data-testid="context-tabs"] button').map((b) => b.attributes('data-testid')))
+      .toEqual(['tab-customer-info', 'tab-followup', 'tab-journeys'])
     const panel = wrapper.find('[data-testid="customer-timeline-panel"]')
     expect(panel.attributes('data-can-create')).toBe('true')
     expect(panel.attributes('data-show-quick-input')).toBe('true')
@@ -385,11 +430,11 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(wrapper.find('[data-testid="customer-timeline-panel"]').exists()).toBe(false)
   })
 
-  /** 客户动态页签 → 输入框点「电话」展开 → 写内容。 */
+  /** 客户动态页签 → 三合一快捷框选「电话」→ 写内容。 */
   const typePhoneDraft = async (wrapper: VueWrapper, content: string): Promise<void> => {
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
-    await wrapper.find('[data-testid="timeline-quick-input-start-PHONE_FOLLOW_UP"]').trigger('click')
+    await wrapper.find('[data-testid="timeline-quick-input-method-PHONE_FOLLOW_UP"]').trigger('click')
     await flushPromises()
     await wrapper.find('#timeline-quick-input-content').setValue(content)
   }
@@ -402,7 +447,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     await typePhoneDraft(wrapper, '电话沟通了两句')
     expect(wrapper.find('[data-testid="timeline-empty"]').exists()).toBe(true)
 
-    await wrapper.find('form[data-testid="timeline-quick-input"]').trigger('submit')
+    await wrapper.find('form[data-testid="timeline-quick-activity-form"]').trigger('submit')
     // vee-validate debounces its schema validation, so wait for the request itself.
     await vi.waitFor(() => expect(customerActivityApi.createActivity).toHaveBeenCalledTimes(1))
     await flushPromises()
@@ -426,7 +471,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
     await flushPromises()
     expect(confirmDiscardChanges).toHaveBeenCalledWith('leave')
-    expect(wrapper.find('form[data-testid="timeline-quick-input"]').exists()).toBe(true)
+    expect(wrapper.find('form[data-testid="timeline-quick-activity-form"]').exists()).toBe(true)
     expect((wrapper.find('#timeline-quick-input-content').element as HTMLTextAreaElement).value).toBe('还没写完')
 
     // 放弃更改 leaves, and the dropped draft must not ask again.

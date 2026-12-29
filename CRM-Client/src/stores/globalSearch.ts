@@ -11,19 +11,17 @@ export type GlobalSearchActiveSheet =
   | {
       type: 'customer'
       customerId: string
-      targetPanel?: 'customer-info' | 'followup' | 'journeys' | 'collaboration' | null
+      targetPanel?: 'customer-info' | 'followup' | 'journeys' | null
       targetActivityId?: number | null
       targetDiscussionId?: string | null
     }
   | {
       type: 'opportunity'
       opportunityId: string
-      targetDiscussionId?: string | null
     }
   | {
       type: 'contract'
       contractId: number
-      targetDiscussionId?: string | null
     }
   | {
       type: 'invoice'
@@ -34,6 +32,7 @@ export type GlobalSearchActiveSheet =
       customerId: string
       journeyId: string
       journeyName?: string
+      targetTab?: 'overview' | 'timeline' | null
       targetDiscussionId?: string | null
     }
 
@@ -82,7 +81,7 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
   const openCustomerSheet = (
     customerId: string,
     options?: {
-      targetPanel?: 'customer-info' | 'followup' | 'journeys' | 'collaboration' | null
+      targetPanel?: 'customer-info' | 'followup' | 'journeys' | null
       targetActivityId?: number | null
       targetDiscussionId?: string | null
       fromContactId?: string | null
@@ -107,32 +106,20 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
     }
   }
 
-  const openOpportunitySheet = (
-    opportunityId: string,
-    options?: { targetDiscussionId?: string | null },
-  ): void => {
+  const openOpportunitySheet = (opportunityId: string): void => {
     modalOpen.value = false
     activeSheet.value = {
       type: 'opportunity',
       opportunityId,
-      ...(options?.targetDiscussionId !== undefined && options.targetDiscussionId !== null && options.targetDiscussionId !== ''
-        ? { targetDiscussionId: options.targetDiscussionId }
-        : {}),
     }
   }
 
-  const openContractSheet = (
-    contractId: number,
-    options?: { targetDiscussionId?: string | null },
-  ): void => {
+  const openContractSheet = (contractId: number): void => {
     if (!Number.isFinite(contractId) || contractId <= 0) return
     modalOpen.value = false
     activeSheet.value = {
       type: 'contract',
       contractId,
-      ...(options?.targetDiscussionId !== undefined && options.targetDiscussionId !== null && options.targetDiscussionId !== ''
-        ? { targetDiscussionId: options.targetDiscussionId }
-        : {}),
     }
   }
 
@@ -146,7 +133,7 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
     customerId: string,
     journeyId: string,
     journeyName?: string,
-    options?: { targetDiscussionId?: string | null },
+    options?: { targetTab?: 'overview' | 'timeline' | null; targetDiscussionId?: string | null },
   ): void => {
     if (!customerId || !journeyId) return
     modalOpen.value = false
@@ -155,6 +142,9 @@ export const useGlobalSearchStore = defineStore('globalSearch', () => {
       customerId,
       journeyId,
       ...(journeyName !== undefined ? { journeyName } : {}),
+      ...(options?.targetTab !== undefined && options.targetTab !== null
+        ? { targetTab: options.targetTab }
+        : {}),
       ...(options?.targetDiscussionId !== undefined && options.targetDiscussionId !== null && options.targetDiscussionId !== ''
         ? { targetDiscussionId: options.targetDiscussionId }
         : {}),

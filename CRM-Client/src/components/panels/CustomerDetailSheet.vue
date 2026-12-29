@@ -63,11 +63,11 @@ import CustomerDeploymentsPane from '@/components/panels/CustomerDeploymentsPane
 import CustomerRelationsPane from '@/components/panels/CustomerRelationsPane.vue'
 import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
-import EntityCollaborationTodosGroup from '@/components/todo/EntityCollaborationTodosGroup.vue'
-import EntityDiscussionSection from '@/components/discussions/EntityDiscussionSection.vue'
+import DiscussionCreateDialog from '@/components/discussions/DiscussionCreateDialog.vue'
 import DiscussionInboxTrigger from '@/components/discussions/DiscussionInboxTrigger.vue'
+import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
+import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import CollaborationNoteCard from '@/components/notes/CollaborationNoteCard.vue'
-import CustomerDealNotesList from '@/components/notes/CustomerDealNotesList.vue'
 import CollaborationNoteSplitPane from '@/components/notes/CollaborationNoteSplitPane.vue'
 import CollaborationNoteHeaderBar from '@/components/notes/CollaborationNoteHeaderBar.vue'
 import type { CollaborationNotePaneHeaderRef } from '@/components/notes/noteFormat'
@@ -100,6 +100,7 @@ import {
   ListChecks,
   MapPin,
   MessageSquare,
+  MessagesSquare,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -131,14 +132,11 @@ import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '
 import { opportunityApi, PurchaseType, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
-import { internalDiscussionApi } from '@/api/internalDiscussion'
+import { followUpTaskApi } from '@/api/followUpTask'
 import {
   collaborationNoteApi,
   type CollaborationNoteResponse,
-  type CustomerCollaborationOverviewResponse,
-  type CustomerDealNoteSummaryItem,
 } from '@/api/collaborationNote'
-
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permissions'
 import { reportRecentViewSilently } from '@/stores/globalSearch'
@@ -162,8 +160,8 @@ import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import CustomerTimelineReader from '@/components/panels/CustomerTimelineReader.vue'
 
 // ==================== Props & Emits ====================
-type CustomerDetailPanel = 'customer-info' | 'followup' | 'journeys' | 'collaboration'
-type CustomerDetailPanelTarget = CustomerDetailPanel | 'opportunities'
+type CustomerDetailPanel = 'customer-info' | 'followup' | 'journeys'
+type CustomerDetailPanelTarget = CustomerDetailPanel | 'opportunities' | 'collaboration'
 
 interface Props {
   customerId: string | null
@@ -174,7 +172,7 @@ interface Props {
   targetSection?: 'licenses' | null
   /** 从全站跟进内容检索打开时定位并高亮目标活动 */
   targetActivityId?: number | null
-  /** 从内部讨论直达（@提醒或 URL discussionId）打开时切到「内部协作」并高亮定位 */
+  /** 从内部讨论直达（@提醒或 URL discussionId）打开时切到「客户动态」并高亮定位 */
   targetDiscussionId?: string | null
   visible: boolean
   elevated?: boolean
@@ -213,12 +211,14 @@ const detailError = ref<FeedbackError | null>(null)
 const activePanel = ref('customer-info')  // Sidebar 导航切换
 
 const searchHighlightedActivityId = ref<string | null>(null)
-const discussionCount = ref<number | undefined>(undefined)
+const openTodoCount = ref(0)
 // ==================== Dialog States ====================
+const customerEditDialogOpen = ref(false)
 const followUpDialogOpen = ref(false)
+const discussionCreateDialogOpen = ref(false)
+const todoCreateDialogOpen = ref(false)
 /** 客户动态 inline composer holds an unsaved draft; it unmounts on tab switch, journey drill-down and close. */
 const quickInputDirty = ref(false)
-const customerEditDialogOpen = ref(false)
 const contactDialogOpen = ref(false)
 const opportunityDialogOpen = ref(false)
 const copySourceOpportunity = ref<Opportunity | null>(null)
@@ -356,51 +356,70 @@ interface NavTabItem {
   key: string
   label: string
   count?: number
+  badge?: number
 }
 
-const collaborationOverview = ref<CustomerCollaborationOverviewResponse | null>(null)
-const collaborationOverviewLoading = ref(false)
-const collaborationOverviewError = ref<string | null>(null)
-let collaborationOverviewRequestId = 0
+const customerNote = ref<CollaborationNoteResponse | null>(null)
+const customerNoteLoading = ref(false)
+const customerNoteError = ref<string | null>(null)
+let customerNoteRequestId = 0
+let openTodoCountRequestId = 0
 
-const loadCollaborationOverview = async (customerPublicId?: string): Promise<void> => {
+const loadCustomerNote = async (customerPublicId?: string): Promise<void> => {
   const targetId = customerPublicId ?? customer.value?.public_id
   if (targetId === undefined || targetId === '') return
-  const reqId = ++collaborationOverviewRequestId
-  collaborationOverviewLoading.value = true
-  collaborationOverviewError.value = null
+  const reqId = ++customerNoteRequestId
+  customerNoteLoading.value = true
+  customerNoteError.value = null
   try {
-    const resp = await collaborationNoteApi.getCustomerOverview(targetId)
-    if (reqId !== collaborationOverviewRequestId) return
-    collaborationOverview.value = resp
+    const resp = await collaborationNoteApi.get({
+      entityType: 'CUSTOMER',
+      entityId: targetId,
+    })
+    if (reqId !== customerNoteRequestId) return
+    customerNote.value = resp
   } catch {
-    if (reqId !== collaborationOverviewRequestId) return
-    collaborationOverviewError.value = '加载客户协作笔记失败'
+    if (reqId !== customerNoteRequestId) return
+    customerNoteError.value = '加载客户长期笔记失败'
   } finally {
-    if (reqId === collaborationOverviewRequestId) {
-      collaborationOverviewLoading.value = false
+    if (reqId === customerNoteRequestId) {
+      customerNoteLoading.value = false
     }
   }
 }
 
-const collaborationTabCount = computed<number | undefined>(() => {
-  const disc = discussionCount.value
-  const notes = collaborationOverview.value?.existing_note_count
-  if (disc === undefined && notes === undefined) return undefined
-  return (disc ?? 0) + (notes ?? 0)
-})
+const loadOpenTodoCount = async (customerPublicId?: string): Promise<void> => {
+  const targetId = customerPublicId ?? customer.value?.public_id
+  if (targetId === undefined || targetId === '' || isSourceMode.value) {
+    openTodoCount.value = 0
+    return
+  }
+  const reqId = ++openTodoCountRequestId
+  try {
+    const resp = await followUpTaskApi.list({
+      owner_scope: 'customer',
+      customer_id: targetId,
+      status: 'open',
+      task_kind: 'collaboration',
+      limit: 1,
+    })
+    if (reqId !== openTodoCountRequestId) return
+    openTodoCount.value = resp.total
+  } catch {
+    // 静默预取待办角标失败不阻断客户详情展示
+  }
+}
 
 const navTabs = computed<NavTabItem[]>(() => [
   { key: 'customer-info', label: '客户信息' },
-  { key: 'followup', label: '客户动态', count: timeline.unfilteredTotal.value },
-  { key: 'journeys', label: '业务旅程', count: journeys.value.length },
   {
-    key: 'collaboration',
-    label: '内部协作',
-    ...(collaborationTabCount.value !== undefined ? { count: collaborationTabCount.value } : {}),
+    key: 'followup',
+    label: '客户动态',
+    count: timeline.unfilteredTotal.value,
+    ...(openTodoCount.value > 0 ? { badge: openTodoCount.value } : {}),
   },
+  { key: 'journeys', label: '业务旅程', count: journeys.value.length },
 ])
-
 const handleCreateOpportunity = (): void => {
   if (!canCreateOpportunityForCustomer.value) {
     toast.error('你没有在该客户下新建商机的权限')
@@ -527,12 +546,6 @@ const { focus, splitMode, splitPath, splitDrilled, openFocus, closeFocus, handle
 const isCustomerNoteActiveInSplit = computed(
   () => splitMode.value !== 'single' && focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER',
 )
-const activeDealNoteJourneyId = computed(() => (
-  splitMode.value !== 'single' && focus.value?.kind === 'note' && focus.value.entityType === 'DEAL_JOURNEY'
-    ? focus.value.entityId
-    : null
-))
-
 /** 不还原焦点地清掉右栏（换客户、重置本地导航） */
 const resetFocus = (): void => {
   focus.value = null
@@ -598,7 +611,7 @@ const handleOpenCustomerNote = async (): Promise<void> => {
   if (targetId === undefined || targetId === '') return
   if (focus.value?.kind === 'note' && focus.value.entityType === 'CUSTOMER') return
   if (!(await confirmDropQuickInputDraft('leave'))) return
-  const snapshot = collaborationOverview.value?.customer_note ?? null
+  const snapshot = customerNote.value
   if (isMobile.value || isSourceMode.value) {
     noteModalTarget.value = {
       entityType: 'CUSTOMER',
@@ -617,34 +630,9 @@ const handleOpenCustomerNote = async (): Promise<void> => {
   })
 }
 
-const handleOpenCustomerDealNote = async (item: CustomerDealNoteSummaryItem): Promise<void> => {
-  if (focus.value?.kind === 'note' && focus.value.entityType === 'DEAL_JOURNEY' && focus.value.entityId === item.deal_journey_public_id) {
-    return
-  }
-  if (!(await confirmDropQuickInputDraft('leave'))) return
-  if (isMobile.value || isSourceMode.value) {
-    noteModalTarget.value = {
-      entityType: 'DEAL_JOURNEY',
-      entityId: item.deal_journey_public_id,
-      initialNote: null,
-      showViewJourney: true,
-    }
-    noteModalOpen.value = true
-    return
-  }
-  openFocus({
-    kind: 'note',
-    entityType: 'DEAL_JOURNEY',
-    entityId: item.deal_journey_public_id,
-    initialNote: null,
-    journeyPublicId: item.deal_journey_public_id,
-  })
-}
-
 const handleCollaborationNoteSaved = (): void => {
-  void loadCollaborationOverview()
+  void loadCustomerNote()
 }
-
 const handleNoteViewJourney = (journeyPublicId: string): void => {
   handleViewJourney(journeyPublicId)
 }
@@ -753,11 +741,30 @@ const customerMembersPanelRef = ref<{
   openEdit: (member: CustomerMemberResponse) => Promise<void>
   removeMember: (member: CustomerMemberResponse) => Promise<void>
 } | null>(null)
-const customerTodosGroupRef = ref<{ refresh: () => Promise<void>; openMobileCreate: () => void } | null>(null)
+const mobileTodoEntityOptions = computed<TodoEntityOption[]>(() => {
+  if (!customer.value) return []
+  const base: TodoEntityOption = {
+    entityType: 'CUSTOMER',
+    entityId: customer.value.public_id,
+    label: customer.value.account_name,
+    typeLabel: '客户',
+  }
+  return [
+    base,
+    ...journeys.value.map((journey): TodoEntityOption => ({
+      entityType: 'DEAL_JOURNEY',
+      entityId: journey.public_id,
+      label: journey.name,
+      typeLabel: '旅程',
+    })),
+  ]
+})
+
 const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
-  { id: 'follow-up', label: '跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
-  { id: 'collaboration-todo', label: '协作待办', icon: ListChecks, featured: true, tone: 'info', visible: !isSourceMode.value && Boolean(customer.value) },
-  { id: 'opportunity', label: '商机', icon: Briefcase, featured: true, tone: 'success', visible: canCreateOpportunityForCustomer.value },
+  { id: 'follow-up', label: '记正式跟进', icon: MessageSquare, featured: true, tone: 'info', visible: canCreateActivity.value },
+  { id: 'internal-discussion', label: '发内部讨论', icon: MessagesSquare, featured: true, tone: 'info', visible: !isSourceMode.value && Boolean(customer.value) },
+  { id: 'collaboration-todo', label: '建协作待办', icon: ListChecks, featured: true, tone: 'success', visible: !isSourceMode.value && Boolean(customer.value) },
+  { id: 'opportunity', label: '商机', icon: Briefcase, tone: 'success', visible: canCreateOpportunityForCustomer.value },
   { id: 'contact', label: '联系人', icon: Contact, tone: 'info', visible: canCreateContact.value },
   { id: 'relation', label: '关联客户', icon: Link2, tone: 'neutral', visible: canEditCurrentCustomer.value },
   { id: 'trade-party', label: '交易主体', icon: Building2, tone: 'neutral', visible: canEditCurrentCustomer.value },
@@ -769,11 +776,8 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
 const handleMobileAddSelect = async (id: string): Promise<void> => {
   switch (id) {
     case 'follow-up': handleCreateFollowUp(); break
-    case 'collaboration-todo':
-      activePanel.value = 'customer-info'
-      await nextTick()
-      customerTodosGroupRef.value?.openMobileCreate()
-      break
+    case 'internal-discussion': discussionCreateDialogOpen.value = true; break
+    case 'collaboration-todo': todoCreateDialogOpen.value = true; break
     case 'opportunity': handleCreateOpportunity(); break
     case 'contact': handleCreateContact(); break
     case 'relation': handleCreateRelation(); break
@@ -787,6 +791,23 @@ const handleMobileAddSelect = async (id: string): Promise<void> => {
       await customerMembersPanelRef.value?.openCreate()
       break
   }
+}
+
+const handleCustomerTodoChanged = async (): Promise<void> => {
+  if (timelinePanelRef.value !== null) {
+    await timelinePanelRef.value.refreshTodos()
+  } else if (customer.value) {
+    await loadOpenTodoCount(customer.value.public_id)
+  }
+  emit('refresh')
+}
+
+const handleMobileDiscussionCreated = async (): Promise<void> => {
+  if (props.customerId !== null) {
+    const refreshed = await retryPanel('followUps', { switchActivePanel: false })
+    warnIfCustomerDetailRefreshFailed(refreshed, '客户动态刷新')
+  }
+  emit('refresh')
 }
 
 /** 带着当前客户进助手：本次会话默认带着它问答（写入入口只认客户）。 */
@@ -921,21 +942,9 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     if (!props.embedded && props.sourceApproval === null) {
       reportRecentViewSilently('customer', customerDetailResult.value.public_id)
     }
-    collaborationOverview.value = null
-    void loadCollaborationOverview(customerDetailResult.value.public_id)
-    if (!isSourceMode.value && activePanel.value !== 'collaboration') {
-      const targetCustomerPublicId = customerDetailResult.value.public_id
-      void internalDiscussionApi
-        .list({ entityType: 'CUSTOMER', entityId: targetCustomerPublicId })
-        .then((resp) => {
-          if (loadRequestId === latestLoadRequestId && customer.value?.public_id === targetCustomerPublicId) {
-            discussionCount.value = resp.total_count
-          }
-        })
-        .catch(() => {
-          // 静默预取内部讨论数量失败不阻断客户详情展示
-        })
-    }
+    customerNote.value = null
+    void loadCustomerNote(customerDetailResult.value.public_id)
+    void loadOpenTodoCount(customerDetailResult.value.public_id)
     if (props.targetSection === 'licenses') {
       await nextTick()
       licensesAnchor.value?.scrollIntoView({ block: 'start' })
@@ -1382,8 +1391,11 @@ const resolveTargetJourneyId = (): string | null => {
   return matched?.public_id ?? null
 }
 
-const resolveTargetPanel = (panel: CustomerDetailPanelTarget): CustomerDetailPanel =>
-  panel === 'opportunities' ? 'journeys' : panel
+const resolveTargetPanel = (panel: CustomerDetailPanelTarget): CustomerDetailPanel => {
+  if (panel === 'opportunities') return 'journeys'
+  if (panel === 'collaboration') return 'followup'
+  return panel
+}
 
 let navigationTargetPending = false
 
@@ -1412,7 +1424,7 @@ const applyNavigationTarget = (fromJourneysLoad = false): void => {
   }
 
   if (props.targetDiscussionId !== undefined && props.targetDiscussionId !== null && props.targetDiscussionId !== '') {
-    setActivePanel('collaboration')
+    setActivePanel('followup')
     navigationTargetPending = false
     return
   }
@@ -1567,7 +1579,10 @@ watch(() => props.visible, (visible): void => {
     resetLocalNavigation()
     customer.value = null
     searchHighlightedActivityId.value = null
-    discussionCount.value = undefined
+    openTodoCount.value = 0
+    customerNote.value = null
+    discussionCreateDialogOpen.value = false
+    todoCreateDialogOpen.value = false
     timeline.reset()
     journeys.value = []
     tradePartyJourneys.value = []
@@ -1591,7 +1606,10 @@ watch(() => props.customerId, (customerId, previousCustomerId): void => {
     noteModalOpen.value = false
     noteModalTarget.value = null
     clearFollowUpPollingTimer()
-    discussionCount.value = undefined
+    openTodoCount.value = 0
+    customerNote.value = null
+    discussionCreateDialogOpen.value = false
+    todoCreateDialogOpen.value = false
   }
   if (!props.visible || customerId === null || customerId === previousCustomerId) return
   timeline.reset()
@@ -1627,7 +1645,7 @@ watch(() => props.targetActivityId, (activityId): void => {
 
 watch(() => props.targetDiscussionId, (discussionId): void => {
   if (!props.visible || isSourceMode.value || discussionId === null || discussionId === undefined || discussionId === '') return
-  setActivePanel('collaboration')
+  setActivePanel('followup')
 })
 
 onBeforeUnmount(() => {
@@ -1929,8 +1947,8 @@ interface TimelineReaderExpose {
   processReading: () => void
   deleteReading: () => void
   closeReading: () => void
+  refreshTodos: () => Promise<void>
 }
-
 const timelinePanelRef = ref<TimelineReaderExpose | null>(null)
 /** 右栏「团队成员」清单里的那个面板实例：入口行的 ＋ 要调它的 openCreate */
 const customerMembersFocusRef = ref<{ openCreate: () => Promise<void> } | null>(null)
@@ -2470,7 +2488,7 @@ const focusAddLabel = computed<string>(() => {
                   :value="tab.key"
                   class="mobile-detail-segmented__item"
                 >
-                  <span>{{ tab.label }}</span>
+                  <span>{{ tab.label }}<template v-if="tab.key === 'followup' && openTodoCount > 0"> · {{ openTodoCount }}</template></span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -2594,6 +2612,20 @@ const focusAddLabel = computed<string>(() => {
                   </Tooltip>
                 </template>
               </DetailInfoStrip>
+              <!-- 客户长期笔记（全客户唯一，对齐 CRM-329 / 设计稿图 2） -->
+              <CollaborationNoteCard
+                v-if="customer && !isSourceMode"
+                :note="customerNote"
+                :loading="customerNoteLoading"
+                :error="customerNoteError"
+                :active-in-split="isCustomerNoteActiveInSplit"
+                :compact-mobile="isMobile"
+                :force-readonly="isSourceMode"
+                scope-hint="customer"
+                data-testid="customer-info-long-note-card"
+                @open="handleOpenCustomerNote"
+                @retry="loadCustomerNote()"
+              />
               <MobileAttributeCard
                 v-if="isMobile"
                 :title="isSourceMode ? (customer?.account_name || '基本信息') : '基本信息'"
@@ -2608,16 +2640,6 @@ const focusAddLabel = computed<string>(() => {
                   />
                 </template>
               </MobileAttributeCard>
-              <EntityCollaborationTodosGroup
-                v-if="isMobile && customer"
-                ref="customerTodosGroupRef"
-                entity-type="CUSTOMER"
-                :entity-id="customer.public_id"
-                :entity-label="customer.account_name"
-                :readonly="isSourceMode"
-              />
-
-
 
               <!-- 授权信息：手机端整组通栏（列表悬停卡「查看全部」进入时滚动到这里）；桌面端收成入口行 -->
               <div v-if="isMobile" ref="licensesAnchor" class="scroll-mt-space-4">
@@ -2676,17 +2698,9 @@ const focusAddLabel = computed<string>(() => {
                   </Tooltip>
                 </template>
               </CustomerInfoEntryList>
-              <EntityCollaborationTodosGroup
-                v-if="!isMobile && customer"
-                ref="customerTodosGroupRef"
-                entity-type="CUSTOMER"
-                :entity-id="customer.public_id"
-                :entity-label="customer.account_name"
-                :readonly="isSourceMode"
-              />
 
               <!-- 手机：单列卡片，顺序与空面板收口保持不变 -->
-              <template v-else>
+              <template v-if="isMobile">
                 <div
                   v-if="panelErrors.customerRelations"
                   class="flex items-center justify-center rounded-lg border border-hairline bg-card p-space-6 shadow-1"
@@ -2965,20 +2979,27 @@ const focusAddLabel = computed<string>(() => {
               :highlighted-reading-id="focus?.kind === 'reader' ? (timelinePanelRef?.readingItem?.id ?? null) : searchHighlightedActivityId"
               :timeline="timeline"
               :customer-id="customerId"
+              :customer-name="customer?.account_name ?? ''"
               :current-user-id="String(userStore.userInfo?.id ?? '')"
               :can-create="canCreateActivity"
               :show-quick-input="!isMobile"
               :journeys="journeys"
+              :readonly="isSourceMode"
+              :target-discussion-id="targetDiscussionId ?? null"
               :retrying-ids="retryingActivityIds"
               v-bind="elevated ? { elevated: true } : {}"
               @add="handleCreateFollowUp"
               @created="handleFollowUpSuccess"
+              @discussion-mutated="handleMobileDiscussionCreated"
               @quick-input-dirty-change="quickInputDirty = $event"
               @process="handleFollowUpProcess"
               @delete="handleFollowUpDelete"
               @view-journey="handleTimelineViewJourney"
               @filter-change="handleTimelineFilterChange"
               @open-reading="openTimelineReader"
+              @todo-count-change="openTodoCount = $event.openCount"
+              @todo-changed="emit('refresh')"
+              @collaborators-granted="handleDiscussionCollaboratorsGranted"
             />
 
             <div v-if="activePanel === 'journeys' && panelLoading.journeys && journeys.length === 0" aria-busy="true" aria-live="polite">
@@ -3049,37 +3070,6 @@ const focusAddLabel = computed<string>(() => {
                 @view="handleViewJourney($event.public_id)"
               />
             </template>
-            <div v-if="activePanel === 'collaboration' && customer" class="flex min-w-0 flex-col" data-testid="customer-collaboration-panel">
-              <CollaborationNoteCard
-                :note="collaborationOverview?.customer_note ?? null"
-                :loading="collaborationOverviewLoading"
-                :error="collaborationOverviewError"
-                :active-in-split="isCustomerNoteActiveInSplit"
-                :compact-mobile="isMobile"
-                :force-readonly="isSourceMode"
-                scope-hint="customer"
-                class="!border-t-0 !pt-0"
-                @open="handleOpenCustomerNote"
-                @retry="loadCollaborationOverview()"
-              />
-
-              <CustomerDealNotesList
-                :items="collaborationOverview?.deal_notes ?? []"
-                :loading="collaborationOverviewLoading"
-                :active-journey-public-id="activeDealNoteJourneyId"
-                @open="handleOpenCustomerDealNote"
-              />
-
-              <EntityDiscussionSection
-                entity-type="CUSTOMER"
-                :entity-id="customer.public_id"
-                :target-discussion-id="targetDiscussionId"
-                :embedded="false"
-                :readonly="isSourceMode"
-                @count-change="discussionCount = $event"
-                @collaborators-granted="handleDiscussionCollaboratorsGranted"
-              />
-            </div>
           </div>
         </ScrollArea>
 
@@ -3425,6 +3415,26 @@ const focusAddLabel = computed<string>(() => {
     @success="handleFollowUpSuccess"
   />
 
+  <DiscussionCreateDialog
+    v-if="customer && !isSourceMode"
+    v-model:open="discussionCreateDialogOpen"
+    :customer-id="customer.public_id"
+    :customer-name="customer.account_name"
+    :journeys="journeys"
+    v-bind="elevated ? { elevated: true } : {}"
+    @created="handleMobileDiscussionCreated"
+    @collaborators-granted="handleDiscussionCollaboratorsGranted"
+  />
+
+  <CollaborationTodoCreateDialog
+    v-if="customer && !isSourceMode"
+    v-model:open="todoCreateDialogOpen"
+    mode="create"
+    :locked-entity="mobileTodoEntityOptions.length === 1 ? mobileTodoEntityOptions[0] ?? null : null"
+    :entity-options="mobileTodoEntityOptions.length > 1 ? mobileTodoEntityOptions : []"
+    elevated
+    @saved="handleCustomerTodoChanged"
+  />
   <CustomerFormDialog v-bind="elevated ? { elevated: true } : {}"
     v-if="customerId !== null"
     mode="edit"

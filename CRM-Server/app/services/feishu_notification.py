@@ -690,8 +690,8 @@ class FeishuNotificationService:
         deep_link_path: str,
         entity_display: str | None = None,
         scope_text: str | None = None,
+        destination_label: str | None = None,
     ) -> dict[str, int]:
-        """发送单据内部讨论飞书个人定向卡片\uff08场景 A 有权直达 / 场景 B 无权脱敏\uff09。"""
         action_verb = "回复了你" if notification_type == "REPLY" else "@ 了你"
         author_display = f"{author_name}\uff08{author_role_label}\uff09" if author_role_label else author_name
         button_url = self._absolute_frontend_url(db, team_id, deep_link_path)
@@ -708,7 +708,10 @@ class FeishuNotificationService:
                 ("关联单据", entity_display or customer_name or "-"),
                 ("所属客户", customer_name or "-"),
             ]
-            footer_note = f"点开直接落到该{entity_type_label}讨论区并高亮"
+            target_surface = destination_label or (
+                "所属旅程动态" if entity_type_label == "业务旅程" else "客户动态"
+            )
+            footer_note = f"点开直接落到{target_surface}并高亮"
             button_text = "前往 CRMWolf 回复"
         else:
             header_title = (

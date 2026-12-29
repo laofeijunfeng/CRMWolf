@@ -35,6 +35,16 @@ const licenseApplicationApi = vi.hoisted(() => ({
 const deploymentApi = vi.hoisted(() => ({
   list: vi.fn(),
 }))
+const followUpTaskApi = vi.hoisted(() => ({
+  list: vi.fn(),
+}))
+const collaborationNoteApi = vi.hoisted(() => ({
+  get: vi.fn(),
+}))
+const customerTimelineApi = vi.hoisted(() => ({
+  getCustomerTimeline: vi.fn(),
+  getJourneyTimeline: vi.fn(),
+}))
 const handleApiError = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
@@ -69,6 +79,9 @@ vi.mock('@/api/payment', () => ({ default: paymentApi }))
 vi.mock('@/api/invoice', () => ({ default: invoiceApi }))
 vi.mock('@/api/licenseApplication', () => ({ default: licenseApplicationApi }))
 vi.mock('@/api/deployment', () => ({ default: deploymentApi }))
+vi.mock('@/api/followUpTask', () => ({ followUpTaskApi }))
+vi.mock('@/api/collaborationNote', () => ({ collaborationNoteApi }))
+vi.mock('@/api/customerTimeline', () => ({ default: customerTimelineApi }))
 vi.mock('@/utils/errorHandler', () => ({ handleApiError }))
 vi.mock('vue-sonner', () => ({ toast }))
 /** 权限码集合按用例可变：缺省「全有」，CRM-302 的协作成员用例按角色收窄 */
@@ -89,6 +102,26 @@ vi.mock('@/components/crmwolf', () => ({
     name: 'AmountText',
     props: { value: [Number, String] },
     setup: (props) => () => h('span', String(props.value ?? '')),
+  }),
+  ContextTabs: defineComponent({
+    name: 'ContextTabs',
+    props: {
+      tabs: { type: Array, default: () => [] },
+      activeTab: { type: String, default: 'overview' },
+    },
+    emits: ['update:activeTab'],
+    setup: (props, { emit }) => () => h(
+      'div',
+      { 'data-testid': 'journey-context-tabs' },
+      (props.tabs as { key: string; label: string }[]).map((tab) =>
+        h('button', {
+          key: tab.key,
+          type: 'button',
+          'data-testid': `journey-tab-${tab.key}`,
+          onClick: () => emit('update:activeTab', tab.key),
+        }, tab.label)
+      ),
+    ),
   }),
   HoverInfo: defineComponent({
     name: 'HoverInfo',
@@ -303,6 +336,34 @@ vi.mock('@/components/panels/LicensePanel.vue', () => ({
     }, 'license'),
   }),
 }))
+vi.mock('@/components/panels/CustomerTimelinePanel.vue', () => ({
+  default: defineComponent({
+    name: 'CustomerTimelinePanel',
+    props: {
+      customerId: String,
+      lockedJourneyId: { type: String, default: null },
+      lockedJourneyName: { type: String, default: '' },
+      targetDiscussionId: { type: String, default: null },
+    },
+    setup: (props) => () => h('div', {
+      'data-testid': 'journey-timeline-panel',
+      'data-locked-journey-id': props.lockedJourneyId ?? '',
+      'data-target-discussion-id': props.targetDiscussionId ?? '',
+    }),
+  }),
+}))
+vi.mock('@/components/dialogs/FollowUpFormDialog.vue', () => ({
+  default: defineComponent({ name: 'FollowUpFormDialog', setup: () => () => null }),
+}))
+vi.mock('@/components/discussions/DiscussionCreateDialog.vue', () => ({
+  default: defineComponent({ name: 'DiscussionCreateDialog', setup: () => () => null }),
+}))
+vi.mock('@/components/todo/CollaborationTodoCreateDialog.vue', () => ({
+  default: defineComponent({ name: 'CollaborationTodoCreateDialog', setup: () => () => null }),
+}))
+vi.mock('@/components/discussions/DiscussionInboxTrigger.vue', () => ({
+  default: defineComponent({ name: 'DiscussionInboxTrigger', setup: () => () => null }),
+}))
 
 const JOURNEY_PUBLIC_ID = 'djy_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const OPPORTUNITY_PUBLIC_ID = 'opp_test_88'
@@ -426,6 +487,30 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     invoiceApi.getInvoiceApplications.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100 })
     licenseApplicationApi.list.mockResolvedValue([])
     deploymentApi.list.mockResolvedValue([])
+    followUpTaskApi.list.mockResolvedValue({ items: [], total: 0 })
+    collaborationNoteApi.get.mockResolvedValue({
+      entity_type: 'CUSTOMER',
+      entity_id: CUSTOMER_PUBLIC_ID,
+      customer_id: CUSTOMER_PUBLIC_ID,
+      exists: false,
+      content_markdown: '',
+      version: 0,
+      can_edit: true,
+      updated_by_id: null,
+      updated_by_name: null,
+      updated_at: null,
+    })
+    customerTimelineApi.getJourneyTimeline.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 50,
+      total_pages: 0,
+      counts: { all: 0, activity: 0, discussion: 0, journey: 0 },
+      journey_options: [],
+      unfiltered_total: 0,
+      status_band: null,
+    })
   })
 
   afterEach(() => {
@@ -440,6 +525,29 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(opportunityApi.getOpportunity).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('CRM 升级项目')
     expect(wrapper.text()).toContain('上海测试客户')
+  })
+  it('splits into 旅程概览 and 旅程动态 tabs, loads CUSTOMER long-term note, and mounts locked journey timeline', async () => {
+    const wrapper = await mountDetail({ targetTab: 'overview' })
+
+    expect(collaborationNoteApi.get).toHaveBeenCalledWith({ entityType: 'CUSTOMER', entityId: CUSTOMER_PUBLIC_ID })
+    expect(wrapper.find('[data-testid="journey-tab-overview"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="journey-tab-timeline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="journey-timeline-panel"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="journey-tab-timeline"]').trigger('click')
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="journey-timeline-panel"]')
+    expect(panel.attributes('data-locked-journey-id')).toBe(JOURNEY_PUBLIC_ID)
+    expect(customerTimelineApi.getJourneyTimeline).toHaveBeenCalledWith(
+      JOURNEY_PUBLIC_ID,
+      expect.objectContaining({ type: 'all', skip: 0 }),
+    )
+  })
+
+  it('auto-switches to 旅程动态 when opened with targetDiscussionId', async () => {
+    const wrapper = await mountDetail({ targetDiscussionId: 'dsc_target_1' })
+    const panel = wrapper.get('[data-testid="journey-timeline-panel"]')
+    expect(panel.attributes('data-target-discussion-id')).toBe('dsc_target_1')
   })
 
   it('shows board stage and purchase type in the header and keeps win/lose text out of it', async () => {
@@ -476,16 +584,15 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.text()).not.toContain('80%')
   })
 
-  it('summarises stage, win rate, contract, payment, and chain todos in the five summary cells', async () => {
+  it('summarises stage, win rate, contract, and payment in the four summary cells', async () => {
     const wrapper = await mountDetail()
 
     const cells = wrapper.findAll('.strip__cell').map((cell) => cell.text().replace(/\s+/g, ''))
-    expect(cells).toHaveLength(5)
+    expect(cells).toHaveLength(4)
     expect(cells[0]).toContain('阶段即将签约进度75%')
     expect(cells[1]).toContain('赢率50%方案沟通')
     expect(cells[2]).toContain('合同')
     expect(cells[3]).toContain('回款')
-    expect(cells[4]).toContain('本单协作待办')
   })
 
   it('moves opportunity actions into the footer: advance / win / lose on the left, edit far right', async () => {

@@ -567,6 +567,11 @@ class FollowUpTaskCRUD:
             due_window_timezone=due_window_timezone,
             task_kind=task_kind,
         )
+        if task_kind == FollowUpTaskKind.COLLABORATION and not uses_unified_list_query(filters=filters, sorts=sorts):
+            context = ListQueryContext(db=db, team_id=team_id, current_user_id=owner_id)
+            query = apply_search(query, FOLLOW_UP_TASKS_LIST_QUERY_CATALOG, search, context=context)
+            open_first = case((FollowUpTask.status == FollowUpTaskStatus.OPEN, 0), else_=1)
+            return query.order_by(open_first.asc(), FollowUpTask.due_at.asc(), FollowUpTask.id.asc())
         return self._order_task_query(
             query,
             team_id=team_id,
@@ -576,7 +581,6 @@ class FollowUpTaskCRUD:
             sorts=sorts,
             search=search,
         )
-
     def build_for_entity_query(
         self,
         db: Session,
