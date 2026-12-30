@@ -58,6 +58,7 @@ import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
 import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vue'
 import PaymentPlanFormDialog from '@/components/dialogs/PaymentPlanFormDialog.vue'
 import PaymentRecordDialog from '@/components/dialogs/PaymentRecordDialog.vue'
+import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import LicenseApplicationFormDialog from '@/components/dialogs/LicenseApplicationFormDialog.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
@@ -1426,13 +1427,19 @@ async function focusBackButton(): Promise<void> {
 function retryFetchJourneyDetail(): void {
   fetchJourneyDetail()
 }
+const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
+
 
 defineExpose({
   refresh: async (): Promise<boolean> => {
     void loadDealNote()
+    void campaignBacklinkRef.value?.refresh()
     return fetchJourneyDetail()
   },
   refreshNote: loadDealNote,
+  refreshCampaignBacklinks: async (): Promise<void> => {
+    await campaignBacklinkRef.value?.refresh()
+  },
   syncDealNote,
   canDeleteLicenseApplication,
   /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
@@ -1684,6 +1691,14 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
         </div>
 
         <template v-else-if="journeyDetail">
+          <!-- 进行中专题清单反显条 -->
+          <EntityCampaignBacklinkBar
+            ref="campaignBacklinkRef"
+            entity-type="DEAL_JOURNEY"
+            :entity-id="journeyId"
+            :embedded="embedded"
+            @navigate="emit('close')"
+          />
           <!-- 移动端 v2 统一 Hero 摘要卡（仅 < 768px 展示） -->
           <section class="deal-journey-mobile-hero mobile-detail-hero" aria-label="业务旅程摘要">
             <div class="mobile-detail-hero__head">

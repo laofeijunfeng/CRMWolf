@@ -23,9 +23,12 @@ from app.models.campaign_list import (
     CampaignList,
     CampaignListItem,
 )
+from app.models.contract import Contract, ContractStatus
 from app.models.customer import Customer, CustomerMember
+from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.lead import Lead, LeadStatus
 from app.models.opportunity import Opportunity
+from app.models.payment import PaymentPlan, PaymentPlanStatus
 from app.models.permission import Permission
 from app.models.role import Role
 from app.models.role_permission import RolePermission
@@ -105,6 +108,10 @@ def _seed_env(db):
         ("opportunity:view:own", "opportunity", "view", "own"),
         ("opportunity:view:all", "opportunity", "view", "all"),
         ("opportunity:export", "opportunity", "export", None),
+        ("contract:view:own", "contract", "view", "own"),
+        ("contract:view:all", "contract", "view", "all"),
+        ("payment:view:own", "payment", "view", "own"),
+        ("payment:view:all", "payment", "view", "all"),
         ("view:team:manage", "view", "manage", "team"),
     ]
     perms = {}
@@ -133,6 +140,8 @@ def _seed_env(db):
             "customer:export",
             "opportunity:view:all",
             "opportunity:export",
+            "contract:view:all",
+            "payment:view:all",
             "view:team:manage",
         ],
     )
@@ -279,7 +288,99 @@ def _seed_env(db):
         creator_id="101",
     )
     db.add_all([o1, o2, o3, o4])
+    db.flush()
 
+    now = business_now()
+    j1 = CustomerDealJourney(
+        team_id=1,
+        customer_id=c1.id,
+        primary_opportunity_id=o1.id,
+        name="瀚海200坐席续费",
+        status=DealJourneyStatus.ACTIVE,
+        started_at=now - timedelta(days=20),
+        last_event_at=now - timedelta(days=1),
+    )
+    j2 = CustomerDealJourney(
+        team_id=1,
+        customer_id=c2.id,
+        primary_opportunity_id=o2.id,
+        name="云杉续费增购",
+        status=DealJourneyStatus.WON,
+        started_at=now - timedelta(days=30),
+        last_event_at=now - timedelta(hours=6),
+    )
+    j3 = CustomerDealJourney(
+        team_id=1,
+        customer_id=c3.id,
+        primary_opportunity_id=o3.id,
+        name="鼎策续费",
+        status=DealJourneyStatus.ACTIVE,
+        started_at=now - timedelta(days=15),
+        last_event_at=now - timedelta(days=2),
+    )
+    j4 = CustomerDealJourney(
+        team_id=1,
+        customer_id=c4.id,
+        primary_opportunity_id=o4.id,
+        name="星辰私密大单",
+        status=DealJourneyStatus.COMPLETED,
+        started_at=now - timedelta(days=45),
+        closed_at=now - timedelta(days=3),
+        last_event_at=now - timedelta(days=3),
+    )
+    db.add_all([j1, j2, j3, j4])
+    db.flush()
+    for opp, jrn in ((o1, j1), (o2, j2), (o3, j3), (o4, j4)):
+        opp.deal_journey_id = jrn.id
+
+    ct2 = Contract(
+        team_id=1,
+        contract_number="CT-002",
+        contract_name="云杉年度续费合同",
+        customer_id=c2.id,
+        opportunity_id=o2.id,
+        deal_journey_id=j2.id,
+        user_count=260,
+        total_amount=Decimal("650000.00"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        standard_unit_price=Decimal("2500.00"),
+        status=ContractStatus.SIGNED,
+        signing_date=today - timedelta(days=2),
+        owner_id="102",
+        creator_id="101",
+    )
+    ct3 = Contract(
+        team_id=1,
+        contract_number="CT-003",
+        contract_name="鼎策续费合同",
+        customer_id=c3.id,
+        opportunity_id=o3.id,
+        deal_journey_id=j3.id,
+        user_count=150,
+        total_amount=Decimal("400000.00"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        standard_unit_price=Decimal("2666.67"),
+        status=ContractStatus.SIGNED,
+        signing_date=today - timedelta(days=5),
+        owner_id="103",
+        creator_id="101",
+    )
+    db.add_all([ct2, ct3])
+    db.flush()
+
+    pp2 = PaymentPlan(
+        team_id=1,
+        contract_id=ct2.id,
+        deal_journey_id=j2.id,
+        plan_number="PP-002-1",
+        stage_name="首付款",
+        planned_amount=Decimal("420000.00"),
+        due_date=today + timedelta(days=15),
+        status=PaymentPlanStatus.PENDING,
+    )
+    db.add(pp2)
     l1 = Lead(
         team_id=1,
         lead_name="峰会线索-极光算力",
@@ -324,6 +425,7 @@ def _seed_env(db):
         outsider=outsider,
         customers=[c1, c2, c3, c4],
         opportunities=[o1, o2, o3, o4],
+        journeys=[j1, j2, j3, j4],
         leads=[l1, l2, l3],
     )
 
@@ -654,10 +756,10 @@ def test_personal_list_isolation_and_legacy_option_retention():
         "/api/v1/campaign-lists",
         json={
             "name": "我的大单冲刺表",
-            "entity_type": "OPPORTUNITY",
+            "entity_type": "DEAL_JOURNEY",
             "scope": "PERSONAL",
             "template_key": "BIG_DEAL_SPRINT",
-            "initial_entity_ids": [env.opportunities[0].public_id],
+            "initial_entity_ids": [env.journeys[0].public_id],
         },
     ).json()
     list_id = created["public_id"]
@@ -871,3 +973,515 @@ def test_customer_member_only_collaborator_gets_no_dead_403_backlink_and_lead_to
     assert task.customer_id is None
     assert customer_evidence_builder.from_follow_up_task(task) is None
     assert customer_vector_document_service.upsert_follow_up_task(db, task, commit=False) is None
+
+
+def test_deal_journey_campaign_list_snapshots_summary_strict_masking_and_cross_module_export():
+    db = _create_db_session()
+    env = _seed_env(db)
+    mgr_client = _make_client(db, user_id=env.manager.id, team_id=1)
+    sales_a_client = _make_client(db, user_id=env.sales_a.id, team_id=1)
+    # User with customer:view:all + customer:export ONLY (no opportunity:view:*, no contract/payment view)
+    no_opp_client = _make_client(db, user_id=env.no_opp_user.id, team_id=1)
+
+    # Grant a user with opportunity:view:all + opportunity:export ONLY (no customer:export)
+    opp_only_exporter = User(
+        id=108, email="oppexp@example.com", password_hash="x", name="商机导出员", status=UserStatus.ACTIVE
+    )
+    db.add(opp_only_exporter)
+    db.flush()
+    db.add(UserTeam(team_id=1, user_id=108))
+    role_oe = Role(id=108, team_id=1, name="role_opp_exp")
+    db.add(role_oe)
+    db.flush()
+    db.add(UserRole(team_id=1, user_id=108, role_id=role_oe.id))
+    for code in ("opportunity:view:all", "opportunity:export"):
+        perm = db.query(Permission).filter_by(code=code).one()
+        db.add(RolePermission(role_id=role_oe.id, permission_id=perm.id))
+    db.commit()
+    opp_only_client = _make_client(db, user_id=opp_only_exporter.id, team_id=1)
+
+    # Legacy OPPORTUNITY entity_type is cleanly rejected
+    bad_create = mgr_client.post(
+        "/api/v1/campaign-lists",
+        json={"name": "旧商机清单", "entity_type": "OPPORTUNITY", "scope": "TEAM"},
+    )
+    assert bad_create.status_code == 422
+
+    # BIG_DEAL_SPRINT template is bound to DEAL_JOURNEY
+    templates = mgr_client.get("/api/v1/campaign-lists/templates").json()
+    sprint_tpl = next(t for t in templates if t["template_key"] == "BIG_DEAL_SPRINT")
+    assert sprint_tpl["entity_type"] == "DEAL_JOURNEY"
+    assert sprint_tpl["entity_type_label"] == "业务旅程"
+
+    # Manager creates TEAM DEAL_JOURNEY list with all 4 journeys
+    created = mgr_client.post(
+        "/api/v1/campaign-lists",
+        json={
+            "name": "Q2 华东大单冲刺",
+            "entity_type": "DEAL_JOURNEY",
+            "scope": "TEAM",
+            "template_key": "BIG_DEAL_SPRINT",
+            "initial_entity_ids": [j.public_id for j in env.journeys],
+        },
+    )
+    assert created.status_code == 201
+    list_id = created.json()["public_id"]
+    assert created.json()["entity_type"] == "DEAL_JOURNEY"
+    assert created.json()["entity_type_label"] == "业务旅程"
+
+    # Manager sees full financial metrics + Q3=A summary (active_journey_count, owner_count, average_progress_percent)
+    p1 = mgr_client.get(f"/api/v1/campaign-lists/{list_id}/items", params={"page": 1, "page_size": 2}).json()
+    p2 = mgr_client.get(f"/api/v1/campaign-lists/{list_id}/items", params={"page": 2, "page_size": 2}).json()
+    assert len(p1["items"]) == 2
+    assert len(p2["items"]) == 2
+    assert p1["summary"] == p2["summary"]  # Full dataset summary stays invariant across pages
+    summary = p1["summary"]
+    assert summary["total_visible_count"] == 4
+    assert summary["active_journey_count"] == 3  # j1, j2, j3 active; j4 completed
+    assert summary["owner_count"] == 2  # sales_a (102) & sales_b (103)
+    assert isinstance(summary["average_progress_percent"], int)
+    assert summary["total_opportunity_amount"] == 520000.0 + 680000.0 + 410000.0 + 900000.0
+    assert summary["contract_amount_masked"] is False
+    assert summary["total_contract_amount"] == 650000.0 + 400000.0
+    assert summary["payment_remaining_masked"] is False
+    assert summary["total_payment_remaining_amount"] == 420000.0
+
+    all_mgr_items = {it["entity_public_id"]: it for it in (p1["items"] + p2["items"])}
+    j2_snap = all_mgr_items[env.journeys[1].public_id]["entity"]
+    assert j2_snap["board_stage"] == "payment_processing"
+    assert j2_snap["board_stage_label"] == "回款中"
+    assert j2_snap["contract_count"] == 1
+    assert j2_snap["contract_amount"] == 650000.0
+    assert j2_snap["payment_plan_count"] == 1
+    assert j2_snap["payment_remaining_amount"] == 420000.0
+    assert j2_snap["customer_public_id"] == env.customers[1].public_id
+    j1_snap = all_mgr_items[env.journeys[0].public_id]["entity"]
+    assert j1_snap["contract_count"] == 0
+    assert j1_snap["contract_amount"] is None
+    assert j1_snap["payment_remaining_amount"] is None
+
+    # Q2=A: Sales A is active CustomerMember on c3 (j3) and owns c1/c2 (j1/j2),
+    # has NO contract:view:* and NO payment:view:* -> strict masking on rows + summary!
+    sa_resp = sales_a_client.get(f"/api/v1/campaign-lists/{list_id}/items").json()
+    assert {it["entity_public_id"] for it in sa_resp["items"]} == {
+        env.journeys[0].public_id,
+        env.journeys[1].public_id,
+        env.journeys[2].public_id,
+    }
+    assert sa_resp["campaign_list"]["can_export"] is False
+    assert sa_resp["summary"]["contract_amount_masked"] is True
+    assert sa_resp["summary"]["total_contract_amount"] is None
+    assert sa_resp["summary"]["payment_remaining_masked"] is True
+    assert sa_resp["summary"]["total_payment_remaining_amount"] is None
+    for it in sa_resp["items"]:
+        assert it["entity"]["contract_amount"] is None
+        assert it["entity"]["contract_amount_masked"] is True
+        assert it["entity"]["payment_remaining_amount"] is None
+        assert it["entity"]["payment_remaining_masked"] is True
+
+    # Export: sales_a (no export perms) -> 403
+    assert sales_a_client.post(f"/api/v1/campaign-lists/{list_id}/export", json={}).status_code == 403
+
+    # Export: customer:export only (no contract/payment perms) -> 200, financial cols omitted, forged field rejected
+    cust_exp = no_opp_client.post(f"/api/v1/campaign-lists/{list_id}/export", json={})
+    assert cust_exp.status_code == 200
+    wb_cust = load_workbook(BytesIO(cust_exp.content))
+    ws_cust = wb_cust.active
+    assert ws_cust is not None
+    headers_cust = [ws_cust.cell(row=1, column=c).value for c in range(1, ws_cust.max_column + 1)]
+    assert "旅程名称" in headers_cust
+    assert "当前阶段" in headers_cust
+    assert "累计进度(%)" in headers_cust
+    assert "商机金额" in headers_cust
+    assert "合同金额" not in headers_cust
+    assert "待回款金额" not in headers_cust
+    assert all("id" not in str(h).lower() for h in headers_cust)
+    # Forging restricted contract_amount field must be rejected (400)
+    forged_exp = no_opp_client.post(
+        f"/api/v1/campaign-lists/{list_id}/export",
+        json={"fields": ["entity_name", "contract_amount"]},
+    )
+    assert forged_exp.status_code == 400
+
+    # Export: opportunity:export only -> 200
+    opp_exp = opp_only_client.post(f"/api/v1/campaign-lists/{list_id}/export", json={})
+    assert opp_exp.status_code == 200
+
+    # Export: manager (has contract:view:all + payment:view:all) -> includes 合同金额 & 待回款金额, no public_id
+    mgr_exp = mgr_client.post(f"/api/v1/campaign-lists/{list_id}/export", json={})
+    assert mgr_exp.status_code == 200
+    wb_mgr = load_workbook(BytesIO(mgr_exp.content))
+    ws_mgr = wb_mgr.active
+    assert ws_mgr is not None
+    headers_mgr = [ws_mgr.cell(row=1, column=c).value for c in range(1, ws_mgr.max_column + 1)]
+    assert "合同金额" in headers_mgr
+    assert "待回款金额" in headers_mgr
+    # Ensure no public_id appears anywhere in exported cells
+    for row_idx in range(1, ws_mgr.max_row + 1):
+        for col_idx in range(1, ws_mgr.max_column + 1):
+            val = str(ws_mgr.cell(row=row_idx, column=col_idx).value or "")
+            assert not val.startswith("djy_")
+            assert not val.startswith("cml_")
+
+    # Collaboration todo linked to DEAL_JOURNEY
+    due_iso = (business_now() + timedelta(days=1)).replace(microsecond=0).isoformat()
+    todo_resp = mgr_client.post(
+        "/api/v1/follow-up-tasks",
+        json={
+            "title": "跟进云杉首付款回款确认",
+            "due_at": due_iso,
+            "assignee_id": str(env.sales_a.id),
+            "linked_entity_type": FollowUpTaskLinkedEntityType.DEAL_JOURNEY,
+            "linked_entity_id": env.journeys[1].public_id,
+        },
+    )
+    assert todo_resp.status_code == 201
+    assert todo_resp.json()["linked_entity"]["entity_type"] == "DEAL_JOURNEY"
+    assert todo_resp.json()["linked_entity"]["entity_id"] == env.journeys[1].public_id
+
+
+def test_pure_customer_collaborator_deal_journey_campaign_access_and_backlinks():
+    db = _create_db_session()
+    env = _seed_env(db)
+    mgr_client = _make_client(db, user_id=env.manager.id, team_id=1)
+
+    # Pure collaborator: NO customer/opportunity/contract/payment view perms, ONLY active CustomerMember on c1
+    pure_collab = User(
+        id=109, email="purecollab@example.com", password_hash="x", name="交付顾问", status=UserStatus.ACTIVE
+    )
+    db.add(pure_collab)
+    db.flush()
+    db.add(UserTeam(team_id=1, user_id=109))
+    db.add(
+        CustomerMember(
+            team_id=1,
+            customer_id=env.customers[0].id,
+            user_id=str(pure_collab.id),
+            member_role="DELIVERY",
+            access_level="VIEW",
+            is_active=True,
+            created_by=str(env.manager.id),
+        )
+    )
+    db.commit()
+    collab_client = _make_client(db, user_id=pure_collab.id, team_id=1)
+
+    # Team DEAL_JOURNEY list with j1 (c1) and j2 (c2)
+    created = mgr_client.post(
+        "/api/v1/campaign-lists",
+        json={
+            "name": "重点大单交付盯盘",
+            "entity_type": "DEAL_JOURNEY",
+            "scope": "TEAM",
+            "template_key": "BIG_DEAL_SPRINT",
+            "initial_entity_ids": [env.journeys[0].public_id, env.journeys[1].public_id],
+        },
+    ).json()
+    list_id = created["public_id"]
+
+    # Collaborator sees DEAL_JOURNEY in allowed_entity_types (NOT CUSTOMER!) and sees the shared list with count=1
+    col_lists = collab_client.get("/api/v1/campaign-lists").json()
+    assert col_lists["allowed_entity_types"] == ["DEAL_JOURNEY"]
+    assert col_lists["can_manage_team_lists"] is False
+    assert len(col_lists["items"]) == 1
+    assert col_lists["items"][0]["visible_item_count"] == 1
+
+    # Collaborator can open the list, sees ONLY j1, and financial amounts are strictly masked (Q2=A)
+    col_items = collab_client.get(f"/api/v1/campaign-lists/{list_id}/items").json()
+    assert [it["entity_public_id"] for it in col_items["items"]] == [env.journeys[0].public_id]
+    assert col_items["summary"]["contract_amount_masked"] is True
+    assert col_items["summary"]["payment_remaining_masked"] is True
+
+    # Collaborator sees backlink on j1 (and 403 on non-collaborated j2)
+    bl_j1 = collab_client.get(
+        "/api/v1/campaign-lists/entity-backlinks",
+        params={"entity_type": "DEAL_JOURNEY", "entity_id": env.journeys[0].public_id},
+    )
+    assert bl_j1.status_code == 200
+    assert len(bl_j1.json()["active_lists"]) == 1
+    assert bl_j1.json()["active_lists"][0]["campaign_list_id"] == list_id
+
+    bl_j2 = collab_client.get(
+        "/api/v1/campaign-lists/entity-backlinks",
+        params={"entity_type": "DEAL_JOURNEY", "entity_id": env.journeys[1].public_id},
+    )
+    assert bl_j2.status_code == 403
+
+    # Collaborator can create a PERSONAL DEAL_JOURNEY list and search ONLY collaborated candidate journeys
+    personal = collab_client.post(
+        "/api/v1/campaign-lists",
+        json={"name": "我的交付盯盘", "entity_type": "DEAL_JOURNEY", "scope": "PERSONAL"},
+    )
+    assert personal.status_code == 201
+    personal_id = personal.json()["public_id"]
+    cands = collab_client.get(f"/api/v1/campaign-lists/{personal_id}/candidate-entities").json()
+    assert [it["public_id"] for it in cands["items"]] == [env.journeys[0].public_id]
+
+    # Collaborator still cannot create TEAM list or CUSTOMER list
+    assert (
+        collab_client.post(
+            "/api/v1/campaign-lists",
+            json={"name": "越权团队", "entity_type": "DEAL_JOURNEY", "scope": "TEAM"},
+        ).status_code
+        == 403
+    )
+    assert (
+        collab_client.post(
+            "/api/v1/campaign-lists",
+            json={"name": "越权客户", "entity_type": "CUSTOMER", "scope": "PERSONAL"},
+        ).status_code
+        == 403
+    )
+
+
+def test_migration_206_opportunity_campaign_lists_to_deal_journey_q1a_merge_and_idempotency():
+    import importlib.util
+    from pathlib import Path
+
+    mig_path = (
+        Path(__file__).resolve().parents[2]
+        / "migrations"
+        / "versions"
+        / "206_campaign_list_deal_journey.py"
+    )
+    spec = importlib.util.spec_from_file_location("mig_206", mig_path)
+    assert spec is not None and spec.loader is not None
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+
+    db = _create_db_session()
+    env = _seed_env(db)
+    now = business_now()
+
+    # Create extra opportunity o_dup sharing j1 with o1, plus orphan o_orphan with NO journey,
+    # plus o_archived pointing to an ARCHIVED journey
+    o_dup = Opportunity(
+        team_id=1,
+        opportunity_number="OPP-DUP",
+        opportunity_name="瀚海增购子商机",
+        customer_id=env.customers[0].id,
+        deal_journey_id=env.journeys[0].id,
+        total_amount=Decimal("100000.00"),
+        user_count=50,
+        unit_price=Decimal("2000.00"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        purchase_type="EXPANSION",
+        expected_closing_date=now.date() + timedelta(days=30),
+        win_probability=50,
+        owner_id="102",
+        status=0,
+        creator_id="101",
+    )
+    o_orphan = Opportunity(
+        team_id=1,
+        opportunity_number="OPP-ORPHAN",
+        opportunity_name="无旅程历史商机",
+        customer_id=env.customers[0].id,
+        deal_journey_id=None,
+        total_amount=Decimal("50000.00"),
+        user_count=10,
+        unit_price=Decimal("5000.00"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        purchase_type="NEW",
+        expected_closing_date=now.date() + timedelta(days=30),
+        win_probability=20,
+        owner_id="102",
+        status=0,
+        creator_id="101",
+    )
+    db.add_all([o_dup, o_orphan])
+    db.flush()
+
+    j_archived = CustomerDealJourney(
+        team_id=1,
+        customer_id=env.customers[0].id,
+        primary_opportunity_id=None,
+        name="已归档旅程",
+        status=DealJourneyStatus.ARCHIVED,
+    )
+    db.add(j_archived)
+    db.flush()
+    o_arch = Opportunity(
+        team_id=1,
+        opportunity_number="OPP-ARCH",
+        opportunity_name="归档旅程商机",
+        customer_id=env.customers[0].id,
+        deal_journey_id=j_archived.id,
+        total_amount=Decimal("80000.00"),
+        user_count=20,
+        unit_price=Decimal("4000.00"),
+        license_type="SUBSCRIPTION",
+        subscription_years=1,
+        purchase_type="NEW",
+        expected_closing_date=now.date() + timedelta(days=30),
+        win_probability=20,
+        owner_id="102",
+        status=0,
+        creator_id="101",
+    )
+    db.add(o_arch)
+    db.flush()
+
+    # Seed ACTIVE and ARCHIVED legacy OPPORTUNITY campaign lists
+    active_list = CampaignList(
+        team_id=1,
+        name="老商机大单冲刺",
+        entity_type="OPPORTUNITY",
+        scope="TEAM",
+        owner_user_id=env.manager.id,
+        status="ACTIVE",
+        template_key="BIG_DEAL_SPRINT",
+        created_by=env.manager.id,
+        updated_by=env.manager.id,
+        created_time=now - timedelta(days=10),
+        updated_time=now - timedelta(days=1),
+    )
+    archived_list = CampaignList(
+        team_id=1,
+        name="Q1 已归档商机清单",
+        entity_type="OPPORTUNITY",
+        scope="TEAM",
+        owner_user_id=env.manager.id,
+        status="ARCHIVED",
+        archived_at=now - timedelta(days=5),
+        archived_by=env.manager.id,
+        created_by=env.manager.id,
+        updated_by=env.manager.id,
+        created_time=now - timedelta(days=30),
+        updated_time=now - timedelta(days=5),
+    )
+    db.add_all([active_list, archived_list])
+    db.flush()
+
+    # Older item (o1) has sprint_status, weekly_blocker, exec_sponsor;
+    # Newer item (o_dup, same journey j1!) updates sprint_status and leaves weekly_blocker empty
+    db.add_all(
+        [
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=active_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=env.opportunities[0].id,
+                custom_values_json={
+                    "sprint_status": "商务谈判中",
+                    "weekly_blocker": "法务审核补充协议",
+                    "exec_sponsor": "101",
+                },
+                added_by=env.manager.id,
+                updated_by=env.sales_a.id,
+                created_time=now - timedelta(days=5),
+                updated_time=now - timedelta(days=2),
+            ),
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=active_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=o_dup.id,
+                custom_values_json={
+                    "sprint_status": "已锁单",
+                    "weekly_blocker": "",
+                },
+                added_by=env.manager.id,
+                updated_by=env.manager.id,
+                created_time=now - timedelta(days=3),
+                updated_time=now - timedelta(hours=2),
+            ),
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=active_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=env.opportunities[1].id,
+                custom_values_json={"sprint_status": "方案确认中"},
+                added_by=env.manager.id,
+                updated_by=env.manager.id,
+                created_time=now - timedelta(days=4),
+                updated_time=now - timedelta(days=1),
+            ),
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=active_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=o_orphan.id,
+                custom_values_json={"sprint_status": "方案确认中"},
+                added_by=env.manager.id,
+                updated_by=env.manager.id,
+                created_time=now - timedelta(days=4),
+                updated_time=now - timedelta(days=1),
+            ),
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=active_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=o_arch.id,
+                custom_values_json={"sprint_status": "方案确认中"},
+                added_by=env.manager.id,
+                updated_by=env.manager.id,
+                created_time=now - timedelta(days=4),
+                updated_time=now - timedelta(days=1),
+            ),
+            CampaignListItem(
+                team_id=1,
+                campaign_list_id=archived_list.id,
+                entity_type="OPPORTUNITY",
+                entity_id=env.opportunities[2].id,
+                custom_values_json={"weekly_blocker": "历史归档卡点"},
+                added_by=env.manager.id,
+                updated_by=env.manager.id,
+                created_time=now - timedelta(days=20),
+                updated_time=now - timedelta(days=5),
+            ),
+        ]
+    )
+    db.commit()
+
+    stats = mig.migrate_opportunity_campaign_lists_to_deal_journey(db.connection())
+    db.commit()
+    db.expire_all()
+
+    assert stats["lists_updated"] == 2
+    assert stats["items_migrated"] == 3  # j1 (merged), j2, j3 (archived list)
+    assert stats["items_merged"] == 1
+    assert stats["items_skipped"] == 2  # o_orphan + o_arch
+
+    # Lists converted cleanly, preserving archived status
+    db.refresh(active_list)
+    db.refresh(archived_list)
+    assert active_list.entity_type == "DEAL_JOURNEY"
+    assert active_list.status == "ACTIVE"
+    assert archived_list.entity_type == "DEAL_JOURNEY"
+    assert archived_list.status == "ARCHIVED"
+    assert archived_list.archived_at is not None
+
+    # Q1=A merged custom values for j1: newest sprint_status wins, empty weekly_blocker & exec_sponsor backfilled
+    active_items = (
+        db.query(CampaignListItem)
+        .filter(CampaignListItem.campaign_list_id == active_list.id)
+        .all()
+    )
+    assert {it.entity_id for it in active_items} == {env.journeys[0].id, env.journeys[1].id}
+    assert all(it.entity_type == "DEAL_JOURNEY" for it in active_items)
+    j1_item = next(it for it in active_items if it.entity_id == env.journeys[0].id)
+    assert j1_item.custom_values_json == {
+        "sprint_status": "已锁单",
+        "weekly_blocker": "法务审核补充协议",
+        "exec_sponsor": "101",
+    }
+
+    # Orphan & archived-journey source opportunities were NEVER deleted
+    assert db.query(Opportunity).filter(Opportunity.id == o_orphan.id).first() is not None
+    assert db.query(Opportunity).filter(Opportunity.id == o_arch.id).first() is not None
+
+    # Re-running migration is a strict no-op (idempotent)
+    stats_again = mig.migrate_opportunity_campaign_lists_to_deal_journey(db.connection())
+    assert stats_again == {"lists_updated": 0, "items_migrated": 0, "items_merged": 0, "items_skipped": 0}
+
+    # Downgrade converts back cleanly via primary_opportunity_id
+    down_stats = mig.downgrade_deal_journey_campaign_lists_to_opportunity(db.connection())
+    db.commit()
+    db.expire_all()
+    assert down_stats["lists_reverted"] == 2
+    assert down_stats["items_reverted"] == 3
+    db.refresh(active_list)
+    assert active_list.entity_type == "OPPORTUNITY"

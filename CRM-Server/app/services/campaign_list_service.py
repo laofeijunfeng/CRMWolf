@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -34,6 +34,7 @@ from app.models.campaign_list import (
     CampaignListTemplateKey,
 )
 from app.models.customer import Customer, CustomerMember
+from app.models.deal_journey import CustomerDealJourney, DealJourneyStatus
 from app.models.lead import Lead, LeadStatus
 from app.models.opportunity import Opportunity
 from app.models.team import UserTeam
@@ -67,7 +68,19 @@ from app.schemas.campaign_list import (
     EntityCampaignBacklinkItem,
     EntityCampaignBacklinksResponse,
 )
+from app.services.business_journey_query_service import (
+    JOURNEY_VIEW_PERMISSIONS,
+    journey_visibility_clause,
+)
 from app.services.customer_analysis_rollup import load_customer_analysis_rollups
+from app.services.deal_journey_progress import load_cumulative_progress_percentages
+from app.services.deal_journey_stage import (
+    BOARD_STAGE_LABELS,
+    BusinessJourneyInvoiceSummary,
+    infer_board_stage,
+    load_invoice_summaries,
+)
+from app.services.journey_metric_rules import empty_journey_metrics, load_journey_metrics
 from app.utils.time import business_now
 
 if TYPE_CHECKING:
@@ -106,13 +119,13 @@ _VIEW_ACCESS_LEVELS = tuple(
 ENTITY_TYPE_LABELS: dict[str, str] = {
     CampaignListEntityType.LEAD: "线索",
     CampaignListEntityType.CUSTOMER: "客户",
-    CampaignListEntityType.OPPORTUNITY: "商机",
+    CampaignListEntityType.DEAL_JOURNEY: "业务旅程",
 }
 
 ENTITY_TYPE_UNITS: dict[str, str] = {
     CampaignListEntityType.LEAD: "条",
     CampaignListEntityType.CUSTOMER: "家",
-    CampaignListEntityType.OPPORTUNITY: "个",
+    CampaignListEntityType.DEAL_JOURNEY: "个",
 }
 
 SCOPE_LABELS: dict[str, str] = {
@@ -134,16 +147,16 @@ CUSTOMER_STATUS_LABELS: dict[int, tuple[str, str]] = {
     3: ("已失效", "neutral"),
 }
 
-OPPORTUNITY_STATUS_LABELS: dict[int, tuple[str, str]] = {
-    0: ("跟进中", "info"),
-    1: ("已赢单", "success"),
-    2: ("已输单", "danger"),
-}
+_DEAL_JOURNEY_NON_ACTIVE_STAGES: frozenset[str] = frozenset(
+    {"completed", "lost", "approval_rejected"}
+)
+_CONTRACT_VIEW_PERMISSIONS: frozenset[str] = frozenset({"contract:view:all", "contract:view:own"})
+_PAYMENT_VIEW_PERMISSIONS: frozenset[str] = frozenset({"payment:view:all", "payment:view:own"})
 
-EXPORT_PERMISSION_BY_ENTITY: dict[str, str] = {
-    CampaignListEntityType.LEAD: "lead:export",
-    CampaignListEntityType.CUSTOMER: "customer:export",
-    CampaignListEntityType.OPPORTUNITY: "opportunity:export",
+EXPORT_PERMISSIONS_BY_ENTITY: dict[str, frozenset[str]] = {
+    CampaignListEntityType.LEAD: frozenset({"lead:export"}),
+    CampaignListEntityType.CUSTOMER: frozenset({"customer:export"}),
+    CampaignListEntityType.DEAL_JOURNEY: frozenset({"customer:export", "opportunity:export"}),
 }
 
 CAMPAIGN_LIST_TEMPLATES: dict[str, dict[str, Any]] = {
@@ -225,8 +238,8 @@ CAMPAIGN_LIST_TEMPLATES: dict[str, dict[str, Any]] = {
     CampaignListTemplateKey.BIG_DEAL_SPRINT: {
         "template_key": CampaignListTemplateKey.BIG_DEAL_SPRINT,
         "name": "大单冲刺",
-        "entity_type": CampaignListEntityType.OPPORTUNITY,
-        "description": "季度重点大单排期、商务卡点跟踪与高层陪同支持",
+        "entity_type": CampaignListEntityType.DEAL_JOURNEY,
+        "description": "季度重点大单冲刺、签约推进、回款卡点跟踪与高层协同支持",
         "columns": [
             {
                 "column_key": "sprint_status",
@@ -277,25 +290,36 @@ def _can_manage_team_lists(permission_codes: Collection[str]) -> bool:
     return bool(set(permission_codes) & {"view:team:manage", "system:config"})
 
 
-def _allowed_entity_types(permission_codes: Collection[str]) -> list[str]:
+def _allowed_entity_types(
+    permission_codes: Collection[str],
+    *,
+    has_customer_membership: bool = False,
+) -> list[str]:
     codes = set(permission_codes)
     allowed: list[str] = []
     if codes & {"lead:view:all", "lead:view:own"}:
         allowed.append(CampaignListEntityType.LEAD)
     if codes & {"customer:view:all", "customer:view:own"}:
         allowed.append(CampaignListEntityType.CUSTOMER)
-    if codes & {"opportunity:view:all", "opportunity:view:own"}:
-        allowed.append(CampaignListEntityType.OPPORTUNITY)
+    if (codes & JOURNEY_VIEW_PERMISSIONS) or has_customer_membership:
+        allowed.append(CampaignListEntityType.DEAL_JOURNEY)
     return allowed
 
 
-def _can_view_entity_type(entity_type: str, permission_codes: Collection[str]) -> bool:
-    return entity_type in _allowed_entity_types(permission_codes)
+def _can_view_entity_type(
+    entity_type: str,
+    permission_codes: Collection[str],
+    *,
+    has_customer_membership: bool = False,
+) -> bool:
+    return entity_type in _allowed_entity_types(
+        permission_codes, has_customer_membership=has_customer_membership
+    )
 
 
 def _can_export_entity_type(entity_type: str, permission_codes: Collection[str]) -> bool:
-    required = EXPORT_PERMISSION_BY_ENTITY.get(entity_type)
-    return required is not None and required in permission_codes
+    required = EXPORT_PERMISSIONS_BY_ENTITY.get(entity_type)
+    return bool(required and (set(permission_codes) & required))
 
 
 def _can_manage_list(campaign_list: CampaignList, user_id: int, permission_codes: Collection[str]) -> bool:
@@ -304,13 +328,22 @@ def _can_manage_list(campaign_list: CampaignList, user_id: int, permission_codes
     return int(campaign_list.owner_user_id) == int(user_id)
 
 
-def _can_view_list(campaign_list: CampaignList, user_id: int, permission_codes: Collection[str]) -> bool:
-    if not _can_view_entity_type(str(campaign_list.entity_type), permission_codes):
+def _can_view_list(
+    campaign_list: CampaignList,
+    user_id: int,
+    permission_codes: Collection[str],
+    *,
+    has_customer_membership: bool = False,
+) -> bool:
+    if not _can_view_entity_type(
+        str(campaign_list.entity_type),
+        permission_codes,
+        has_customer_membership=has_customer_membership,
+    ):
         return False
     if campaign_list.scope == CampaignListScope.TEAM:
         return True
     return int(campaign_list.owner_user_id) == int(user_id)
-
 
 def _normalize_column_specs(
     raw_columns: list[CampaignColumnInput],
@@ -461,6 +494,19 @@ class CampaignListService:
             query = query.filter(CustomerMember.customer_id.in_(ids))
         return {int(row[0]) for row in query.all()}
 
+    def _has_active_customer_membership(self, db: Session, *, team_id: int, user_id: int) -> bool:
+        row = (
+            db.query(CustomerMember.id)
+            .filter(
+                CustomerMember.team_id == team_id,
+                CustomerMember.user_id == str(user_id),
+                CustomerMember.is_active.is_(True),
+                CustomerMember.access_level.in_(_VIEW_ACCESS_LEVELS),
+            )
+            .first()
+        )
+        return row is not None
+
     def _load_users_map(self, db: Session, user_ids: Iterable[int | str | None]) -> dict[str, User]:
         ids: list[int] = []
         seen: set[int] = set()
@@ -551,31 +597,36 @@ class CampaignListService:
             }
             return cust_visible, cust_missing
 
-        if entity_type == CampaignListEntityType.OPPORTUNITY:
-            opp_rows = (
-                db.query(Opportunity.id, Opportunity.owner_id, Opportunity.customer_id)
-                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(ids))
+        if entity_type == CampaignListEntityType.DEAL_JOURNEY:
+            journey_rows = (
+                db.query(CustomerDealJourney.id, CustomerDealJourney.status)
+                .filter(CustomerDealJourney.team_id == team_id, CustomerDealJourney.id.in_(ids))
                 .all()
             )
-            opp_existing: dict[int, tuple[str | None, int]] = {
-                int(r[0]): (str(r[1]) if r[1] is not None else None, int(r[2]))
-                for r in opp_rows
-            }
-            opp_missing = set(ids) - set(opp_existing.keys())
-            has_all = "opportunity:view:all" in permission_codes
-            if has_all:
-                return set(opp_existing.keys()), opp_missing
-            has_own = "opportunity:view:own" in permission_codes
-            customer_ids = {cust_id for _, cust_id in opp_existing.values()}
-            collab_ids = self._get_collaborator_customer_ids(
-                db, team_id=team_id, user_id=user_id, customer_ids=customer_ids
+            existing_ids = {int(r[0]) for r in journey_rows}
+            journey_missing = set(ids) - existing_ids
+            non_archived_ids = [
+                int(r[0]) for r in journey_rows if r[1] != DealJourneyStatus.ARCHIVED
+            ]
+            if not non_archived_ids:
+                return set(), journey_missing
+            clause = journey_visibility_clause(
+                team_id=team_id,
+                user_id=user_id,
+                permission_codes=frozenset(permission_codes),
             )
-            opp_visible = {
-                eid
-                for eid, (owner_id, cust_id) in opp_existing.items()
-                if cust_id in collab_ids or (has_own and owner_id == uid)
-            }
-            return opp_visible, opp_missing
+            if clause is None:
+                return set(non_archived_ids), journey_missing
+            vis_rows = (
+                db.query(CustomerDealJourney.id)
+                .filter(
+                    CustomerDealJourney.team_id == team_id,
+                    CustomerDealJourney.id.in_(non_archived_ids),
+                    clause,
+                )
+                .all()
+            )
+            return {int(r[0]) for r in vis_rows}, journey_missing
         return set(), set(ids)
 
     def _serialize_campaign_list(
@@ -631,7 +682,14 @@ class CampaignListService:
         campaign_list = campaign_list_crud.get_by_public_id(db, team_id=team_id, public_id=list_public_id)
         if campaign_list is None:
             raise CampaignListNotFoundError("专题清单不存在")
-        if not _can_view_list(campaign_list, user_id, codes):
+        has_membership = (
+            str(campaign_list.entity_type) == CampaignListEntityType.DEAL_JOURNEY
+            and not (codes & JOURNEY_VIEW_PERMISSIONS)
+            and self._has_active_customer_membership(db, team_id=team_id, user_id=user_id)
+        )
+        if not _can_view_list(
+            campaign_list, user_id, codes, has_customer_membership=has_membership
+        ):
             raise CampaignListPermissionError("无权查看该专题清单")
         return campaign_list, codes
 
@@ -645,7 +703,10 @@ class CampaignListService:
         entity_type: str | None = None,
     ) -> CampaignListCollectionResponse:
         codes = self._get_user_permissions(db, team_id=team_id, user_id=user_id)
-        allowed_types = _allowed_entity_types(codes)
+        has_membership = not (codes & JOURNEY_VIEW_PERMISSIONS) and self._has_active_customer_membership(
+            db, team_id=team_id, user_id=user_id
+        )
+        allowed_types = _allowed_entity_types(codes, has_customer_membership=has_membership)
         if entity_type is not None:
             et = entity_type.strip().upper()
             if et not in CampaignListEntityType.ALL:
@@ -750,7 +811,14 @@ class CampaignListService:
         payload: CampaignListCreateRequest,
     ) -> CampaignListCreateResponse:
         codes = self._get_user_permissions(db, team_id=team_id, user_id=user_id)
-        if not _can_view_entity_type(payload.entity_type, codes):
+        has_membership = (
+            payload.entity_type == CampaignListEntityType.DEAL_JOURNEY
+            and not (codes & JOURNEY_VIEW_PERMISSIONS)
+            and self._has_active_customer_membership(db, team_id=team_id, user_id=user_id)
+        )
+        if not _can_view_entity_type(
+            payload.entity_type, codes, has_customer_membership=has_membership
+        ):
             label = ENTITY_TYPE_LABELS[payload.entity_type]
             raise CampaignListPermissionError(f"无权查看{label}，无法创建该对象专题清单")
         if payload.scope == CampaignListScope.TEAM and not _can_manage_team_lists(codes):
@@ -1018,10 +1086,14 @@ class CampaignListService:
                 .all()
             )
             return {str(r[0]): int(r[1]) for r in rows}
-        if entity_type == CampaignListEntityType.OPPORTUNITY:
+        if entity_type == CampaignListEntityType.DEAL_JOURNEY:
             rows = (
-                db.query(Opportunity.public_id, Opportunity.id)
-                .filter(Opportunity.team_id == team_id, Opportunity.public_id.in_(cleaned))
+                db.query(CustomerDealJourney.public_id, CustomerDealJourney.id)
+                .filter(
+                    CustomerDealJourney.team_id == team_id,
+                    CustomerDealJourney.public_id.in_(cleaned),
+                    CustomerDealJourney.status != DealJourneyStatus.ARCHIVED,
+                )
                 .all()
             )
             return {str(r[0]): int(r[1]) for r in rows}
@@ -1299,52 +1371,119 @@ class CampaignListService:
                 )
             return snapshots
 
-        if entity_type == CampaignListEntityType.OPPORTUNITY:
-            opps = (
-                db.query(Opportunity)
-                .filter(Opportunity.team_id == team_id, Opportunity.id.in_(entity_ids))
+        if entity_type == CampaignListEntityType.DEAL_JOURNEY:
+            journey_rows = (
+                db.query(CustomerDealJourney, Customer, Opportunity)
+                .join(
+                    Customer,
+                    and_(
+                        Customer.id == CustomerDealJourney.customer_id,
+                        Customer.team_id == CustomerDealJourney.team_id,
+                    ),
+                )
+                .outerjoin(
+                    Opportunity,
+                    and_(
+                        Opportunity.id == CustomerDealJourney.primary_opportunity_id,
+                        Opportunity.team_id == CustomerDealJourney.team_id,
+                    ),
+                )
+                .filter(
+                    CustomerDealJourney.team_id == team_id,
+                    CustomerDealJourney.id.in_(entity_ids),
+                    CustomerDealJourney.status != DealJourneyStatus.ARCHIVED,
+                )
                 .all()
             )
-            cust_ids = list({int(o.customer_id) for o in opps})
-            customers_by_id = {
-                int(c.id): c
-                for c in (
-                    db.query(Customer).filter(Customer.team_id == team_id, Customer.id.in_(cust_ids)).all()
-                    if cust_ids
-                    else []
-                )
-            }
-            users_map = self._load_users_map(db, [o.owner_id for o in opps])
+            jids = [int(j.id) for j, _, _ in journey_rows]
+            metrics_map = load_journey_metrics(db, team_id, jids)
+            invoice_map = load_invoice_summaries(db, team_id, jids)
+            progress_map = load_cumulative_progress_percentages(
+                db,
+                team_id,
+                [j for j, _, _ in journey_rows],
+                primary_opportunity_by_journey={
+                    int(j.id): opp for j, _, opp in journey_rows
+                },
+            )
+            owner_ids = [
+                opp.owner_id if (opp is not None and opp.owner_id) else cust.owner_id
+                for _, cust, opp in journey_rows
+            ]
+            users_map = self._load_users_map(db, owner_ids)
+            can_view_contract = bool(permission_codes & _CONTRACT_VIEW_PERMISSIONS)
+            can_view_payment = bool(permission_codes & _PAYMENT_VIEW_PERMISSIONS)
+            empty_invoice = BusinessJourneyInvoiceSummary(
+                application_count=0,
+                issued_count=0,
+                applied_amount=0,
+                issued_amount=0,
+            )
+
             snapshots = {}
-            for opp in opps:
-                opp_cust = customers_by_id.get(int(opp.customer_id))
-                owner = users_map.get(str(opp.owner_id)) if opp.owner_id else None
-                st_val = _enum_int_value(opp.status)
-                st_label, st_tone = OPPORTUNITY_STATUS_LABELS.get(
-                    st_val if st_val is not None else 0, ("跟进中", "info")
+            for journey, cust, opp in journey_rows:
+                jid = int(journey.id)
+                resolved_owner_id = (
+                    str(opp.owner_id)
+                    if (opp is not None and opp.owner_id)
+                    else (str(cust.owner_id) if cust.owner_id else None)
                 )
-                win_prob = (
-                    int(opp.current_win_probability)
-                    if opp.current_win_probability is not None
-                    else int(opp.win_probability or 0)
+                owner = users_map.get(resolved_owner_id) if resolved_owner_id else None
+                metrics = metrics_map.get(jid) or empty_journey_metrics()
+                inv_summary = invoice_map.get(jid, empty_invoice)
+                board_stage = infer_board_stage(
+                    journey,
+                    opp,
+                    metrics.contract_summary,
+                    metrics.payment_summary,
+                    inv_summary,
                 )
-                snapshots[int(opp.id)] = CampaignEntitySnapshot(
-                    public_id=str(opp.public_id),
+                board_stage_label = BOARD_STAGE_LABELS.get(board_stage, board_stage)
+                stage_tone = (
+                    "success"
+                    if board_stage == "completed"
+                    else ("danger" if board_stage in ("lost", "approval_rejected") else "neutral")
+                )
+                progress_pct = int(progress_map.get(jid, 0))
+                opp_amount = float(opp.total_amount or 0) if opp is not None else 0.0
+
+                contract_count = metrics.contract_summary.count if can_view_contract else None
+                contract_amount = (
+                    float(metrics.contract_amount)
+                    if can_view_contract and metrics.contract_amount is not None
+                    else None
+                )
+                payment_plan_count = metrics.payment_summary.plan_count if can_view_payment else None
+                payment_remaining_amount = (
+                    float(metrics.payment_remaining_amount)
+                    if can_view_payment and metrics.payment_remaining_amount is not None
+                    else None
+                )
+
+                snapshots[jid] = CampaignEntitySnapshot(
+                    public_id=str(journey.public_id),
                     entity_type=entity_type,
-                    name=str(opp.opportunity_name or ""),
-                    subtitle=str(opp_cust.account_name) if opp_cust else None,
-                    status=st_val,
-                    status_label=st_label,
-                    status_tone=st_tone,
-                    owner_id=str(opp.owner_id) if opp.owner_id else None,
+                    name=str(journey.name or ""),
+                    subtitle=str(cust.account_name) if cust.account_name else None,
+                    status=None,
+                    status_label=board_stage_label,
+                    status_tone=stage_tone,
+                    owner_id=resolved_owner_id,
                     owner_name=str(owner.name) if owner and owner.name else None,
                     owner_avatar_url=owner.avatar_url if owner else None,
-                    customer_public_id=str(opp_cust.public_id) if opp_cust else None,
-                    customer_name=str(opp_cust.account_name) if opp_cust else None,
-                    stage_name=str(opp.current_stage_name or "") or None,
-                    win_probability=win_prob,
-                    total_amount=float(opp.total_amount or 0),
-                    expected_closing_date=opp.expected_closing_date,
+                    customer_public_id=str(cust.public_id),
+                    customer_name=str(cust.account_name or "") or None,
+                    board_stage=board_stage,
+                    board_stage_label=board_stage_label,
+                    cumulative_progress_percent=progress_pct,
+                    opportunity_amount=opp_amount,
+                    contract_count=contract_count,
+                    contract_amount=contract_amount,
+                    contract_amount_masked=not can_view_contract,
+                    payment_plan_count=payment_plan_count,
+                    payment_remaining_amount=payment_remaining_amount,
+                    payment_remaining_masked=not can_view_payment,
+                    is_active_journey=board_stage not in _DEAL_JOURNEY_NON_ACTIVE_STAGES,
                 )
             return snapshots
 
@@ -1434,8 +1573,14 @@ class CampaignListService:
         open_opp_masked = False
         converted_count: int | None = None
         active_lead_count: int | None = None
-        open_opp_count: int | None = None
+        active_journey_count: int | None = None
+        owner_count: int | None = None
+        average_progress_percent: int | None = None
         total_opp_amount: float | None = None
+        total_contract_amount: float | None = None
+        contract_amount_masked = False
+        total_payment_remaining_amount: float | None = None
+        payment_remaining_masked = False
 
         if entity_type == CampaignListEntityType.CUSTOMER:
             can_view_opps = bool(permission_codes & {"opportunity:view:all", "opportunity:view:own"})
@@ -1452,10 +1597,27 @@ class CampaignListService:
         elif entity_type == CampaignListEntityType.LEAD:
             converted_count = sum(1 for r in rows if r.entity.is_converted)
             active_lead_count = sum(1 for r in rows if r.entity.status in (0, 1))
-        elif entity_type == CampaignListEntityType.OPPORTUNITY:
-            open_opp_count = sum(1 for r in rows if r.entity.status == 0)
-            total_opp_amount = round(sum(float(r.entity.total_amount or 0) for r in rows), 2)
-
+        elif entity_type == CampaignListEntityType.DEAL_JOURNEY:
+            can_view_contract = bool(permission_codes & _CONTRACT_VIEW_PERMISSIONS)
+            can_view_payment = bool(permission_codes & _PAYMENT_VIEW_PERMISSIONS)
+            contract_amount_masked = not can_view_contract
+            payment_remaining_masked = not can_view_payment
+            active_journey_count = sum(1 for r in rows if r.entity.is_active_journey)
+            owner_count = len({r.entity.owner_id for r in rows if r.entity.owner_id})
+            average_progress_percent = (
+                round(sum(int(r.entity.cumulative_progress_percent or 0) for r in rows) / total)
+                if total > 0
+                else None
+            )
+            total_opp_amount = round(sum(float(r.entity.opportunity_amount or 0) for r in rows), 2)
+            if can_view_contract:
+                total_contract_amount = round(
+                    sum(float(r.entity.contract_amount or 0) for r in rows), 2
+                )
+            if can_view_payment:
+                total_payment_remaining_amount = round(
+                    sum(float(r.entity.payment_remaining_amount or 0) for r in rows), 2
+                )
         col_summaries: list[CampaignColumnSummaryResponse] = []
         status_chips: list[CampaignColumnOptionCount] = []
 
@@ -1561,8 +1723,14 @@ class CampaignListService:
             open_opportunity_amount_masked=open_opp_masked,
             converted_count=converted_count,
             active_lead_count=active_lead_count,
-            open_opportunity_count=open_opp_count,
+            active_journey_count=active_journey_count,
+            owner_count=owner_count,
+            average_progress_percent=average_progress_percent,
             total_opportunity_amount=total_opp_amount,
+            total_contract_amount=total_contract_amount,
+            contract_amount_masked=contract_amount_masked,
+            total_payment_remaining_amount=total_payment_remaining_amount,
+            payment_remaining_masked=payment_remaining_masked,
             columns=col_summaries,
             status_chips=status_chips,
         )
@@ -1597,18 +1765,21 @@ class CampaignListService:
                     ListExportField("owner_name", "负责人", "text"),
                 ]
             )
-        elif entity_type == CampaignListEntityType.OPPORTUNITY:
+        elif entity_type == CampaignListEntityType.DEAL_JOURNEY:
             fields.extend(
                 [
-                    ListExportField("entity_name", "商机名称", "text"),
-                    ListExportField("customer_name", "关联客户", "text"),
+                    ListExportField("entity_name", "旅程名称", "text"),
+                    ListExportField("customer_name", "客户名称", "text"),
                     ListExportField("owner_name", "负责人", "text"),
-                    ListExportField("stage_name", "销售阶段", "text"),
-                    ListExportField("win_probability", "赢率(%)", "number"),
-                    ListExportField("total_amount", "预计金额", "currency"),
-                    ListExportField("expected_closing_date", "预计成交日", "date"),
+                    ListExportField("board_stage_label", "当前阶段", "text"),
+                    ListExportField("cumulative_progress_percent", "累计进度(%)", "number"),
+                    ListExportField("opportunity_amount", "商机金额", "currency"),
                 ]
             )
+            if permission_codes & _CONTRACT_VIEW_PERMISSIONS:
+                fields.append(ListExportField("contract_amount", "合同金额", "currency"))
+            if permission_codes & _PAYMENT_VIEW_PERMISSIONS:
+                fields.append(ListExportField("payment_remaining_amount", "待回款金额", "currency"))
 
         for col in campaign_list.columns:
             # Safe key suffix prevents accidental *_id collision with ListExportCatalog safety guard
@@ -1725,6 +1896,7 @@ class CampaignListService:
                                 row.entity.contact_name,
                                 row.entity.contact_phone,
                                 row.entity.customer_name,
+                                row.entity.board_stage_label,
                                 *(d.label for d in row.custom_displays.values() if d.label),
                             ],
                         )
@@ -1991,10 +2163,15 @@ class CampaignListService:
             entity_type=et,
             entity_id=entity_id,
         )
+        has_membership = (
+            et == CampaignListEntityType.DEAL_JOURNEY
+            and not (codes & JOURNEY_VIEW_PERMISSIONS)
+            and self._has_active_customer_membership(db, team_id=team_id, user_id=user_id)
+        )
         memberships = [
             (item, clist)
             for item, clist in raw_memberships
-            if _can_view_list(clist, user_id, codes)
+            if _can_view_list(clist, user_id, codes, has_customer_membership=has_membership)
         ]
         # Preload member users for any TEAM_MEMBER column values
         user_ids_to_load: list[str] = []
@@ -2193,55 +2370,93 @@ class CampaignListService:
                 )
             return CampaignCandidateEntitiesResponse(items=items, total=int(total))
 
-        if entity_type == CampaignListEntityType.OPPORTUNITY:
-            opp_q = db.query(Opportunity).filter(Opportunity.team_id == team_id)
-            if "opportunity:view:all" not in codes:
-                collab_ids = self._get_collaborator_customer_ids(db, team_id=team_id, user_id=user_id)
-                opp_conds = []
-                if "opportunity:view:own" in codes:
-                    opp_conds.append(Opportunity.owner_id == uid)
-                if collab_ids:
-                    opp_conds.append(Opportunity.customer_id.in_(collab_ids))
-                if not opp_conds:
-                    return CampaignCandidateEntitiesResponse(items=[], total=0)
-                opp_q = opp_q.filter(or_(*opp_conds))
+        if entity_type == CampaignListEntityType.DEAL_JOURNEY:
+            journey_q = (
+                db.query(CustomerDealJourney, Customer, Opportunity)
+                .join(
+                    Customer,
+                    and_(
+                        Customer.id == CustomerDealJourney.customer_id,
+                        Customer.team_id == CustomerDealJourney.team_id,
+                    ),
+                )
+                .outerjoin(
+                    Opportunity,
+                    and_(
+                        Opportunity.id == CustomerDealJourney.primary_opportunity_id,
+                        Opportunity.team_id == CustomerDealJourney.team_id,
+                    ),
+                )
+                .filter(
+                    CustomerDealJourney.team_id == team_id,
+                    CustomerDealJourney.status != DealJourneyStatus.ARCHIVED,
+                )
+            )
+            clause = journey_visibility_clause(
+                team_id=team_id,
+                user_id=user_id,
+                permission_codes=frozenset(codes),
+            )
+            if clause is not None:
+                journey_q = journey_q.filter(clause)
             if keyword:
                 like = f"%{keyword}%"
-                opp_q = opp_q.filter(
+                journey_q = journey_q.filter(
                     or_(
+                        CustomerDealJourney.name.ilike(like),
+                        Customer.account_name.ilike(like),
                         Opportunity.opportunity_name.ilike(like),
                         Opportunity.opportunity_number.ilike(like),
-                        Opportunity.current_stage_name.ilike(like),
                     )
                 )
-            total = opp_q.count()
-            opp_rows = (
-                opp_q.order_by(Opportunity.last_modified_time.desc(), Opportunity.id.desc())
+            total = journey_q.count()
+            journey_rows = (
+                journey_q.order_by(
+                    CustomerDealJourney.last_event_at.desc(),
+                    CustomerDealJourney.id.desc(),
+                )
                 .limit(effective_limit)
                 .all()
             )
-            users_map = self._load_users_map(db, [str(r.owner_id) if r.owner_id else None for r in opp_rows])
-            cust_ids = list({int(r.customer_id) for r in opp_rows})
-            cust_map = {
-                int(c.id): str(c.account_name)
-                for c in (
-                    db.query(Customer).filter(Customer.team_id == team_id, Customer.id.in_(cust_ids)).all()
-                    if cust_ids
-                    else []
+            jids = [int(j.id) for j, _, _ in journey_rows]
+            metrics_map = load_journey_metrics(db, team_id, jids)
+            invoice_map = load_invoice_summaries(db, team_id, jids)
+            owner_ids = [
+                opp.owner_id if (opp is not None and opp.owner_id) else cust.owner_id
+                for _, cust, opp in journey_rows
+            ]
+            users_map = self._load_users_map(db, owner_ids)
+            empty_invoice = BusinessJourneyInvoiceSummary(
+                application_count=0,
+                issued_count=0,
+                applied_amount=0,
+                issued_amount=0,
+            )
+            for journey, cust, opp in journey_rows:
+                jid = int(journey.id)
+                resolved_owner_id = (
+                    str(opp.owner_id)
+                    if (opp is not None and opp.owner_id)
+                    else (str(cust.owner_id) if cust.owner_id else None)
                 )
-            }
-            for opp_row in opp_rows:
-                owner = users_map.get(str(opp_row.owner_id)) if opp_row.owner_id else None
-                st_val = _enum_int_value(opp_row.status)
-                st_label = OPPORTUNITY_STATUS_LABELS.get(st_val if st_val is not None else 0, ("跟进中", "info"))[0]
+                owner = users_map.get(resolved_owner_id) if resolved_owner_id else None
+                metrics = metrics_map.get(jid) or empty_journey_metrics()
+                inv_summary = invoice_map.get(jid, empty_invoice)
+                stage = infer_board_stage(
+                    journey,
+                    opp,
+                    metrics.contract_summary,
+                    metrics.payment_summary,
+                    inv_summary,
+                )
                 items.append(
                     CampaignCandidateEntityItem(
-                        public_id=str(opp_row.public_id),
-                        name=str(opp_row.opportunity_name or ""),
-                        subtitle=cust_map.get(int(opp_row.customer_id)),
+                        public_id=str(journey.public_id),
+                        name=str(journey.name or ""),
+                        subtitle=str(cust.account_name or "") or None,
                         owner_name=str(owner.name) if owner and owner.name else None,
-                        status_label=st_label,
-                        already_in_list=int(opp_row.id) in existing_entity_ids,
+                        status_label=BOARD_STAGE_LABELS.get(stage, stage),
+                        already_in_list=jid in existing_entity_ids,
                     )
                 )
             return CampaignCandidateEntitiesResponse(items=items, total=int(total))
@@ -2262,8 +2477,9 @@ class CampaignListService:
         )
         entity_type = str(campaign_list.entity_type)
         if not _can_export_entity_type(entity_type, codes):
-            required = EXPORT_PERMISSION_BY_ENTITY.get(entity_type, "export")
-            raise CampaignListPermissionError(f"缺少导出权限: {required}")
+            required_set = EXPORT_PERMISSIONS_BY_ENTITY.get(entity_type)
+            required_text = " / ".join(sorted(required_set)) if required_set else "export"
+            raise CampaignListPermissionError(f"缺少导出权限: {required_text}")
 
         all_rows, _ = self._load_visible_rows_for_list(
             db,
@@ -2290,10 +2506,11 @@ class CampaignListService:
                 "source": row.entity.source,
                 "status_label": row.entity.status_label,
                 "customer_name": row.entity.customer_name,
-                "stage_name": row.entity.stage_name,
-                "win_probability": row.entity.win_probability,
-                "total_amount": row.entity.total_amount,
-                "expected_closing_date": row.entity.expected_closing_date,
+                "board_stage_label": row.entity.board_stage_label,
+                "cumulative_progress_percent": row.entity.cumulative_progress_percent,
+                "opportunity_amount": row.entity.opportunity_amount,
+                "contract_amount": row.entity.contract_amount,
+                "payment_remaining_amount": row.entity.payment_remaining_amount,
             }
             for col in campaign_list.columns:
                 disp = row.custom_displays.get(str(col.column_key))

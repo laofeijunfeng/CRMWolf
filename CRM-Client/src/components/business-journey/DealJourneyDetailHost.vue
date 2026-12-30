@@ -39,6 +39,15 @@ import CollaborationNoteHeaderBar from '@/components/notes/CollaborationNoteHead
 import type { CollaborationNotePaneHeaderRef } from '@/components/notes/noteFormat'
 import CollaborationNoteModal from '@/components/notes/CollaborationNoteModal.vue'
 import type { CollaborationNoteResponse } from '@/api/collaborationNote'
+import { ListFilter, MoreHorizontal } from 'lucide-vue-next'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 
 interface Props {
   elevated?: boolean
@@ -104,6 +113,7 @@ interface JourneyContentExpose {
   journeyName?: string
   refreshNote?: () => Promise<void>
   syncDealNote?: (saved: CollaborationNoteResponse) => void
+  refreshCampaignBacklinks?: () => Promise<void>
   guardClose?: () => Promise<boolean>
 }
 
@@ -161,6 +171,7 @@ const selectedLicense = ref<LicenseApplicationResponse | null>(null)
 const recordEditDialogOpen = ref(false)
 const recordEditSubmitting = ref(false)
 const isRecordResubmitMode = ref(false)
+const addToCampaignOpen = ref(false)
 
 const detailContextStack = useDetailContextStack(props.maxDepth)
 const contextTriggers = new Map<string, HTMLElement>()
@@ -339,6 +350,7 @@ function resetContextState(): void {
   openedNoteSnapshot.value = null
   noteForceReadonly.value = false
   noteModalOpen.value = false
+  addToCampaignOpen.value = false
 }
 
 function prefixIdentity(nodes: readonly DetailContextNode[]): string {
@@ -758,6 +770,10 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     recordEditSubmitting.value = false
   }
 }
+
+function handleCampaignAdded(): void {
+  void journeyContentRef.value?.refreshCampaignBacklinks?.()
+}
 </script>
 
 <template>
@@ -770,6 +786,32 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     @navigate="handleContextNavigate"
     @close="handleContextClose"
   >
+    <template v-if="isSplitLayout && !embedded" #bar-extra>
+      <DropdownMenu>
+        <DropdownMenuTrigger as-child>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
+            aria-label="更多操作"
+            data-testid="deal-journey-detail-more-btn"
+          >
+            <MoreHorizontal class="size-4" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" class="min-w-menu">
+          <DropdownMenuItem
+            data-testid="deal-journey-detail-add-campaign"
+            @select="addToCampaignOpen = true"
+          >
+            <ListFilter class="size-4 text-brand" aria-hidden="true" />
+            加入专题清单
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </template>
+
     <template #directory>
     <div v-show="isSplitLayout || currentNode?.type === 'journey'" ref="journeyContentContainerRef" class="contents">
       <DealJourneyDetailContent v-bind="elevated ? { elevated: true } : {}"
@@ -946,5 +988,14 @@ async function handleRecordEditSubmit(recordId: number, payload: PaymentRecordUp
     @update:open="noteModalOpen = $event"
     @saved="handleNoteSaved"
     @updated="handleNoteUpdated"
+  />
+
+  <AddToCampaignDialog
+    v-if="isSplitLayout && !embedded && journeyId"
+    v-model:open="addToCampaignOpen"
+    entity-type="DEAL_JOURNEY"
+    :entity-ids="[journeyId]"
+    elevated
+    @added="handleCampaignAdded"
   />
 </template>

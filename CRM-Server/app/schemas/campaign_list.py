@@ -118,7 +118,7 @@ class CampaignTemplateResponse(BaseModel):
 class CampaignListCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120, description="专题清单名称")
     description: str | None = Field(None, max_length=500, description="清单说明")
-    entity_type: str = Field(..., description="绑定对象类型: LEAD / CUSTOMER / OPPORTUNITY")
+    entity_type: str = Field(..., description="绑定对象类型: LEAD / CUSTOMER / DEAL_JOURNEY")
     scope: str = Field(CampaignListScope.PERSONAL, description="可见范围: PERSONAL / TEAM")
     template_key: str | None = Field(None, description="可选内置模板")
     columns: list[CampaignColumnInput] | None = Field(
@@ -143,7 +143,7 @@ class CampaignListCreateRequest(BaseModel):
     def validate_entity_type(cls, value: str) -> str:
         normalized = value.strip().upper()
         if normalized not in CampaignListEntityType.ALL:
-            raise ValueError("绑定对象类型仅支持 LEAD / CUSTOMER / OPPORTUNITY")
+            raise ValueError("绑定对象类型仅支持 LEAD / CUSTOMER / DEAL_JOURNEY")
         return normalized
 
     @field_validator("scope")
@@ -335,13 +335,20 @@ class CampaignEntitySnapshot(BaseModel):
     license_expiry_tone: str = "neutral"
     open_opportunity_amount: float | None = None
     open_opportunity_amount_masked: bool = False
-    # Opportunity-specific
+    # Deal-journey-specific
     customer_public_id: str | None = None
     customer_name: str | None = None
-    stage_name: str | None = None
-    win_probability: int | None = None
-    total_amount: float | None = None
-    expected_closing_date: date | None = None
+    board_stage: str | None = None
+    board_stage_label: str | None = None
+    cumulative_progress_percent: int | None = None
+    opportunity_amount: float | None = None
+    contract_count: int | None = None
+    contract_amount: float | None = None
+    contract_amount_masked: bool = False
+    payment_plan_count: int | None = None
+    payment_remaining_amount: float | None = None
+    payment_remaining_masked: bool = False
+    is_active_journey: bool = False
 
 
 class CampaignColumnValueDisplay(BaseModel):
@@ -395,9 +402,15 @@ class CampaignListSummaryResponse(BaseModel):
     # Lead metrics
     converted_count: int | None = None
     active_lead_count: int | None = None
-    # Opportunity metrics
-    open_opportunity_count: int | None = None
+    # Deal-journey metrics
+    active_journey_count: int | None = None
+    owner_count: int | None = None
+    average_progress_percent: int | None = None
     total_opportunity_amount: float | None = None
+    total_contract_amount: float | None = None
+    contract_amount_masked: bool = False
+    total_payment_remaining_amount: float | None = None
+    payment_remaining_masked: bool = False
     # Custom columns summary & primary status chips
     columns: list[CampaignColumnSummaryResponse] = Field(default_factory=list)
     status_chips: list[CampaignColumnOptionCount] = Field(default_factory=list)

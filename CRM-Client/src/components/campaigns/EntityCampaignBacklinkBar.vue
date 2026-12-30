@@ -15,11 +15,13 @@ import { buildCampaignFocusRoute, campaignTextToneClass } from './campaignUtils'
 interface Props {
   entityType: CampaignEntityType
   entityId: string | null | undefined
+  sourceHint?: string | undefined
   readonly?: boolean | undefined
   embedded?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  sourceHint: undefined,
   readonly: false,
   embedded: false,
 })
@@ -90,6 +92,13 @@ defineExpose({ refresh })
       <span class="text-caption font-semibold text-muted-foreground">
         所属专题清单 · {{ activeLists.length }}
       </span>
+      <span
+        v-if="sourceHint"
+        class="text-caption text-muted-foreground"
+        data-testid="campaign-backlink-source-hint"
+      >
+        （{{ sourceHint }}）
+      </span>
       <RouterLink
         v-for="item in activeLists"
         :key="item.campaign_list_id"
@@ -101,7 +110,9 @@ defineExpose({ refresh })
         <span class="truncate font-semibold text-foreground">{{ item.campaign_list_name }}</span>
         <template v-if="item.primary_status_label">
           <span class="text-muted-foreground" aria-hidden="true">·</span>
-          <span class="shrink-0 font-medium text-foreground">{{ item.primary_status_label }}</span>
+          <span class="shrink-0 font-medium" :class="campaignTextToneClass(item.primary_status_tone)">
+            {{ item.primary_status_label }}
+          </span>
         </template>
         <template v-if="item.secondary_tag_label">
           <span class="text-muted-foreground" aria-hidden="true">·</span>

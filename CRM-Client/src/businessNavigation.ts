@@ -15,17 +15,6 @@ export const BUSINESS_ROUTE_ACCESS: readonly BusinessRouteAccess[] = [
   { path: '/payments/plans', requiredAnyPermissions: ['payment:view:all', 'payment:view:own'] },
   { path: '/payments/records', requiredAnyPermissions: ['payment:view:all', 'payment:view:own'] },
   { path: '/invoices', requiredAnyPermissions: ['invoice:view:all', 'invoice:view:own'] },
-  {
-    path: '/campaigns',
-    requiredAnyPermissions: [
-      'lead:view:all',
-      'lead:view:own',
-      'customer:view:all',
-      'customer:view:own',
-      'opportunity:view:all',
-      'opportunity:view:own',
-    ],
-  },
 ]
 
 export const getBusinessRouteAccess = (path: string): BusinessRouteAccess | undefined => {
@@ -74,6 +63,14 @@ export const APPROVAL_ENTRY_PERMISSIONS: readonly string[] = [
 const NAV_ONLY_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [BUSINESS_JOURNEYS_PATH]: ['customer:view:all', 'customer:view:own', 'opportunity:view:all', 'opportunity:view:own'],
   [APPROVALS_PATH]: APPROVAL_ENTRY_PERMISSIONS,
+  [CAMPAIGNS_PATH]: [
+    'lead:view:all',
+    'lead:view:own',
+    'customer:view:all',
+    'customer:view:own',
+    'opportunity:view:all',
+    'opportunity:view:own',
+  ],
 }
 export type BusinessNavPath =
   | '/assistant'

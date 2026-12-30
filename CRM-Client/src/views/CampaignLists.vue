@@ -2,7 +2,7 @@
 /**
  * CampaignLists.vue - 专题清单工作台
  * 复用全站 TopBarTabs + DataTable + CampaignInlineCell(InlineEditCell) + DesktopTableRowActions 体系。
- * - 左侧系统列：线索 / 客户 / 商机实时主数据（点击行或名称打开原有详情抽屉）
+ * - 左侧系统列：线索 / 客户 / 业务旅程实时主数据（点击行或名称打开原有详情抽屉）
  * - 右侧专属列：本清单 1–5 个专属列（虚线分隔，桌面端行内即改，已归档与移动端只读）
  * - 底部吸底汇总条：权限内全量汇总（翻页不变）+ 标准分页栏
  */
@@ -29,6 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Progress } from '@/components/ui/progress'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Empty,
@@ -76,8 +77,10 @@ import {
 import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
 import type { TodoEntityOption } from '@/components/todo/todoUtils'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
+import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
 import LeadDetailSheet from '@/components/panels/LeadDetailSheet.vue'
-import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.vue'
+import { businessJourneyProgressTone } from '@/components/business-journey/businessJourneyStagePresentation'
+import type { DealJourneyBoardStage } from '@/schemas/dealJourney'
 import { useHeaderStore, type TabItem } from '@/stores/header'
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { usePageTitle } from '@/composables/usePageTitle'
@@ -138,8 +141,11 @@ const leadSheetOpen = ref(false)
 const activeLeadId = ref<string | null>(null)
 const customerSheetOpen = ref(false)
 const activeCustomerId = ref<string | null>(null)
-const opportunitySheetOpen = ref(false)
-const activeOpportunityId = ref<string | null>(null)
+const journeySheetOpen = ref(false)
+const activeJourneyId = ref<string | null>(null)
+const activeJourneyCustomerId = ref<string | null>(null)
+const activeJourneyName = ref('')
+const activeJourneyCustomerName = ref('')
 
 let listsReqSeq = 0
 let itemsReqSeq = 0
@@ -221,7 +227,7 @@ const emptyStateMessage = computed(() => {
   return {
     title: `本专题清单暂无${activeEntityLabel.value}`,
     description: currentList.value?.can_add_items === true
-      ? `点击右上角「+ 添加${activeEntityLabel.value}」，或从${activeEntityLabel.value}管理列表批量加入。`
+      ? `点击右上角「+ 添加${activeEntityLabel.value}」，或从${currentList.value?.entity_type === 'DEAL_JOURNEY' ? '业务旅程' : `${activeEntityLabel.value}管理`}列表批量加入。`
       : '暂无可展示的清单记录。',
   }
 })
@@ -305,15 +311,18 @@ const tableFields = computed<ListFieldDefinition[]>(() => {
             createCampaignField('owner', '负责人', { width: '116px' }),
           ]
         : [
-            createCampaignField('entity_name', '商机与客户', { width: '196px', fixed: 'left' }),
-            createCampaignField('owner', '负责人', { width: '116px' }),
-            createCampaignField('stage_win', '阶段与赢率', { width: '124px' }),
-            createCampaignField('amount_close', '预计金额 / 成交日', { width: '136px', align: 'right' }),
+            createCampaignField('entity_name', '旅程与客户', { width: '172px', fixed: 'left' }),
+            createCampaignField('owner', '负责人', { width: '96px' }),
+            createCampaignField('stage_progress', '阶段与进度', { width: '124px' }),
+            createCampaignField('opportunity_amount', '商机金额', { width: '122px', align: 'right' }),
+            createCampaignField('contract_payment', '合同 / 待回款', { width: '134px', align: 'right' }),
           ]
 
   const customFields: ListFieldDefinition[] = list.columns.map((col, idx) =>
     createCampaignField(`col_${col.column_key}`, col.name, {
-      width: col.field_type === 'SHORT_TEXT' ? '196px' : '118px',
+      width: col.field_type === 'SHORT_TEXT'
+        ? (list.entity_type === 'DEAL_JOURNEY' ? '142px' : '196px')
+        : (list.entity_type === 'DEAL_JOURNEY' ? '100px' : '118px'),
       inlineEditable: canInlineEdit.value,
       headerClass: idx === 0 ? '!text-brand !border-l ![border-left-style:dashed] !border-l-brand/25' : '!text-brand',
       cellClass: idx === 0 ? '!border-l ![border-left-style:dashed] !border-l-brand/25' : undefined,
@@ -749,10 +758,36 @@ function openEntityDetail(row: CampaignListItemRow): void {
   } else if (row.entity_type === 'CUSTOMER') {
     activeCustomerId.value = row.entity_public_id
     customerSheetOpen.value = true
-  } else if (row.entity_type === 'OPPORTUNITY') {
-    activeOpportunityId.value = row.entity_public_id
-    opportunitySheetOpen.value = true
+  } else if (row.entity_type === 'DEAL_JOURNEY') {
+    activeJourneyId.value = row.entity_public_id
+    activeJourneyCustomerId.value = row.entity.customer_public_id ?? null
+    activeJourneyName.value = row.entity.name
+    activeJourneyCustomerName.value = row.entity.customer_name ?? ''
+    journeySheetOpen.value = true
   }
+}
+
+function handleJourneyViewCustomer(customerId: string): void {
+  journeySheetOpen.value = false
+  activeCustomerId.value = customerId
+  customerSheetOpen.value = true
+}
+
+function toBoardStage(stage: string | null | undefined): DealJourneyBoardStage {
+  const valid: readonly DealJourneyBoardStage[] = [
+    'early_communication',
+    'active_progress',
+    'closing_soon',
+    'contract_processing',
+    'payment_processing',
+    'invoice_processing',
+    'approval_rejected',
+    'completed',
+    'lost',
+  ]
+  return valid.includes(stage as DealJourneyBoardStage)
+    ? (stage as DealJourneyBoardStage)
+    : 'early_communication'
 }
 
 function openCreateCollaborationTodo(row: CampaignListItemRow): void {
@@ -1115,7 +1150,7 @@ watch(
                 {{
                   viewSection === 'ARCHIVED'
                     ? '已归档的专题清单会在此只读留存，并支持随时恢复或导出。'
-                    : '按线索、客户或商机创建专题清单，或从对应列表批量加入。'
+                    : '按线索、客户或业务旅程创建专题清单，或从对应列表批量加入。'
                 }}
               </EmptyDescription>
             </EmptyHeader>
@@ -1157,10 +1192,10 @@ watch(
             </span>
           </div>
           <span
-            v-if="row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle"
+            v-if="row.entity_type === 'DEAL_JOURNEY' ? row.entity.customer_name : row.entity.subtitle"
             class="min-w-0 truncate text-caption text-muted-foreground"
           >
-            {{ row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle }}
+            {{ row.entity_type === 'DEAL_JOURNEY' ? row.entity.customer_name : row.entity.subtitle }}
           </span>
         </div>
       </template>
@@ -1225,31 +1260,76 @@ watch(
         </div>
       </template>
 
-      <template #cell-stage_win="{ row }">
-        <div class="data-table-stacked-cell">
-          <span class="truncate text-caption font-medium text-foreground">
-            {{ row.entity.stage_name || row.entity.status_label || '—' }}
-          </span>
-          <span
-            v-if="row.entity.win_probability !== null && row.entity.win_probability !== undefined"
-            class="truncate text-caption tabular-nums text-muted-foreground"
-          >
-            赢率 {{ row.entity.win_probability }}%
-          </span>
+      <template #cell-stage_progress="{ row }">
+        <div class="data-table-stacked-cell gap-space-1">
+          <div class="flex min-w-0 items-center">
+            <StatusBadge type="businessJourney" :status="toBoardStage(row.entity.board_stage)" />
+          </div>
+          <div class="flex items-center gap-space-2">
+            <Progress
+              :model-value="row.entity.cumulative_progress_percent ?? 0"
+              :tone="businessJourneyProgressTone(toBoardStage(row.entity.board_stage))"
+              class="h-1.5 flex-1"
+              :aria-label="`${row.entity.name} 累计进度 ${row.entity.cumulative_progress_percent ?? 0}%`"
+            />
+            <span class="w-8 shrink-0 text-right text-caption font-medium tabular-nums text-muted-foreground">
+              {{ row.entity.cumulative_progress_percent ?? 0 }}%
+            </span>
+          </div>
         </div>
       </template>
 
-      <template #cell-amount_close="{ row }">
-        <div class="data-table-stacked-cell items-end">
-          <span class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
-            {{ formatCampaignCurrency(row.entity.total_amount ?? 0) }}
+      <template #cell-opportunity_amount="{ row }">
+        <span class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
+          {{ formatCampaignCurrency(row.entity.opportunity_amount ?? 0) }}
+        </span>
+      </template>
+
+      <template #cell-contract_payment="{ row }">
+        <div
+          v-if="row.entity.contract_amount_masked && row.entity.payment_remaining_masked"
+          class="flex justify-end"
+          data-testid="campaign-masked-journey-finance"
+        >
+          <span class="text-caption text-muted-foreground">—</span>
+        </div>
+        <div v-else class="data-table-stacked-cell items-end">
+          <span
+            v-if="row.entity.contract_amount_masked"
+            class="whitespace-nowrap text-caption text-muted-foreground"
+            data-testid="campaign-masked-contract-amount"
+          >
+            —
           </span>
           <span
-            v-if="row.entity.expected_closing_date"
-            class="whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+            v-else-if="row.entity.contract_amount !== null && row.entity.contract_amount !== undefined"
+            class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground"
           >
-            {{ row.entity.expected_closing_date }}
+            {{ formatCampaignCurrency(row.entity.contract_amount) }}
           </span>
+          <span v-else class="whitespace-nowrap text-caption text-muted-foreground">—</span>
+
+          <span
+            v-if="row.entity.payment_remaining_masked"
+            class="whitespace-nowrap text-caption text-muted-foreground"
+            data-testid="campaign-masked-payment-amount"
+          >
+            {{ !row.entity.contract_amount_masked && (row.entity.contract_count ?? 0) === 0 ? '尚未签约' : '—' }}
+          </span>
+          <span
+            v-else-if="row.entity.payment_remaining_amount !== null && row.entity.payment_remaining_amount !== undefined"
+            class="whitespace-nowrap text-caption tabular-nums"
+            :class="row.entity.payment_remaining_amount > 0 ? 'font-medium text-tone-warning' : 'text-tone-success'"
+          >
+            {{ row.entity.payment_remaining_amount > 0 ? `待回 ${formatCampaignCurrency(row.entity.payment_remaining_amount)}` : '已回清' }}
+          </span>
+          <span
+            v-else-if="!row.entity.contract_amount_masked && (row.entity.contract_count ?? 0) === 0"
+            class="whitespace-nowrap text-caption text-muted-foreground"
+          >
+            尚未签约
+          </span>
+          <span v-else class="whitespace-nowrap text-caption text-muted-foreground">—</span>
         </div>
       </template>
 
@@ -1317,11 +1397,32 @@ watch(
             </template>
 
             <template v-else>
-              <span class="text-caption font-semibold tabular-nums text-brand">
-                跟进中 {{ summary.open_opportunity_count ?? 0 }} 个
+              <span class="text-caption font-semibold tabular-nums text-brand" data-testid="campaign-summary-active-journeys">
+                进行中 {{ summary.active_journey_count ?? 0 }} 个
+              </span>
+              <span class="text-caption font-medium tabular-nums text-muted-foreground" data-testid="campaign-summary-owner-count">
+                覆盖负责人 {{ summary.owner_count ?? 0 }} 人
+              </span>
+              <span class="text-caption font-semibold tabular-nums text-foreground" data-testid="campaign-summary-avg-progress">
+                平均进度 {{ summary.average_progress_percent !== null && summary.average_progress_percent !== undefined ? `${summary.average_progress_percent}%` : '—' }}
               </span>
               <span class="text-control-sm font-semibold tabular-nums text-foreground" data-testid="campaign-summary-opp-total">
-                预计金额合计 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}
+                商机总额 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}
+              </span>
+              <span
+                v-if="!summary.contract_amount_masked && summary.total_contract_amount !== null && summary.total_contract_amount !== undefined"
+                class="text-control-sm font-semibold tabular-nums text-foreground"
+                data-testid="campaign-summary-contract-total"
+              >
+                合同总额 {{ formatCampaignCurrency(summary.total_contract_amount) }}
+              </span>
+              <span
+                v-if="!summary.payment_remaining_masked && summary.total_payment_remaining_amount !== null && summary.total_payment_remaining_amount !== undefined"
+                class="text-control-sm font-semibold tabular-nums"
+                :class="summary.total_payment_remaining_amount > 0 ? 'text-tone-warning' : 'text-foreground'"
+                data-testid="campaign-summary-payment-remaining-total"
+              >
+                待回款总额 {{ formatCampaignCurrency(summary.total_payment_remaining_amount) }}
               </span>
             </template>
           </div>
@@ -1368,8 +1469,21 @@ watch(
                 <span class="font-medium text-muted-foreground">待推进 {{ summary.active_lead_count ?? 0 }} 条</span>
               </template>
               <template v-else>
-                <span class="text-brand">跟进中 {{ summary.open_opportunity_count ?? 0 }} 个</span>
-                <span class="text-foreground">合计 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}</span>
+                <span class="text-brand">进行中 {{ summary.active_journey_count ?? 0 }} 个</span>
+                <span class="text-muted-foreground">平均 {{ summary.average_progress_percent !== null && summary.average_progress_percent !== undefined ? `${summary.average_progress_percent}%` : '—' }}</span>
+                <span class="text-foreground">商机 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}</span>
+                <span
+                  v-if="!summary.contract_amount_masked && summary.total_contract_amount !== null && summary.total_contract_amount !== undefined"
+                  class="text-foreground"
+                >
+                  合同 {{ formatCampaignCurrency(summary.total_contract_amount) }}
+                </span>
+                <span
+                  v-if="!summary.payment_remaining_masked && summary.total_payment_remaining_amount !== null && summary.total_payment_remaining_amount !== undefined"
+                  :class="summary.total_payment_remaining_amount > 0 ? 'text-tone-warning' : 'text-foreground'"
+                >
+                  待回 {{ formatCampaignCurrency(summary.total_payment_remaining_amount) }}
+                </span>
               </template>
             </div>
           </div>
@@ -1392,10 +1506,10 @@ watch(
             <div class="min-w-0 flex-1">
               <div class="truncate text-body font-semibold text-foreground">{{ row.entity.name }}</div>
               <div
-                v-if="row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle"
+                v-if="row.entity_type === 'DEAL_JOURNEY' ? row.entity.customer_name : row.entity.subtitle"
                 class="mt-space-1 truncate text-caption text-muted-foreground"
               >
-                {{ row.entity_type === 'OPPORTUNITY' ? row.entity.customer_name : row.entity.subtitle }}
+                {{ row.entity_type === 'DEAL_JOURNEY' ? row.entity.customer_name : row.entity.subtitle }}
               </div>
             </div>
             <PersonAvatar
@@ -1406,6 +1520,31 @@ watch(
               size="xs"
               tone="auto"
             />
+          </div>
+
+          <div
+            v-if="row.entity_type === 'DEAL_JOURNEY'"
+            class="flex flex-wrap items-center gap-space-2 text-caption tabular-nums"
+          >
+            <StatusBadge type="businessJourney" :status="toBoardStage(row.entity.board_stage)" />
+            <span class="font-medium text-muted-foreground">
+              进度 {{ row.entity.cumulative_progress_percent ?? 0 }}%
+            </span>
+            <span class="font-semibold text-foreground">
+              商机 {{ formatCampaignCurrency(row.entity.opportunity_amount ?? 0) }}
+            </span>
+            <span
+              v-if="!row.entity.contract_amount_masked && row.entity.contract_amount !== null && row.entity.contract_amount !== undefined"
+              class="text-foreground"
+            >
+              合同 {{ formatCampaignCurrency(row.entity.contract_amount) }}
+            </span>
+            <span
+              v-if="!row.entity.payment_remaining_masked && row.entity.payment_remaining_amount !== null && row.entity.payment_remaining_amount !== undefined && row.entity.payment_remaining_amount > 0"
+              class="font-medium text-tone-warning"
+            >
+              待回 {{ formatCampaignCurrency(row.entity.payment_remaining_amount) }}
+            </span>
           </div>
 
           <div v-if="currentList && currentList.columns.length > 0" class="flex flex-wrap items-center gap-space-2">
@@ -1468,10 +1607,14 @@ watch(
       @refresh="void loadItems()"
     />
 
-    <OpportunityDetailSheet
-      v-model:visible="opportunitySheetOpen"
-      :opportunity-id="activeOpportunityId"
+    <DealJourneyDetailSheet
+      v-model:visible="journeySheetOpen"
+      :customer-id="activeJourneyCustomerId"
+      :customer-name="activeJourneyCustomerName"
+      :journey-id="activeJourneyId"
+      :journey-name="activeJourneyName"
       @refresh="void loadItems()"
+      @view-customer="handleJourneyViewCustomer"
     />
   </div>
 </template>

@@ -20,7 +20,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { handleApiError } from '@/utils/errorHandler'
 import { toast } from 'vue-sonner'
 import { Plus, Eye, Pencil, Copy, ArrowRight, Trophy, XCircle, Trash2 } from 'lucide-vue-next'
-import { AmountText, BatchActionBar, DataTable, InlineEditCell, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type BatchActionBarItem, type TableRowActionSet } from '@/components/crmwolf'
+import { AmountText, DataTable, InlineEditCell, MobileMonogram, MobileStatusDot, PersonAvatar, TableRowActions, TopBarTabs, type TableRowActionSet } from '@/components/crmwolf'
 import { Button } from '@/components/ui/button'
 import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/crmwolf/listFieldCatalog'
 import type { MobileSummaryMetricConfig } from '@/components/crmwolf/MobileListSummaryBar.vue'
@@ -55,8 +55,6 @@ import OpportunityDetailSheet from '@/components/panels/OpportunityDetailSheet.v
 import { useTopBarRegistration } from '@/composables/useTopBarRegistration'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import { getStatusPresentation } from '@/utils/statusPresentation'
-import { BATCH_ACTION_MAX_ITEMS } from '@/schemas/batchAction'
-import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 
 interface OpportunityDetailSheetExpose {
   refresh: () => Promise<boolean>
@@ -80,27 +78,6 @@ const listRequestId = ref<number>(0)
 const tableData = ref<OpportunityListResponse[]>([])
 const ownerFilterOptions = ref<OwnerFilterOption[]>([])
 
-const selectedOpportunityIds = ref<(string | number)[]>([])
-const addToCampaignDialogOpen = ref(false)
-const selectedOpportunities = computed<OpportunityListResponse[]>(() => {
-  const selectedSet = new Set(selectedOpportunityIds.value.map(String))
-  return tableData.value.filter((item) => selectedSet.has(String(item.id)))
-})
-const clearSelectedOpportunities = (): void => {
-  selectedOpportunityIds.value = []
-}
-const opportunityBatchBarActions = computed<BatchActionBarItem[]>(() => [
-  { key: 'campaign', label: '+ 加入专题清单', variant: 'primary' },
-])
-const handleOpportunityBatchAction = (key: string): void => {
-  if (selectedOpportunities.value.length === 0) return
-  if (key === 'campaign') {
-    addToCampaignDialogOpen.value = true
-  }
-}
-const handleOpportunitySelectionLimitExceeded = (): void => {
-  toast.warning('单次批量操作上限 50 条，请分批处理')
-}
 
 // 抽屉状态
 const sheetVisible = ref(false)
@@ -149,7 +126,6 @@ const search = ref('')
 
 watch(activeTab, () => {
   search.value = ''
-  clearSelectedOpportunities()
 }, { flush: 'sync' })
 
 // ==================== 列表字段注册表 ====================
@@ -515,10 +491,6 @@ const fetchOpportunities = async (options?: { append?: boolean }): Promise<boole
       tableData.value = [...tableData.value, ...normalized.items.filter(item => !seen.has(item.id))]
     } else {
       tableData.value = normalized.items
-      if (selectedOpportunityIds.value.length > 0) {
-        const visibleIds = new Set(normalized.items.map((item) => String(item.id)))
-        selectedOpportunityIds.value = selectedOpportunityIds.value.filter((id) => visibleIds.has(String(id)))
-      }
     }
     pagination.total = normalized.total
     return true
@@ -600,7 +572,6 @@ const refreshTableQuery = (): void => {
 const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> => {
   activeFilters.value = filters
   pagination.current = 1
-  clearSelectedOpportunities()
   await customFilterViews.updateActiveCustomViewConfig()
   refreshTableQuery()
 }
@@ -608,7 +579,6 @@ const handleFilterApply = async (filters: ListFilterCondition[]): Promise<void> 
 const handleReset = (): void => {
   activeFilters.value = []
   pagination.current = 1
-  clearSelectedOpportunities()
   void customFilterViews.updateActiveCustomViewConfig()
   refreshTableQuery()
 }
@@ -616,21 +586,18 @@ const handleReset = (): void => {
 const handleSearchApply = (value: string): void => {
   search.value = value.trim()
   pagination.current = 1
-  clearSelectedOpportunities()
   refreshTableQuery()
 }
 
 const handleSearchClear = (): void => {
   search.value = ''
   pagination.current = 1
-  clearSelectedOpportunities()
   refreshTableQuery()
 }
 
 const handleSortApply = (sorts: ListSortCondition[]): void => {
   activeSorts.value = sorts
   pagination.current = 1
-  clearSelectedOpportunities()
   void customFilterViews.updateActiveCustomViewConfig()
   refreshTableQuery()
 }
@@ -638,7 +605,6 @@ const handleSortApply = (sorts: ListSortCondition[]): void => {
 const handleSortReset = (): void => {
   activeSorts.value = []
   pagination.current = 1
-  clearSelectedOpportunities()
   void customFilterViews.updateActiveCustomViewConfig()
   refreshTableQuery()
 }
@@ -674,14 +640,12 @@ const handleSummaryChange = (summaries: Record<string, SummaryMetric>): void => 
 
 const handlePageChange = (page: number): void => {
   pagination.current = page
-  clearSelectedOpportunities()
   void fetchOpportunities()
 }
 
 const handlePageSizeChange = (pageSize: number): void => {
   pagination.pageSize = pageSize
   pagination.current = 1
-  clearSelectedOpportunities()
   void fetchOpportunities()
 }
 
@@ -1110,7 +1074,6 @@ const handleTabChange = (key: string): void => {
 watchEffect(() => {
   if (headerStore.activeTab && headerStore.activeTab !== activeTab.value) {
     pagination.current = 1
-    clearSelectedOpportunities()
     if (customFilterViews.consumeFailedViewApply(headerStore.activeTab)) {
       headerStore.activeTab = activeTab.value
       return
@@ -1193,10 +1156,6 @@ defineExpose({
       :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
       summary-unit="单"
       :mobile-summary-metrics="mobileSummaryMetrics"
-      selectable
-      v-model:selected-row-keys="selectedOpportunityIds"
-      :max-selected-count="BATCH_ACTION_MAX_ITEMS"
-      @selection-limit-exceeded="handleOpportunitySelectionLimitExceeded"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       v-model:search="search"
@@ -1240,15 +1199,6 @@ defineExpose({
           <Plus class="size-3.5" aria-hidden="true" />
           新增商机
         </Button>
-      </template>
-      <template #batch-bar>
-        <BatchActionBar
-          :selected-count="selectedOpportunities.length"
-          entity-label="个商机"
-          :actions="opportunityBatchBarActions"
-          @action="handleOpportunityBatchAction"
-          @clear="clearSelectedOpportunities"
-        />
       </template>
       <template #mobile-card="{ row }">
         <div class="crm-mobile-card">
@@ -1496,13 +1446,6 @@ defineExpose({
       @success="handleLoseSuccess"
     />
 
-    <!-- 批量加入专题清单弹窗 -->
-    <AddToCampaignDialog
-      v-model:open="addToCampaignDialogOpen"
-      entity-type="OPPORTUNITY"
-      :entity-ids="selectedOpportunities.map((item) => String(item.id))"
-      @added="clearSelectedOpportunities()"
-    />
   </div>
 </template>
 

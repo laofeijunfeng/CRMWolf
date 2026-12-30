@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * CampaignAddItemsDialog - 专题清单工作台内「+ 添加线索/客户/商机」搜索入队弹窗（CRM-320）
+ * CampaignAddItemsDialog - 专题清单工作台内「+ 添加线索/客户/业务旅程」搜索入队弹窗（CRM-320 / CRM-335）
  */
 import { computed, ref, watch } from 'vue'
 import { Loader2, Search } from 'lucide-vue-next'

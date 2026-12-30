@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const CampaignEntityTypeSchema = z.enum(['LEAD', 'CUSTOMER', 'OPPORTUNITY'])
+export const CampaignEntityTypeSchema = z.enum(['LEAD', 'CUSTOMER', 'DEAL_JOURNEY'])
 export type CampaignEntityType = z.infer<typeof CampaignEntityTypeSchema>
 
 export const CampaignScopeSchema = z.enum(['PERSONAL', 'TEAM'])
@@ -145,10 +145,17 @@ export const CampaignEntitySnapshotSchema = z.object({
   open_opportunity_amount_masked: z.boolean().default(false),
   customer_public_id: z.string().nullable().optional(),
   customer_name: z.string().nullable().optional(),
-  stage_name: z.string().nullable().optional(),
-  win_probability: z.number().nullable().optional(),
-  total_amount: z.number().nullable().optional(),
-  expected_closing_date: z.string().nullable().optional(),
+  board_stage: z.string().nullable().optional(),
+  board_stage_label: z.string().nullable().optional(),
+  cumulative_progress_percent: z.number().nullable().optional(),
+  opportunity_amount: z.number().nullable().optional(),
+  contract_count: z.number().nullable().optional(),
+  contract_amount: z.number().nullable().optional(),
+  contract_amount_masked: z.boolean().default(false),
+  payment_plan_count: z.number().nullable().optional(),
+  payment_remaining_amount: z.number().nullable().optional(),
+  payment_remaining_masked: z.boolean().default(false),
+  is_active_journey: z.boolean().default(false),
 })
 export type CampaignEntitySnapshot = z.infer<typeof CampaignEntitySnapshotSchema>
 
@@ -205,8 +212,14 @@ export const CampaignListSummarySchema = z.object({
   open_opportunity_amount_masked: z.boolean().default(false),
   converted_count: z.number().nullable().optional(),
   active_lead_count: z.number().nullable().optional(),
-  open_opportunity_count: z.number().nullable().optional(),
+  active_journey_count: z.number().nullable().optional(),
+  owner_count: z.number().nullable().optional(),
+  average_progress_percent: z.number().nullable().optional(),
   total_opportunity_amount: z.number().nullable().optional(),
+  total_contract_amount: z.number().nullable().optional(),
+  contract_amount_masked: z.boolean().default(false),
+  total_payment_remaining_amount: z.number().nullable().optional(),
+  payment_remaining_masked: z.boolean().default(false),
   columns: z.array(CampaignColumnSummarySchema).default([]),
   status_chips: z.array(CampaignColumnOptionCountSchema).default([]),
 })

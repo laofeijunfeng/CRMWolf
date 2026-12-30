@@ -54,6 +54,9 @@ interface Props {
   summaryPreferences?: Record<string, SummaryMetric> | undefined
   summaryUnit?: string | undefined
   mobileSummaryMetrics?: readonly MobileSummaryMetricConfig[] | undefined
+  selectable?: boolean | undefined
+  selectedRowKeys?: (string | number)[] | undefined
+  maxSelectedCount?: number | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -80,6 +83,9 @@ const props = withDefaults(defineProps<Props>(), {
   summaryPreferences: undefined,
   summaryUnit: '条',
   mobileSummaryMetrics: () => [],
+  selectable: false,
+  selectedRowKeys: () => [],
+  maxSelectedCount: 50,
 })
 
 const emit = defineEmits<{
@@ -109,6 +115,8 @@ const emit = defineEmits<{
   'save-personal-view': []
   'summary-retry': []
   'summary-change': [summaries: Record<string, SummaryMetric>]
+  'update:selected-row-keys': [keys: (string | number)[]]
+  'selection-limit-exceeded': []
 }>()
 
 const activeColumnPreferenceConfig = computed<ViewPreferenceConfig>(() => ({
@@ -222,6 +230,11 @@ function setDisplayMode(value: string): void {
     :summary-preferences="summaryPreferences"
     :summary-unit="summaryUnit"
     :mobile-summary-metrics="mobileSummaryMetrics"
+    :selectable="selectable ?? false"
+    :selected-row-keys="selectedRowKeys ?? []"
+    :max-selected-count="maxSelectedCount ?? 50"
+    @update:selected-row-keys="emit('update:selected-row-keys', $event)"
+    @selection-limit-exceeded="emit('selection-limit-exceeded')"
     search-enabled
     :search="search"
     search-placeholder="搜索旅程、客户或商机"
@@ -285,6 +298,9 @@ function setDisplayMode(value: string): void {
     </template>
     <template v-if="slots['replacement']" #replacement>
       <slot name="replacement" />
+    </template>
+    <template v-if="slots['batch-bar']" #batch-bar>
+      <slot name="batch-bar" />
     </template>
     <template #mobile-card="{ row }">
       <div class="business-journey-mobile-card">

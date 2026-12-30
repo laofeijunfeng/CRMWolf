@@ -2,7 +2,7 @@
 
 Zero-pollution standalone tables storing campaign list metadata, up to 5 lightweight
 custom columns (SINGLE_SELECT / SHORT_TEXT / TEAM_MEMBER), and entity membership with
-per-list custom cell values. Never alters lead/customer/opportunity core tables.
+per-list custom cell values. Never alters lead/customer/deal-journey core tables.
 """
 
 from __future__ import annotations
@@ -33,9 +33,9 @@ CAMPAIGN_LIST_BATCH_MAX_ITEMS = 50
 class CampaignListEntityType:
     LEAD = "LEAD"
     CUSTOMER = "CUSTOMER"
-    OPPORTUNITY = "OPPORTUNITY"
+    DEAL_JOURNEY = "DEAL_JOURNEY"
 
-    ALL = frozenset({LEAD, CUSTOMER, OPPORTUNITY})
+    ALL = frozenset({LEAD, CUSTOMER, DEAL_JOURNEY})
 
 
 class CampaignListScope:
@@ -96,7 +96,7 @@ class CampaignList(Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False, comment="专题清单名称")
     description: Mapped[str | None] = mapped_column(String(500), nullable=True, comment="清单说明")
     entity_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, comment="绑定对象类型: LEAD/CUSTOMER/OPPORTUNITY"
+        String(20), nullable=False, comment="绑定对象类型: LEAD/CUSTOMER/DEAL_JOURNEY"
     )
     scope: Mapped[str] = mapped_column(
         String(20),
@@ -207,7 +207,7 @@ class CampaignListItem(Base):
         comment="所属专题清单ID",
     )
     entity_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, comment="业务对象类型: LEAD/CUSTOMER/OPPORTUNITY"
+        String(20), nullable=False, comment="业务对象类型: LEAD/CUSTOMER/DEAL_JOURNEY"
     )
     entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="业务对象内部ID")
     custom_values_json: Mapped[dict[str, Any]] = mapped_column(

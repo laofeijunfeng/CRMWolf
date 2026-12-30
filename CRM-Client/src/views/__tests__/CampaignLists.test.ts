@@ -72,7 +72,7 @@ function buildList(
   const labels: Record<CampaignEntityType, string> = {
     CUSTOMER: '客户',
     LEAD: '线索',
-    OPPORTUNITY: '商机',
+    DEAL_JOURNEY: '业务旅程',
   }
   return {
     id,
@@ -156,11 +156,19 @@ function buildItemsResponse(list: CampaignList, ownerAvatarUrl: string): Campaig
           license_expiry_tone: 'danger',
           open_opportunity_amount: 380000,
           open_opportunity_amount_masked: false,
+          customer_public_id: 'cus_1',
           customer_name: '星海数科有限公司',
-          stage_name: '方案报价',
-          win_probability: 70,
-          total_amount: 380000,
-          expected_closing_date: '2026-12-31',
+          board_stage: 'payment_processing',
+          board_stage_label: '回款中',
+          cumulative_progress_percent: 76,
+          opportunity_amount: 380000,
+          contract_count: 1,
+          contract_amount: 360000,
+          contract_amount_masked: false,
+          payment_plan_count: 1,
+          payment_remaining_amount: 120000,
+          payment_remaining_masked: false,
+          is_active_journey: true,
         },
         custom_values: {
           renewal_intent: 'risk',
@@ -201,8 +209,14 @@ function buildItemsResponse(list: CampaignList, ownerAvatarUrl: string): Campaig
       open_opportunity_amount_masked: false,
       converted_count: 4,
       active_lead_count: 20,
-      open_opportunity_count: 15,
+      active_journey_count: 15,
+      owner_count: 4,
+      average_progress_percent: 68,
       total_opportunity_amount: 4820000,
+      total_contract_amount: 3200000,
+      contract_amount_masked: false,
+      total_payment_remaining_amount: 950000,
+      payment_remaining_masked: false,
       columns: [
         {
           column_key: 'renewal_intent',
@@ -255,7 +269,22 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
           CollaborationTodoCreateDialog: stubComponent('CollaborationTodoCreateDialog'),
           LeadDetailSheet: stubComponent('LeadDetailSheet'),
           CustomerDetailSheet: stubComponent('CustomerDetailSheet'),
-          OpportunityDetailSheet: stubComponent('OpportunityDetailSheet'),
+          DealJourneyDetailSheet: defineComponent({
+            name: 'DealJourneyDetailSheet',
+            props: {
+              visible: { type: Boolean, default: false },
+              customerId: { type: String, default: null },
+              journeyId: { type: String, default: null },
+            },
+            setup(props) {
+              return (): VNode => h('div', {
+                'data-stub': 'DealJourneyDetailSheet',
+                'data-visible': String(props.visible),
+                'data-customer-id': props.customerId ?? '',
+                'data-journey-id': props.journeyId ?? '',
+              })
+            },
+          }),
         },
       },
     })
@@ -263,7 +292,7 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
     return wrapper
   }
 
-  it.each<CampaignEntityType>(['CUSTOMER', 'LEAD', 'OPPORTUNITY'])(
+  it.each<CampaignEntityType>(['CUSTOMER', 'LEAD', 'DEAL_JOURNEY'])(
     'reuses TopBarTabs + DataTable, renders real owner avatarUrl, and removes promo banners in %s mode',
     async (entityType) => {
       const activeList = buildList(`cml_${entityType}`, `Q4 ${entityType} 专题`, entityType, 'ACTIVE')
@@ -273,7 +302,7 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
         active_count: 1,
         archived_count: 1,
         can_manage_team_lists: true,
-        allowed_entity_types: ['LEAD', 'CUSTOMER', 'OPPORTUNITY'],
+        allowed_entity_types: ['LEAD', 'CUSTOMER', 'DEAL_JOURNEY'],
       }
       const expectedAvatar = `https://cdn.example.com/owner-${entityType.toLowerCase()}.png`
       listMock.mockResolvedValue(collection)
@@ -338,5 +367,59 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
     expect(wrapper.find('[data-testid="campaign-archived-readonly-badge"]').text()).toContain('已归档 · 只读')
     expect(wrapper.find('[data-testid="campaign-add-items-btn"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="campaign-cell-ent_1-renewal_intent-trigger"]').exists()).toBe(false)
+  })
+
+  it('renders DEAL_JOURNEY columns, Q3=A summary, Q2=A financial masking, and opens DealJourneyDetailSheet', async () => {
+    const journeyList = buildList('cml_dj', 'Q2 华东大单冲刺', 'DEAL_JOURNEY', 'ACTIVE')
+    listMock.mockResolvedValue({
+      items: [journeyList],
+      active_count: 1,
+      archived_count: 0,
+      can_manage_team_lists: true,
+      allowed_entity_types: ['LEAD', 'CUSTOMER', 'DEAL_JOURNEY'],
+    })
+    const fullResp = buildItemsResponse(journeyList, 'https://cdn.example.com/owner.png')
+    listItemsMock.mockResolvedValueOnce(fullResp)
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const headerText = wrapper.findAll('thead th').map((th) => th.text()).join('|')
+    expect(headerText).toContain('旅程与客户')
+    expect(headerText).toContain('阶段与进度')
+    expect(headerText).toContain('商机金额')
+    expect(headerText).toContain('合同 / 待回款')
+    expect(wrapper.find('[data-testid="campaign-summary-active-journeys"]').text()).toContain('进行中 15 个')
+    expect(wrapper.find('[data-testid="campaign-summary-owner-count"]').text()).toContain('覆盖负责人 4 人')
+    expect(wrapper.find('[data-testid="campaign-summary-avg-progress"]').text()).toContain('平均进度 68%')
+    expect(wrapper.find('[data-testid="campaign-summary-contract-total"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="campaign-summary-payment-remaining-total"]').exists()).toBe(true)
+
+    // Clicking journey row opens DealJourneyDetailSheet with customerId + journeyId
+    await wrapper.get('[data-testid="campaign-open-entity-ent_1"]').trigger('click')
+    const sheet = wrapper.get('[data-stub="DealJourneyDetailSheet"]')
+    expect(sheet.attributes('data-visible')).toBe('true')
+    expect(sheet.attributes('data-customer-id')).toBe('cus_1')
+    expect(sheet.attributes('data-journey-id')).toBe('ent_1')
+    wrapper.unmount()
+    const maskedResp = buildItemsResponse(journeyList, 'https://cdn.example.com/owner.png')
+
+    const maskedItem = maskedResp.items[0]
+    if (maskedItem === undefined) throw new Error('expected masked item fixture')
+    maskedItem.entity.contract_amount = null
+    maskedItem.entity.contract_amount_masked = true
+    maskedItem.entity.payment_remaining_amount = null
+    maskedItem.entity.payment_remaining_masked = true
+    maskedResp.summary.total_contract_amount = null
+    maskedResp.summary.contract_amount_masked = true
+    maskedResp.summary.total_payment_remaining_amount = null
+    maskedResp.summary.payment_remaining_masked = true
+    listItemsMock.mockResolvedValueOnce(maskedResp)
+
+    const maskedWrapper = mountPage()
+    await flushPromises()
+    expect(maskedWrapper.find('[data-testid="campaign-masked-journey-finance"]').text()).toBe('—')
+    expect(maskedWrapper.find('[data-testid="campaign-summary-contract-total"]').exists()).toBe(false)
+    expect(maskedWrapper.find('[data-testid="campaign-summary-payment-remaining-total"]').exists()).toBe(false)
   })
 })

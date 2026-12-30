@@ -9,19 +9,19 @@ import type {
 export const CAMPAIGN_ENTITY_LABELS: Record<CampaignEntityType, string> = {
   LEAD: '线索',
   CUSTOMER: '客户',
-  OPPORTUNITY: '商机',
+  DEAL_JOURNEY: '业务旅程',
 }
 
 export const CAMPAIGN_ENTITY_UNITS: Record<CampaignEntityType, string> = {
   LEAD: '条',
   CUSTOMER: '家',
-  OPPORTUNITY: '个',
+  DEAL_JOURNEY: '个',
 }
 
 export const CAMPAIGN_ENTITY_DESCRIPTIONS: Record<CampaignEntityType, string> = {
   LEAD: '展会新线索回访，不强迫先转客户',
   CUSTOMER: '季度续费攻坚、高层拜访排期',
-  OPPORTUNITY: '季度冲刺大单、重点招投标攻坚',
+  DEAL_JOURNEY: '大单冲刺、签约推进、重点回款与交付盯盘',
 }
 
 export const CAMPAIGN_COLUMN_TYPE_LABELS: Record<CampaignColumnType, string> = {

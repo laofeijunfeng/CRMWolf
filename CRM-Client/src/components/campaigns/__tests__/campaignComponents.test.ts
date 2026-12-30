@@ -7,6 +7,7 @@ import {
   formatCampaignBatchReceipt,
   formatCampaignColumnsPreview,
 } from '@/components/campaigns/campaignUtils'
+import { canAccessBusinessPath, canShowBusinessNavItem } from '@/businessNavigation'
 
 const getEntityBacklinksMock = vi.hoisted(() => vi.fn())
 const toastErrorMock = vi.hoisted(() => vi.fn())
@@ -64,6 +65,26 @@ describe('campaignUtils', () => {
       path: '/campaigns',
       query: { list: 'cml_abc', focus: 'cus_123' },
     })
+  })
+
+  it('formats DEAL_JOURNEY batch receipt and allows pure customer collaborators to navigate to /campaigns', () => {
+    expect(
+      formatCampaignBatchReceipt({
+        campaign_list_id: 'cml_dj',
+        campaign_list_name: 'Q2 华东大单冲刺',
+        entity_type: 'DEAL_JOURNEY',
+        total_requested: 3,
+        added_count: 2,
+        skipped_count: 1,
+        rejected_count: 0,
+        visible_item_count: 12,
+        results: [],
+      }),
+    ).toBe('「Q2 华东大单冲刺」：成功加入 2 个，跳过 1 个已在清单中')
+
+    const noPerms = (): boolean => false
+    expect(canAccessBusinessPath('/campaigns', noPerms)).toBe(true)
+    expect(canShowBusinessNavItem('/campaigns', noPerms)).toBe(false)
   })
 })
 
@@ -148,6 +169,50 @@ describe('EntityCampaignBacklinkBar', () => {
     await flushPromises()
     expect(getEntityBacklinksMock).toHaveBeenCalledTimes(1)
     expect(wReadonly.find('[data-testid="entity-campaign-backlink-bar"]').exists()).toBe(false)
+  })
+
+  it('renders DEAL_JOURNEY backlink with sourceHint and semantic primary status tone', async () => {
+    getEntityBacklinksMock.mockResolvedValue({
+      entity_type: 'DEAL_JOURNEY',
+      entity_public_id: 'djy_huadong',
+      archived_count: 0,
+      active_lists: [
+        {
+          campaign_list_id: 'cml_sprint',
+          campaign_list_name: 'Q2 华东大单冲刺',
+          entity_type: 'DEAL_JOURNEY',
+          scope: 'TEAM',
+          item_id: 'cmi_dj',
+          entity_public_id: 'djy_huadong',
+          primary_status_label: '有延期风险',
+          primary_status_tone: 'danger',
+          secondary_tag_label: null,
+          secondary_tag_tone: 'neutral',
+          blocker_text: '客户要求本月底前上线并签补充协议',
+          blocker_column_name: '本周卡点',
+          tags: [],
+          updated_time: '2026-12-30T10:00:00',
+        },
+      ],
+    })
+
+    const wrapper = mount(EntityCampaignBacklinkBar, {
+      props: {
+        entityType: 'DEAL_JOURNEY',
+        entityId: 'djy_huadong',
+        sourceHint: '来自所属业务旅程',
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="campaign-backlink-source-hint"]').text()).toContain('来自所属业务旅程')
+    const pill = wrapper.get('[data-testid="campaign-backlink-pill-cml_sprint"]')
+    expect(pill.html()).toContain('text-tone-danger')
+    expect(JSON.parse(pill.attributes('data-to') ?? 'null')).toEqual({
+      path: '/campaigns',
+      query: { list: 'cml_sprint', focus: 'djy_huadong' },
+    })
   })
 })
 

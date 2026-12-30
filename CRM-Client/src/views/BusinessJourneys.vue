@@ -2,11 +2,12 @@
 import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { useRoute, type LocationQueryValue } from 'vue-router'
 import { RefreshCw } from 'lucide-vue-next'
+import { toast } from 'vue-sonner'
 import type { SummaryMetric, ViewDisplayMode, ViewPreferenceConfig } from '@/api/viewPreference'
 import { dealJourneyApi, type BusinessJourneyTab } from '@/api/dealJourney'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import BusinessJourneyBoardView from '@/components/business-journey/BusinessJourneyBoardView.vue'
-import { TableToolbarButton, TopBarTabs } from '@/components/crmwolf'
+import { BatchActionBar, TableToolbarButton, TopBarTabs, type BatchActionBarItem } from '@/components/crmwolf'
 import BusinessJourneyTableView from '@/components/business-journey/BusinessJourneyTableView.vue'
 import DealJourneyDetailSheet from '@/components/panels/DealJourneyDetailSheet.vue'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
@@ -36,6 +37,8 @@ import { handleApiError } from '@/utils/errorHandler'
 import { logger } from '@/utils/logger'
 import { isCustomerPublicId } from '@/utils/customerRoutes'
 import { isDealJourneyPublicId } from '@/utils/dealJourney'
+import { BATCH_ACTION_MAX_ITEMS } from '@/schemas/batchAction'
+import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 
 usePageTitle()
 
@@ -67,6 +70,37 @@ const tableItems = ref<BusinessJourneyListItem[]>([])
 const tableRequestSequence = ref(0)
 const tableHasSuccess = ref(false)
 const pagination = reactive({ current: 1, pageSize: 20, total: 0 })
+
+const selectedJourneyIds = ref<(string | number)[]>([])
+const addToCampaignDialogOpen = ref(false)
+const canBatchSelectJourneys = computed<boolean>(
+  () => !isMobile.value && effectiveDisplayMode.value === 'table',
+)
+const selectedJourneys = computed<BusinessJourneyListItem[]>(() => {
+  const selectedSet = new Set(selectedJourneyIds.value.map(String))
+  return tableItems.value.filter(item => selectedSet.has(item.public_id))
+})
+const clearSelectedJourneys = (): void => {
+  selectedJourneyIds.value = []
+}
+const journeyBatchBarActions = computed<BatchActionBarItem[]>(() => [
+  { key: 'campaign', label: '+ 加入专题清单', variant: 'primary' },
+])
+const handleJourneyBatchAction = (key: string): void => {
+  if (selectedJourneys.value.length === 0) return
+  if (key === 'campaign') {
+    addToCampaignDialogOpen.value = true
+  }
+}
+const handleJourneySelectionLimitExceeded = (): void => {
+  toast.warning('单次批量操作上限 50 条，请分批处理')
+}
+watch(
+  () => [effectiveDisplayMode.value, activeTab.value, isMobile.value] as const,
+  () => {
+    clearSelectedJourneys()
+  },
+)
 
 const boardLoading = ref(false)
 const boardErrorMessage = ref('')
@@ -187,6 +221,10 @@ async function loadTable(options?: { append?: boolean }): Promise<boolean> {
       tableItems.value = [...tableItems.value, ...response.items.filter(item => !seen.has(item.public_id))]
     } else {
       tableItems.value = response.items
+      if (selectedJourneyIds.value.length > 0) {
+        const visibleIds = new Set(response.items.map(item => item.public_id))
+        selectedJourneyIds.value = selectedJourneyIds.value.filter(id => visibleIds.has(String(id)))
+      }
     }
     pagination.total = response.total
     tableHasSuccess.value = true
@@ -335,6 +373,7 @@ async function handleDisplayModeChange(mode: ViewDisplayMode): Promise<void> {
 async function handleFilterApply(filters: ListFilterCondition[]): Promise<void> {
   activeFilters.value = filters
   pagination.current = 1
+  clearSelectedJourneys()
   await customFilterViews.updateActiveCustomViewConfig()
   await refreshActiveProjection()
 }
@@ -342,6 +381,7 @@ async function handleFilterApply(filters: ListFilterCondition[]): Promise<void> 
 function handleFilterReset(): void {
   activeFilters.value = []
   pagination.current = 1
+  clearSelectedJourneys()
   void customFilterViews.updateActiveCustomViewConfig()
   void refreshActiveProjection()
 }
@@ -349,6 +389,7 @@ function handleFilterReset(): void {
 async function handleSortApply(sorts: ListSortCondition[]): Promise<void> {
   activeSorts.value = sorts
   pagination.current = 1
+  clearSelectedJourneys()
   await customFilterViews.updateActiveCustomViewConfig()
   await refreshActiveProjection()
 }
@@ -356,6 +397,7 @@ async function handleSortApply(sorts: ListSortCondition[]): Promise<void> {
 function handleSortReset(): void {
   activeSorts.value = []
   pagination.current = 1
+  clearSelectedJourneys()
   void customFilterViews.updateActiveCustomViewConfig()
   void refreshActiveProjection()
 }
@@ -363,12 +405,14 @@ function handleSortReset(): void {
 function handleSearchApply(value: string): void {
   search.value = value.trim()
   pagination.current = 1
+  clearSelectedJourneys()
   void refreshActiveProjection()
 }
 
 function handleSearchClear(): void {
   search.value = ''
   pagination.current = 1
+  clearSelectedJourneys()
   void refreshActiveProjection()
 }
 
@@ -395,12 +439,14 @@ function handleTableRetry(): void {
 }
 function handlePageChange(page: number): void {
   pagination.current = page
+  clearSelectedJourneys()
   void loadTable()
 }
 
 function handlePageSizeChange(pageSize: number): void {
   pagination.pageSize = pageSize
   pagination.current = 1
+  clearSelectedJourneys()
   void loadTable()
 }
 
@@ -644,6 +690,10 @@ onMounted(() => {
       :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
       summary-unit="条"
       :mobile-summary-metrics="mobileSummaryMetrics"
+      :selectable="canBatchSelectJourneys"
+      v-model:selected-row-keys="selectedJourneyIds"
+      :max-selected-count="BATCH_ACTION_MAX_ITEMS"
+      @selection-limit-exceeded="handleJourneySelectionLimitExceeded"
       @update:page="handlePageChange"
       @update:page-size="handlePageSizeChange"
       @retry="handleTableRetry"
@@ -706,6 +756,16 @@ onMounted(() => {
           @row-click="handleRowClick"
         />
       </template>
+
+      <template v-if="canBatchSelectJourneys" #batch-bar>
+        <BatchActionBar
+          :selected-count="selectedJourneys.length"
+          entity-label="个业务旅程"
+          :actions="journeyBatchBarActions"
+          @action="handleJourneyBatchAction"
+          @clear="clearSelectedJourneys"
+        />
+      </template>
     </BusinessJourneyTableView>
   </div>
 
@@ -734,6 +794,13 @@ onMounted(() => {
     :copy-source="copySourceOpportunity"
     @update:open="handleCopyDialogOpenChange"
     @success="handleCopySuccess"
+  />
+
+  <AddToCampaignDialog
+    v-model:open="addToCampaignDialogOpen"
+    entity-type="DEAL_JOURNEY"
+    :entity-ids="selectedJourneys.map(item => item.public_id)"
+    @added="clearSelectedJourneys()"
   />
 </template>
 

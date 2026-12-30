@@ -18,8 +18,6 @@ import {
   KeyRound,
   Layers,
   ListChecks,
-  ListFilter,
-  MoreHorizontal,
   RefreshCw,
   Route,
   ShieldCheck,
@@ -54,13 +52,6 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import AddToCampaignDialog from '@/components/campaigns/AddToCampaignDialog.vue'
 import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBacklinkBar.vue'
 import {
   Breadcrumb,
@@ -636,8 +627,6 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       : []),
   ]
 })
-const addToCampaignOpen = ref(false)
-const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
 </script>
 
 <template>
@@ -718,26 +707,6 @@ const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
           >
             所属旅程 ›
           </Button>
-          <DropdownMenu v-if="!embedded">
-            <DropdownMenuTrigger as-child>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                class="size-control-sm rounded-pill text-muted-foreground hover:text-foreground"
-                aria-label="更多操作"
-                data-testid="opportunity-detail-more-btn"
-              >
-                <MoreHorizontal class="size-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" class="min-w-menu">
-              <DropdownMenuItem data-testid="opportunity-detail-add-campaign" @select="addToCampaignOpen = true">
-                <ListFilter class="size-4 text-brand" aria-hidden="true" />
-                加入专题清单
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </template>
         <template v-if="opportunity" #kpi>
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(opportunity.total_amount)" />
@@ -787,11 +756,12 @@ const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
         </div>
 
         <template v-else-if="opportunity">
-          <!-- 进行中专题清单反显条 -->
+          <!-- 进行中专题清单反显条（只读同步所属业务旅程） -->
           <EntityCampaignBacklinkBar
-            ref="campaignBacklinkRef"
-            entity-type="OPPORTUNITY"
-            :entity-id="opportunity.id || opportunityId"
+            v-if="opportunity.deal_journey_id"
+            entity-type="DEAL_JOURNEY"
+            :entity-id="opportunity.deal_journey_id"
+            source-hint="来自所属业务旅程"
             :readonly="readonly"
             :embedded="embedded"
             @navigate="emit('close')"
@@ -1131,15 +1101,6 @@ const campaignBacklinkRef = ref<{ refresh: () => Promise<void> } | null>(null)
       @success="handleCopySuccess"
     />
 
-    <!-- 单条加入专题清单弹窗 -->
-    <AddToCampaignDialog
-      v-if="opportunity && !readonly && !embedded"
-      v-model:open="addToCampaignOpen"
-      entity-type="OPPORTUNITY"
-      :entity-ids="[opportunity.id || String(opportunityId ?? '')]"
-      elevated
-      @added="void campaignBacklinkRef?.refresh()"
-    />
   </div>
 </template>
 

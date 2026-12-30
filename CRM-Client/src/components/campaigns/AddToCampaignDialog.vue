@@ -50,7 +50,7 @@ const emit = defineEmits<{
   added: [result: CampaignBatchAddResponse]
 }>()
 
-const ENTITY_CARDS: readonly CampaignEntityType[] = ['LEAD', 'CUSTOMER', 'OPPORTUNITY']
+const ENTITY_CARDS: readonly CampaignEntityType[] = ['LEAD', 'CUSTOMER', 'DEAL_JOURNEY']
 const CREATE_NEW_OPTION = '__CREATE_NEW__'
 
 const loading = ref(false)
@@ -326,12 +326,16 @@ async function handleSubmit(): Promise<void> {
                   id="quick-campaign-scope"
                   v-model="newListScope"
                   label="可见范围"
+                  class="min-w-0"
+                  trigger-class="min-w-0"
                   :options="scopeOptions"
                 />
                 <SelectField
                   id="quick-campaign-template"
                   v-model="newListTemplateKey"
                   label="专属列模板"
+                  class="min-w-0"
+                  trigger-class="min-w-0"
                   :options="templateSelectOptions"
                 />
               </div>

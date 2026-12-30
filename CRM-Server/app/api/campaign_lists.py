@@ -67,7 +67,7 @@ def list_campaign_templates(
     summary="查询单据所属进行中专题清单反显",
 )
 def get_entity_campaign_backlinks(
-    entity_type: Annotated[str, Query(description="业务对象类型: LEAD / CUSTOMER / OPPORTUNITY")],
+    entity_type: Annotated[str, Query(description="业务对象类型: LEAD / CUSTOMER / DEAL_JOURNEY")],
     entity_id: Annotated[str, Query(min_length=1, max_length=64, description="业务对象对外ID")],
     team_id: Annotated[int, Depends(get_current_user_team)],
     current_user: Annotated[User, Depends(get_current_active_user)],
@@ -93,7 +93,7 @@ def list_campaign_lists(
     list_status: Annotated[str | None, Query(alias="status", description="清单状态: ACTIVE / ARCHIVED")] = None,
     entity_type: Annotated[
         str | None,
-        Query(description="绑定对象类型: LEAD / CUSTOMER / OPPORTUNITY"),
+        Query(description="绑定对象类型: LEAD / CUSTOMER / DEAL_JOURNEY"),
     ] = None,
 ) -> CampaignListCollectionResponse:
     try:
