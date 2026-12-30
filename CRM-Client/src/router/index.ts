@@ -5,7 +5,7 @@ import { useTeamStore } from '@/stores/team'
 import { usePermissionStore } from '@/stores/permissions'
 import { canAccessBusinessPath, getBusinessRouteAccess } from '@/businessNavigation'
 import { toast } from 'vue-sonner'
-import { createAuthReturnQuery, getSafeAuthReturnPath } from '@/utils/authRecovery'
+import { createAuthReturnQuery, getSafeAuthReturnPath, TEAM_INVITE_CODE_ROUTE_PATTERN } from '@/utils/authRecovery'
 
 const routes: RouteRecordRaw[] = [
   {
@@ -28,6 +28,13 @@ const routes: RouteRecordRaw[] = [
     path: '/invite/:code',
     name: 'InviteLogin',
     component: () => import('@/views/InviteLogin.vue'),
+    meta: { requiresAuth: false }
+  },
+  {
+    path: `/:code(${TEAM_INVITE_CODE_ROUTE_PATTERN})`,
+    name: 'TeamLogin',
+    sensitive: true,
+    component: () => import('@/views/Login.vue'),
     meta: { requiresAuth: false }
   },
   {
@@ -486,6 +493,34 @@ router.beforeEach(async (to, _from, next) => {
     const returnPath = getSafeAuthReturnPath(to.query['redirect']) ?? '/assistant'
     next(returnPath)
     return
+  }
+
+  if (to.name === 'TeamLogin' && userStore.isLoggedIn()) {
+    const inviteCode = typeof to.params['code'] === 'string' ? to.params['code'].trim() : ''
+    if (inviteCode.length > 0) {
+      if (!teamStore.hasAnyTeam()) {
+        try {
+          await teamStore.fetchUserTeams()
+        } catch {
+          // Keep TeamLogin accessible if session/team lookup fails.
+        }
+      }
+      const matchedTeam = teamStore.teams.find(team => team.code === inviteCode)
+      if (matchedTeam !== undefined) {
+        if (teamStore.currentTeam?.id !== matchedTeam.id) {
+          try {
+            await teamStore.switchTeam(matchedTeam.id)
+          } catch {
+            // Keep TeamLogin accessible rather than redirecting into the wrong team.
+          }
+        }
+        if (teamStore.currentTeam?.id === matchedTeam.id) {
+          const returnPath = getSafeAuthReturnPath(to.query['redirect']) ?? '/assistant'
+          next(returnPath)
+          return
+        }
+      }
+    }
   }
 
   if (requiresAuth && requiresTeam && userStore.isLoggedIn() && !teamStore.hasTeam()) {

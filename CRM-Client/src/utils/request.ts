@@ -1,7 +1,7 @@
 import axios, { AxiosError, AxiosHeaders, type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import { BlobPartResponseSchema } from '@/schemas/common'
 import { useUserStore } from '@/stores/user'
-import { rememberAuthReturnPath } from '@/utils/authRecovery'
+import { isAuthenticationPath, rememberAuthReturnPath } from '@/utils/authRecovery'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL
 let authRedirectInFlight = false
@@ -79,7 +79,7 @@ axiosInstance.interceptors.response.use(
   },
   (error: AxiosError) => {
     // 只处理 401（跳转登录）；已在登录页时不再重复登出，避免 401 与路由守卫互相触发重定向循环
-    if (error.response?.status === 401 && !authRedirectInFlight && !window.location.pathname.startsWith('/login')) {
+    if (error.response?.status === 401 && !authRedirectInFlight && !isAuthenticationPath(window.location.pathname)) {
       authRedirectInFlight = true
       const returnPath = rememberAuthReturnPath()
       const userStore = useUserStore()
