@@ -3,8 +3,6 @@
 
 from datetime import datetime
 
-import pytest
-
 from app.services.assistant.action_evidence import SourceSegment, reconcile_action_evidence, validate_action_evidence
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.llm_contracts import ActivityReading, ModelDraftAction, TimeSlotReading
@@ -139,7 +137,9 @@ def test_the_owners_own_dated_acts_become_evidence_and_validate_against_the_sour
     evidence = _active(draft)[0]
     assert (evidence["owner"], evidence["action"], evidence["due_at_text"]) == ("小李", "准备报价", "2026-12-30")
     assert evidence["due_at"] == "2026-12-30T00:00:00" and evidence["granularity"] == "DATE"
-    checked = validate_action_evidence(draft.content_json, evidence["action_id"], source_content="小李准备报价，2026-12-30 前发出")
+    checked = validate_action_evidence(
+        draft.content_json, evidence["action_id"], source_content="小李准备报价，2026-12-30 前发出"
+    )
     assert checked is not None and checked.due_at == datetime(2026, 12, 30)
     # The evidence is only as good as the stored source: other words, no task.
     assert validate_action_evidence(draft.content_json, evidence["action_id"], source_content="别的原文") is None
@@ -152,7 +152,14 @@ def test_acts_that_are_not_the_owners_own_or_have_no_date_are_not_evidence() -> 
         draft,
         "FOLLOW_UP",
         [
-            _act(owner_role="CUSTOMER", owner_text="客户", action_text="付款", action_status="COMMITTED", evidence_quote="客户承诺周五前付款", quote_end=9),
+            _act(
+                owner_role="CUSTOMER",
+                owner_text="客户",
+                action_text="付款",
+                action_status="COMMITTED",
+                evidence_quote="客户承诺周五前付款",
+                quote_end=9,
+            ),
             _act(action_text="安排演示", due="", evidence_quote="小李随后安排演示", quote_start=10, quote_end=18),
         ],
     )
@@ -160,12 +167,27 @@ def test_acts_that_are_not_the_owners_own_or_have_no_date_are_not_evidence() -> 
     assert draft.content_json["action_evidence"] == []
 
 
-def test_an_act_whose_date_is_not_iso_or_whose_quote_is_not_in_the_source_is_refused() -> None:
-    with pytest.raises(ValueError, match="not an ISO date"):
-        reconcile_action_evidence(_minutes("小李准备报价"), "FOLLOW_UP", [_act(due="下周三")])
-    with pytest.raises(ValueError, match="not in the source"):
-        reconcile_action_evidence(_minutes("小李准备报价"), "FOLLOW_UP", [_act(evidence_quote="没说过的话")])
-
+def test_an_act_whose_date_is_not_iso_or_whose_quote_is_not_in_the_source_is_skipped_under_scheme_a() -> None:
+    draft = _minutes("小李准备报价，2026-12-30 前发出")
+    reconcile_action_evidence(
+        draft,
+        "FOLLOW_UP",
+        [
+            _act(action_ref="bad_due", due="下周三"),
+            _act(action_ref="bad_quote", evidence_quote="没说过的话"),
+            _act(action_ref="good", due="2026-12-30"),
+        ],
+    )
+    active = _active(draft)
+    assert len(active) == 1
+    assert active[0]["due_at_text"] == "2026-12-30"
+    assert (
+        validate_action_evidence(
+            draft.content_json, active[0]["action_id"], source_content="小李准备报价，2026-12-30 前发出"
+        )
+        is not None
+    )
+    assert validate_action_evidence(draft.content_json, active[0]["action_id"], source_content="篡改后的原文") is None
 
 def test_an_act_that_is_the_read_next_step_is_not_counted_twice() -> None:
     draft = _draft()

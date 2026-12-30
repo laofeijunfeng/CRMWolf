@@ -227,7 +227,7 @@ def describe_call(
         label = cap.task_label if cap is not None else "资料"
         return pack("准备资料草稿", [f"类型：{label}"])
     if call.tool == "upsert_activity_draft":
-        return pack("更新跟进草稿", [])
+        return pack("整理跟进草稿", [])
     if call.tool == "discard_draft":
         return pack("取消草稿", [])
     if call.tool == "inspect_draft":

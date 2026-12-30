@@ -35,13 +35,13 @@ from app.models.team import Team, UserTeam
 from app.models.user import User
 from app.models.user_role import UserRole
 from app.services.assistant import conversation as conversation_module
+from app.services.assistant.activity_draft import prepare_activity_confirmation
 from app.services.assistant.confirmation import (
     build_confirmation_waiting_from_command,
     reconcile_unknown_activity,
 )
 from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.conversation import ConversationService
-from app.services.assistant.activity_draft import prepare_activity_confirmation
 from app.services.assistant.coordinator import AssistantCoordinator
 from app.services.assistant.failure_contract import AssistantStageFailure
 from app.services.assistant.real_writer import RealActivityWriter
@@ -194,7 +194,15 @@ async def _freeze_task(db, customer: Customer) -> tuple[AssistantTask, dict[str,
         quality_score=DraftField(status="CANDIDATE", value="85"),
     )
     # Recorded on Monday 2026-09-28: the reading's 「周五」 is that week's Friday.
-    dated_follow_up(draft, source, phrase="周五", action_text="王总周五发送验收报告", anchor=datetime(2026, 9, 28, 14), week_offset=0, weekday=5)
+    dated_follow_up(
+        draft,
+        source,
+        phrase="周五",
+        action_text="王总周五发送验收报告",
+        anchor=datetime(2026, 9, 28, 14),
+        week_offset=0,
+        weekday=5,
+    )
     task = AssistantTask(
         team_id=1,
         user_id=2,
@@ -500,7 +508,7 @@ async def test_reconcile_written_settles_receipt_creates_followup_and_entry_with
     assert written_msgs[0].ui is not None
     result_block = next(block for block in written_msgs[0].ui.blocks if block.type == "action_result")
     assert result_block.title == f"已保存：{customer.account_name} · 跟进"
-    assert result_block.message == f"写到了客户追踪，{customer.account_name}的跟进记录，可以点开核对。"
+    assert result_block.message == f"写到了客户动态，{customer.account_name}的跟进记录，可以点开核对。"
 
 
 @pytest.mark.asyncio

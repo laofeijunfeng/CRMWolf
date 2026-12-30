@@ -7,6 +7,7 @@ source. Nothing in this module reads a sentence.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime  # noqa: TC003
 from hashlib import sha256
 from typing import TYPE_CHECKING, Literal
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from app.services.assistant.contracts import TaskDraft
     from app.services.assistant.llm_contracts import ModelDraftAction
 
+logger = logging.getLogger(__name__)
 PARSER_VERSION: Literal["assistant-date-v2"] = "assistant-date-v2"
 
 
@@ -111,10 +113,18 @@ def typed_actions(draft: TaskDraft, actions: list[ModelDraftAction]) -> list[Act
             continue
         typed = typed_time(action.due)
         if typed is None:
-            raise ValueError(f"action due is not an ISO date: {action.due!r}")
+            logger.warning(
+                "assistant action skipped (Scheme A): non-ISO due date (len=%d)",
+                len(action.due.strip()),
+            )
+            continue
         record = next((item for item in draft.source_records if item.segment_id == _segment_of(draft, action)), None)
         if record is None or action.evidence_quote not in record.text:
-            raise ValueError("action quote is not in the source")
+            logger.warning(
+                "assistant action skipped (Scheme A): quote not contained in single source segment (quote_len=%d)",
+                len(action.evidence_quote),
+            )
+            continue
         at, granularity = typed
         dated.append(
             ActionEvidence(

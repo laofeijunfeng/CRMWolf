@@ -313,3 +313,31 @@ def test_quality_wire_response_normalizes_open_consumer_map():
     })
     assert result.sufficient is True
     assert result.reason == "事实完整"
+
+
+async def test_meeting_verification_allows_scheme_a_action_quote_normalization_and_drop(configured_db):
+    from app.services.assistant.llm_contracts import ModelDraftAction
+
+    meeting = _meeting().model_copy(
+        update={
+            "actions": [
+                ModelDraftAction(
+                    action_ref="a1",
+                    owner_role="SALES",
+                    action_text="发送方案",
+                    action_status="PLANNED",
+                    evidence_quote="我方 李经理 下下周三 发送方案",
+                ),
+                ModelDraftAction(
+                    action_ref="a2",
+                    owner_role="CUSTOMER",
+                    action_text="评估产品",
+                    action_status="COMMITTED",
+                    evidence_quote="客户那边会完成评估",
+                ),
+            ]
+        }
+    )
+    result = await AssistantModelCapabilities(CapabilityTransport(meeting=meeting)).verify(configured_db, team_id=1)
+    assert result.success
+    assert assistant_verification_is_current(configured_db.get(AIConfig, 1), "sk-test")

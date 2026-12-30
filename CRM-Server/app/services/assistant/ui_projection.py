@@ -2148,7 +2148,7 @@ def _written_activity_receipt(message: ConversationMessage, customer_name: str |
     ]
     minutes = task is not None and task.activity_kind in {"ONLINE_MEETING", "OFFLINE_MEETING"}
     facts.append(
-        f"写到了客户追踪，{customer_name or '这家客户'}的{'会议纪要' if minutes else '跟进记录'}，可以点开核对。"
+        f"写到了客户动态，{customer_name or '这家客户'}的{'会议纪要' if minutes else '跟进记录'}，可以点开核对。"
     )
     return title, "\n".join(facts)
 

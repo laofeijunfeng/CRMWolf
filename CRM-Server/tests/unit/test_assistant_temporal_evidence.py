@@ -1,4 +1,4 @@
-"""The stored time evidence: calendar arithmetic over typed fields, the bundle, the card lines and the one time question.
+"""The stored time evidence: calendar arithmetic over typed fields, the bundle, the card lines and one time question.
 
 The times themselves are read by the model (``test_assistant_time_reading``); these tests start from a reading.
 """
@@ -161,7 +161,9 @@ def test_the_sales_question_comes_first_and_a_promise_is_asked_about_by_its_role
         ActivityReading(
             kind="OTHER_FOLLOW_UP",
             next_follow_time=TimeSlotReading(raw_text="过阵子", vague=True, action_text="再联系"),
-            customer_commitment_time=[TimeSlotReading(raw_text="月底前", vague=True, action_text="给答复", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="月底前", vague=True, action_text="给答复", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -174,7 +176,9 @@ def test_the_sales_question_comes_first_and_a_promise_is_asked_about_by_its_role
         ActivityReading(
             kind="OTHER_FOLLOW_UP",
             next_follow_time=TimeSlotReading(raw_text="月底前", segment="LATE", action_text="再联系"),
-            customer_commitment_time=[TimeSlotReading(raw_text="月底前", vague=True, action_text="给答复", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="月底前", vague=True, action_text="给答复", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -239,7 +243,10 @@ def test_a_next_step_time_that_was_answered_is_not_superseded_by_a_vague_reread(
     draft = _draft("我们下周三再找尚老师")
     attach_reading_evidence(
         draft,
-        ActivityReading(kind="OTHER_FOLLOW_UP", next_follow_time=TimeSlotReading(raw_text="下周三", week_offset=1, weekday=3)),
+        ActivityReading(
+            kind="OTHER_FOLLOW_UP",
+            next_follow_time=TimeSlotReading(raw_text="下周三", week_offset=1, weekday=3),
+        ),
         source_text="我们下周三再找尚老师",
     )
     assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 2), "DATE")
@@ -282,7 +289,9 @@ def test_card_lines_name_a_whole_month_a_fuzzy_time_a_day_or_a_moment() -> None:
     moment = labels(
         ActivityReading(
             kind="ONLINE_MEETING",
-            next_follow_time=TimeSlotReading(raw_text="周五下午三点", week_offset=0, weekday=5, clock="15:00", action_text="开会"),
+            next_follow_time=TimeSlotReading(
+                raw_text="周五下午三点", week_offset=0, weekday=5, clock="15:00", action_text="开会"
+            ),
         ),
         "周五下午三点开会",
     )
@@ -295,7 +304,10 @@ def test_the_next_step_on_the_draft_is_the_read_act_and_its_time() -> None:
     draft.next_action = DraftField(status="CANDIDATE", value="模型写的下一步")
     attach_reading_evidence(
         draft,
-        ActivityReading(kind="PHONE_FOLLOW_UP", next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="把方案发过去")),
+        ActivityReading(
+            kind="PHONE_FOLLOW_UP",
+            next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="把方案发过去"),
+        ),
         source_text=text,
     )
     assert draft.next_action.value == "把方案发过去"
@@ -307,17 +319,61 @@ def test_the_next_step_on_the_draft_is_the_read_act_and_its_time() -> None:
 # ---------------------------------------------------------------- acts the model read
 
 
-def test_action_quotes_are_bound_to_their_offsets_and_must_be_in_the_source() -> None:
+def test_action_quotes_are_bound_with_normalization_and_drop_unmatched_under_scheme_a() -> None:
     from app.services.assistant.llm_contracts import ModelDraftAction
-    from app.services.assistant.temporal_evidence import ActionContractError, bind_action_quotes
+    from app.services.assistant.temporal_evidence import bind_action_quotes
 
-    text = "小李准备报价；李四准备报价"
-    first = ModelDraftAction(action_ref="a", owner_role="SALES", action_text="准备报价", action_status="PLANNED", evidence_quote="小李准备报价")
-    second = ModelDraftAction(action_ref="b", owner_role="SALES", owner_text="李四", action_text="准备报价", action_status="PLANNED", evidence_quote="准备报价")
-    invented = ModelDraftAction(action_ref="c", owner_role="SALES", action_text="演示", action_status="PLANNED", evidence_quote="安排演示")
+    text = "小李准备报价；李四准备报价；后续版本更新按“我方发新镜像+更新工具更新”执行"
+    first = ModelDraftAction(
+        action_ref="a",
+        owner_role="SALES",
+        action_text="准备报价",
+        action_status="PLANNED",
+        evidence_quote="小李准备报价",
+    )
+    second = ModelDraftAction(
+        action_ref="b",
+        owner_role="SALES",
+        owner_text="李四",
+        action_text="准备报价",
+        action_status="PLANNED",
+        evidence_quote="准备报价",
+    )
+    punct_drift = ModelDraftAction(
+        action_ref="p",
+        owner_role="SALES",
+        action_text="更新版本",
+        action_status="PLANNED",
+        evidence_quote='后续版本更新按"我方发新镜像 + 更新工具更新"执行',
+    )
+    invented = ModelDraftAction(
+        action_ref="c", owner_role="SALES", action_text="演示", action_status="PLANNED", evidence_quote="安排演示"
+    )
+    punct_only = ModelDraftAction(
+        action_ref="d", owner_role="SALES", action_text="空", action_status="PLANNED", evidence_quote="；“”"
+    )
 
-    bound = bind_action_quotes(text, [first, second])
+    bound = bind_action_quotes(text, [first, second, punct_drift, invented, punct_only])
 
-    assert [(item.quote_start, item.quote_end) for item in bound] == [(0, 6), (9, 13)]
-    with pytest.raises(ActionContractError, match="action quote is not in the source"):
-        bind_action_quotes(text, [invented])
+    assert [(item.action_ref, item.quote_start, item.quote_end) for item in bound] == [
+        ("a", 0, 6),
+        ("b", 9, 13),
+        ("p", 14, len(text)),
+    ]
+    # Normalized match rewrites evidence_quote to exact verbatim source slice.
+    assert bound[2].evidence_quote == "后续版本更新按“我方发新镜像+更新工具更新”执行"
+    assert text[bound[2].quote_start : bound[2].quote_end] == bound[2].evidence_quote
+    # Paraphrased / punctuation-only quotes drop individually instead of failing the draft.
+    assert bind_action_quotes(text, [invented, punct_only]) == []
+
+
+def test_tolerant_quote_match_preserves_index_mapping_when_unicode_lower_expands() -> None:
+    from app.services.assistant.temporal_evidence import locate_quote_tolerant
+
+    # U+0130 ('İ') expands to two code points ('i\u0307') under str.lower().
+    text = "\u0130stanbul 项目同步：后续按“我方发新镜像+更新工具更新”执行。"
+    matched = locate_quote_tolerant(text, '后续按"我方发新镜像 + 更新工具更新"执行')
+    assert matched is not None
+    seg_idx, start, end, normalized = matched
+    assert seg_idx == 0 and normalized is True
+    assert text[start:end] == "后续按“我方发新镜像+更新工具更新”执行"

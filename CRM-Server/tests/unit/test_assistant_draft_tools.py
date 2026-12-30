@@ -1022,7 +1022,7 @@ async def test_active_task_with_committed_activity_reports_committed_and_rejects
             allow_write=True,
         )
     assert exc_info.value.code == "ALREADY_COMMITTED"
-    assert "客户追踪" in exc_info.value.message
+    assert "客户动态" in exc_info.value.message
 
     with pytest.raises(DraftToolError) as discard_exc:
         await execute_draft_tool(

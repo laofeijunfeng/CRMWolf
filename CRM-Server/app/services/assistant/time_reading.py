@@ -33,6 +33,7 @@ from app.services.assistant.temporal_evidence import (
     _stored_mention,
     _write_bundle,
     compute_temporal,
+    locate_quote_tolerant,
     project_draft,
     temporal_waiting,
 )
@@ -132,24 +133,21 @@ def _locate(
 ) -> tuple[int, int, int] | None:
     """(record, start, end) of the first unused occurrence of ``quote`` inside one record.
 
-    When the phrase occurs once and an earlier slot already took it, the occurrence is shared: the same words
-    in one sentence can name both when the talk happened and what is done next; taking it twice is not a
-    misread, and the quote is still in the source.
+    Tries exact match first, then falls back to punctuation/whitespace-normalized alignment
+    mapped back to an exact verbatim slice inside a single record.
     """
 
-    shared: tuple[int, int, int] | None = None
-    start = source_text.find(quote)
-    while start != -1:
-        end = start + len(quote)
-        indexes = [within] if within is not None else range(len(ranges))
-        index = next((i for i in indexes if ranges[i][0] <= start and end <= ranges[i][1]), None)
-        if index is not None:
-            if (start, end) not in used:
-                return index, start, end
-            if shared is None:
-                shared = (index, start, end)
-        start = source_text.find(quote, start + 1)
-    return shared
+    located = locate_quote_tolerant(
+        source_text,
+        quote,
+        taken=list(used),
+        segments=ranges,
+        within=within,
+        allow_shared=True,
+    )
+    if located is None:
+        return None
+    return located[0], located[1], located[2]
 
 
 def _slot_reading(
@@ -172,6 +170,8 @@ def _slot_reading(
         record = records[index]
         used.add((start, end))
         local_start, local_end = start - ranges[index][0], end - ranges[index][0]
+        # Use the exact verbatim source slice when tolerant punctuation alignment matched.
+        text = record.text[local_start:local_end]
         resolved = _resolve(slot, role, record.recorded_at)
     # A phrase one slot took and another reused is two mentions: the role is part of what identifies one.
     identity = f"{record.segment_id}:{local_start}:{local_end}:{text}:{role}"

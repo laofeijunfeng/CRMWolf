@@ -8,6 +8,7 @@ wall-clock deadline. A failure is a typed failure; it is never turned into an em
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -22,6 +23,7 @@ from app.schemas.dashboard import DashboardGlobalFilters
 from app.services.agent.data.tools import DataReadTools
 from app.services.agent.query.executor import CRMQueryExecutionError
 from app.services.agent.tools.base import AgentToolContext
+from app.services.assistant.failure_contract import ORGANIZE_FAILURE_MESSAGE
 from app.services.assistant.loop.contracts import (
     DashboardChartToolResult,
     LookupKnowledgeCall,
@@ -33,6 +35,7 @@ from app.services.assistant.loop.draft_tools import (
     DRAFT_TOOL_NAMES,
     DraftToolError,
     execute_draft_tool,
+    resolve_activity_draft_customer_public_id,
 )
 from app.services.assistant.loop.trace import describe_call, is_empty_result, scope_of
 from app.services.assistant.loop_context import published_knowledge_body
@@ -72,8 +75,9 @@ class LoopToolResult:
     draft_task_public_id: str | None = None
     draft_card_issued: bool = False
     draft_discarded: bool = False
+    draft_retryable: bool | None = None
+    draft_customer_public_id: str | None = None
     tags: TagSet | None = None
-
     def observation(self) -> dict[str, object]:
         payload: dict[str, object] = {
             "tool": self.tool,
@@ -163,11 +167,63 @@ class LoopToolExecutor:
                     draft_discarded=draft_exec.discarded,
                 )
             except TimeoutError:
+                with contextlib.suppress(Exception):
+                    context.db.rollback()
+                if tool == "upsert_activity_draft":
+                    candidate_pid = getattr(call, "customer_public_id", None) or mentioned_customer_public_id
+                    cust_pid = resolve_activity_draft_customer_public_id(
+                        context.db,
+                        team_id=context.team_id,
+                        user_id=int(context.user_id),
+                        permission_codes=context.permission_codes,
+                        conversation_id=conversation_id,
+                        customer_public_id=candidate_pid if isinstance(candidate_pid, str) else None,
+                        draft_id=getattr(call, "draft_id", None),
+                    )
+                    return _failure(
+                        call,
+                        "UPSTREAM_TIMEOUT",
+                        ORGANIZE_FAILURE_MESSAGE,
+                        started,
+                        arguments_summary,
+                        draft_retryable=True,
+                        draft_customer_public_id=cust_pid,
+                    )
                 return _failure(call, "UPSTREAM_TIMEOUT", "草稿处理超时", started, arguments_summary)
             except DraftToolError as exc:
-                return _failure(call, exc.code, exc.message, started, arguments_summary)
+                return _failure(
+                    call,
+                    exc.code,
+                    exc.message,
+                    started,
+                    arguments_summary,
+                    draft_retryable=exc.retryable,
+                    draft_customer_public_id=exc.customer_public_id,
+                )
             except Exception:  # pragma: no cover - defensive boundary
                 logger.exception("draft loop tool failed: tool=%s", tool)
+                with contextlib.suppress(Exception):
+                    context.db.rollback()
+                if tool == "upsert_activity_draft":
+                    candidate_pid = getattr(call, "customer_public_id", None) or mentioned_customer_public_id
+                    cust_pid = resolve_activity_draft_customer_public_id(
+                        context.db,
+                        team_id=context.team_id,
+                        user_id=int(context.user_id),
+                        permission_codes=context.permission_codes,
+                        conversation_id=conversation_id,
+                        customer_public_id=candidate_pid if isinstance(candidate_pid, str) else None,
+                        draft_id=getattr(call, "draft_id", None),
+                    )
+                    return _failure(
+                        call,
+                        "INTERNAL_ERROR",
+                        "跟进整理遇到异常，未写入 CRM，请稍后重试。",
+                        started,
+                        arguments_summary,
+                        draft_retryable=True,
+                        draft_customer_public_id=cust_pid,
+                    )
                 return _failure(call, "INTERNAL_ERROR", _INTERNAL_ERROR_MESSAGE, started, arguments_summary)
         session = _session(context.db)
         call_context = _context_for(context, session, deadline_at)
@@ -591,6 +647,9 @@ def _failure(
     started: float,
     arguments_summary: str,
     permission_codes: frozenset[str] = frozenset(),
+    *,
+    draft_retryable: bool | None = None,
+    draft_customer_public_id: str | None = None,
 ) -> LoopToolResult:
     described = describe_call(call)
     tags = tags_for_call(call, None, permission_codes=permission_codes)
@@ -604,6 +663,8 @@ def _failure(
         source=described.source,
         conditions=described.conditions,
         verify_route=described.verify_route,
+        draft_retryable=draft_retryable,
+        draft_customer_public_id=draft_customer_public_id,
         tags=tags,
     )
 

@@ -59,7 +59,7 @@ P1 投影约定（接入后适用，不作验收声明）：
 | `ConversationMessage.merged_write_card` | 这条回答提名了 `task` 里的写入任务，该任务的第一张卡并入同一条消息；宿主在该等待到来时重读会话，不另推一张卡 |
 | `ReopenConfirmationAction` | 「没有写入」提示条里的「回到确认卡」：宿主发送 `reopen_confirmation`，不是追问，不与「可以改问：」同行 |
 | `AssistantTaskView.edits` | 当前确认卡上被最近一次纠正改动的事实行（键 → 旧值），只读 |
-| `OpenPageAction` | 配置故障 `ErrorBlock.actions` 里的受控页面直达动作（`page="ai_config"`，「前往 AI 配置」）：不落库，由服务端在读会话时按 `ai:manage \| system:config` 实时权限动态投影，渲染在红色故障卡内部，普通销售不可见（CRM-323） |
+| `OpenPageAction` | 受控页面直达动作：配置故障 `ErrorBlock.actions` 使用 `page="ai_config"`（「前往 AI 配置」，不落库，读会话时按 `ai:manage \| system:config` 动态投影，普通销售不可见，CRM-323）；跟进草稿整理失败或超时的 `ErrorBlock` / `NoticeBlock` 内部使用 `page="customer_activities"` + 可选 `customer_public_id`（「前往客户动态 →」，已绑定且有权限时直达客户详情「客户动态」页签，未绑定客户时前往客户列表，CRM-336） |
 
 - 会话：`ConversationView.pending_choice` 里的两选一边界卡（`wait_assignment` 或 `task_boundary`）由宿主渲染，是一次性提问，被用户的下一句取代后只读。`ConversationSummary.pending` 与 `GET /v1/assistant/pending-summary` 是同一份分类，供历史列表、侧边栏与移动端 Tab 徽标、顶栏计数、输入区上方的待处理摘要。
 - 输入区四层自上而下：快捷提问、输入框、上下文指示（从详情页带入的记录）、工具与发送；每段会话是一个独立的组件实例。

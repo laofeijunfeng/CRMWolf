@@ -51,7 +51,7 @@ def confirm_prompt_for(command: dict[str, object]) -> str:
 # A permission change is the one refusal that is known to have written nothing: the check runs before the
 # write. The organized content stays, and the card can be signed again once the owner is back in charge.
 PERMISSION_REFUSED_MESSAGE = "你当前不再负责这家客户，未写入 CRM。已整理的内容仍保留，权限恢复后可再次确认。"
-RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存到客户追踪。"
+RECONCILE_WRITTEN_MESSAGE = "核对完成：已保存到客户动态。"
 RECONCILE_NOT_WRITTEN_MESSAGE = "核对完成：上次未写入，已回到确认卡，可继续确认、修改或取消。"
 RECONCILE_NOOP_MESSAGE = "当前无需核对。"
 ActivityReconcileOutcome = Literal["WRITTEN", "NOT_WRITTEN", "STILL_UNKNOWN", "NOOP"]

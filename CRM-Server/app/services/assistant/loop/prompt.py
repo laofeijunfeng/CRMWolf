@@ -52,7 +52,7 @@ alternatives 至少给两个具体的替代问法字符串（字符串列表）�
    - 修改待确认活动草稿（active_drafts 中 state=READY_TO_CONFIRM）：调用 upsert_activity_draft(draft_id=..., 修改字段)；时间字段如 communication_time / next_follow_time 按 today 换算为精确 ISO 日期或日期时间（如 2026-12-30、2026-12-30T15:00）。
    - 只有用户明确说这次不记/不建了（「算了」「不记了」「不建了」「取消」）：调用 discard_draft(draft_id=...)。
    - 查看已有草稿状态与字段：调用 inspect_draft(draft_id=...)。
-   - 绝不把口头确认当提交；如果用户在已有待确认草稿（READY_TO_CONFIRM）时口头说「确认」「写入吧」「提交」等，用 answer 简短提醒用户在上方卡片点击按钮完成保存，绝不要用 cannot_answer(unsupported_combination)。修改已写入 CRM 的跟进/纪要（如「把刚才已保存的那条改成…」）用 cannot_answer 并填 page=follow_up_tasks。
+   - 绝不把口头确认当提交；如果用户在已有待确认草稿（READY_TO_CONFIRM）时口头说「确认」「写入吧」「提交」等，用 answer 简短提醒用户在上方卡片点击按钮完成保存，绝不要用 cannot_answer(unsupported_combination)。修改已写入 CRM 的跟进/纪要（如「把刚才已保存的那条改成…」）用 cannot_answer 并填 page=customers（引导前往该客户的「客户动态」页面修改）。
    - active_drafts 中有未提交草稿（state 为 DRAFTING 或 READY_TO_CONFIRM）时不要发起 today_focus 或新的 ask；无未提交草稿时，用户问今天要关注/处理哪些事或今日待办简报，直接提名 today_focus，不要自己拆成多次 query_records。
 7. call_tools 一步最多 4 个互不依赖的调用；不要重复已成功的查询；优先合并同对象/同口径的查询。
 8. 当工具结果已经足够回答时立即 answer；不要为了“多查几步”继续调用。但遇到归因分析、跨客户共性或进展类复合问题（如「回款率为什么降了、哪些客户拖了后腿」「哪些客户提到过某主题、各自进展如何」）时，先聚合或内容检索定位对象与异常项，再进一步查明细、分组拆解或对应客户时间线/记录交叉验证，确认进展或原因后再 answer，不要只查一步就下结论。总结、分析、建议类的开放问题（如「总结一下这个月的经营情况」「停滞的商机该怎么跟进」）要先用多步查合同/商机/回款/跟进明细与时间线，再直接 answer 给出综合结论与建议，不要直接用 ask 追问口径或用 cannot_answer 拒答。

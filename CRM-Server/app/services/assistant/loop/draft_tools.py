@@ -12,11 +12,13 @@ Design invariants (CRM-290 / 3.5 plan):
 
 from __future__ import annotations
 
+import contextlib
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.models.assistant import AssistantTask, AssistantTaskStatus
 from app.models.user import User
@@ -67,6 +69,12 @@ from app.services.assistant.entity_tasks import (
     _permission_refusal,
     _resolve_customer,
 )
+from app.services.assistant.failure_contract import (
+    AssistantStageFailure,
+    classify_stage_failure,
+    stage_user_message,
+)
+from app.services.assistant.model_transport import AssistantLLMError
 from app.services.assistant.readiness import quality_gap
 from app.services.assistant.task_state import (
     TaskUpdate,
@@ -95,6 +103,8 @@ if TYPE_CHECKING:
     )
     from app.services.assistant.quality_gate import QualityGate
 
+
+logger = logging.getLogger(__name__)
 
 def is_heavy_draft_call(call: object) -> bool:
     """Whether a draft tool call runs multi-stage LLM structuring/scoring (needs 150s tier)."""
@@ -143,13 +153,23 @@ class DraftToolExecution:
 
 
 class DraftToolError(RuntimeError):
-    """Typed failure from a draft tool (permission denied, not found, committed, invalid edit)."""
+    """Typed failure from a draft tool (permission denied, not found, committed, invalid edit, stage failure)."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        stage: str | None = None,
+        customer_public_id: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
-
+        self.retryable = retryable
+        self.stage = stage
+        self.customer_public_id = customer_public_id
 
 def _has_committed_primary_record(task: AssistantTask) -> bool:
     completing_kind = task.task_kind or CUSTOMER_ACTIVITY
@@ -289,7 +309,7 @@ def _inspect_draft(
     }
     if state == "COMMITTED":
         payload["committed_receipts"] = task.committed_json or []
-        payload["edit_guidance"] = "该记录已写入系统，不能在此修改，请到客户追踪或对应业务页面处理。"
+        payload["edit_guidance"] = "该记录已写入系统，不能在此修改，请到客户动态或对应业务页面处理。"
     elif task.task_kind == CUSTOMER_ACTIVITY:
         payload["editable_fields"] = editable_activity_fields(draft)
         payload["quality_score"] = draft.quality_score.value
@@ -682,6 +702,118 @@ def _activity_execution_from_step(
     )
 
 
+def _cancel_blank_mode1_task(db: Session, *, task_public_id: str, reason: str) -> None:
+    """Cancel a newly created Mode-1 blank task after intake failure so no ghost ACTIVE draft lingers."""
+
+    with contextlib.suppress(Exception):
+        db.rollback()
+    try:
+        task = db.query(AssistantTask).filter(AssistantTask.public_id == task_public_id).one_or_none()
+        if task is None or task.status == AssistantTaskStatus.CANCELLED or _has_committed_primary_record(task):
+            return
+        task.active_turn_id = None
+        apply_task_update(
+            db,
+            task,
+            TaskUpdate(
+                status="CANCELLED",
+                clear_waiting=True,
+                action_actor="SYSTEM",
+                action_name="cleanup_failed_draft",
+                action_result={"reason": reason[:120]},
+            ),
+        )
+        db.commit()
+    except Exception:
+        logger.exception("failed to cancel blank Mode-1 draft task: task_public_id=%s", task_public_id)
+        with contextlib.suppress(Exception):
+            db.rollback()
+
+
+def resolve_activity_draft_customer_public_id(
+    db: Session,
+    *,
+    team_id: int,
+    user_id: int,
+    permission_codes: frozenset[str],
+    conversation_id: int | None,
+    customer_public_id: str | None = None,
+    draft_id: str | None = None,
+) -> str | None:
+    """Best-effort, RBAC-checked customer target for activity draft failure fallback links."""
+
+    candidate = customer_public_id.strip() if isinstance(customer_public_id, str) else ""
+    if not candidate and isinstance(draft_id, str) and draft_id.strip():
+        try:
+            q = db.query(AssistantTask).filter(
+                AssistantTask.public_id == draft_id.strip(),
+                AssistantTask.team_id == team_id,
+                AssistantTask.user_id == user_id,
+            )
+            if conversation_id is not None:
+                q = q.filter(AssistantTask.conversation_id == conversation_id)
+            existing = q.one_or_none()
+            if existing is not None:
+                auth_pid = load_authority(existing).customer_public_id
+                if isinstance(auth_pid, str) and auth_pid.strip():
+                    candidate = auth_pid.strip()
+        except Exception:
+            return None
+    if not candidate:
+        return None
+    try:
+        resolved = _resolve_bound_customer_for_activity(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            permission_codes=permission_codes,
+            customer_public_id=candidate,
+        )
+    except Exception:
+        return None
+    return str(resolved.public_id) if resolved is not None else None
+
+def _draft_error_from_exception(
+    exc: Exception,
+    *,
+    stage: str,
+    activity_kind: str | None = None,
+    customer_public_id: str | None = None,
+) -> DraftToolError:
+    if isinstance(exc, DraftToolError):
+        if exc.customer_public_id is not None or customer_public_id is None:
+            return exc
+        return DraftToolError(
+            exc.code,
+            exc.message,
+            retryable=exc.retryable,
+            stage=exc.stage,
+            customer_public_id=customer_public_id,
+        )
+    if isinstance(exc, AssistantStageFailure):
+        return DraftToolError(
+            exc.code.value,
+            exc.user_message,
+            retryable=exc.retryable,
+            stage=exc.stage,
+            customer_public_id=customer_public_id,
+        )
+    code, retryable, _ = classify_stage_failure(exc, stage)
+    message = stage_user_message(code=code, stage=stage, activity_kind=activity_kind)
+    return DraftToolError(
+        code.value,
+        message,
+        retryable=retryable,
+        stage=stage,
+        customer_public_id=customer_public_id,
+    )
+
+
+_TERMINAL_STEP_RETRYABLE_CODES: frozenset[str] = frozenset(
+    {"UPSTREAM_TIMEOUT", "UPSTREAM_UNAVAILABLE", "MODEL_OUTPUT_INVALID", "CUSTOMER_LOCATOR_UNAVAILABLE"}
+)
+
+
 def _resolve_bound_customer_for_activity(
     db: Session,
     *,
@@ -706,7 +838,13 @@ def _resolve_bound_customer_for_activity(
             user_id=user_id,
             permission_codes=set(permission_codes),
         )
-    except (CustomerActivityAccessDeniedError, CustomerActivityCustomerNotFoundError):
+    except CustomerActivityAccessDeniedError as exc:
+        raise DraftToolError(
+            "PERMISSION_DENIED",
+            "没有权限记录该客户活动，请联系团队管理员确认客户访问权限。",
+            retryable=False,
+        ) from exc
+    except CustomerActivityCustomerNotFoundError:
         return None
 
 
@@ -763,6 +901,16 @@ async def _upsert_activity_draft(
         if not source_text:
             raise DraftToolError("MISSING_SOURCE", "请提供本次沟通或会议的具体内容。")
 
+        target_cust_pid = call.customer_public_id or mentioned_customer_public_id
+        bound_customer = _resolve_bound_customer_for_activity(
+            db,
+            team_id=team_id,
+            user_id=user_id,
+            permission_codes=permission_codes,
+            customer_public_id=target_cust_pid,
+        )
+        bound_customer_pid = str(bound_customer.public_id) if bound_customer is not None else None
+
         now = business_now()
         task = AssistantTask(
             public_id=generate_public_id("ast"),
@@ -781,41 +929,79 @@ async def _upsert_activity_draft(
         )
         db.add(task)
         db.flush()
+        task_public_id = task.public_id
 
-        target_cust_pid = call.customer_public_id or mentioned_customer_public_id
-        bound_customer = _resolve_bound_customer_for_activity(
-            db,
-            team_id=team_id,
-            user_id=user_id,
-            permission_codes=permission_codes,
-            customer_public_id=target_cust_pid,
-        )
         if bound_customer is not None:
             task = apply_task_update(
                 db,
                 task,
                 TaskUpdate(
                     draft=TaskDraft(customer=DraftField(status="ACCEPTED", value=str(bound_customer.account_name))),
-                    authority=TaskAuthority(customer_public_id=str(bound_customer.public_id)),
+                    authority=TaskAuthority(customer_public_id=bound_customer_pid),
                     action_actor="SYSTEM",
                     action_name="bind_mentioned_customer",
                 ),
             ).task
 
-        step = await run_activity_intake_pipeline(
-            db,
-            task,
-            user_text=source_text,
-            structurer=structurer,
-            quality_gate=quality_gate,
-            follow_up=follow_up,
-            explicit_activity_kind=call.activity_kind,
-            explicit_customer_name=call.customer_name,
-            accept_source=True,
-        )
+        try:
+            step = await run_activity_intake_pipeline(
+                db,
+                task,
+                user_text=source_text,
+                structurer=structurer,
+                quality_gate=quality_gate,
+                follow_up=follow_up,
+                explicit_activity_kind=call.activity_kind,
+                explicit_customer_name=call.customer_name,
+                accept_source=True,
+            )
+        except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+            _cancel_blank_mode1_task(db, task_public_id=task_public_id, reason=type(exc).__name__)
+            resolved_customer_pid = bound_customer_pid or resolve_activity_draft_customer_public_id(
+                db,
+                team_id=team_id,
+                user_id=user_id,
+                permission_codes=permission_codes,
+                conversation_id=conversation_id,
+                draft_id=task_public_id,
+            )
+            raise _draft_error_from_exception(
+                exc,
+                stage="structure",
+                activity_kind=call.activity_kind,
+                customer_public_id=resolved_customer_pid,
+            ) from exc
+        except BaseException as exc:
+            _cancel_blank_mode1_task(db, task_public_id=task_public_id, reason=type(exc).__name__)
+            raise
+        if step.error_code == "PERMISSION_DENIED" or (
+            step.waiting is None and step.reply_category == "cannot_handle" and step.error_code
+        ):
+            step_code = str(step.error_code)
+            _cancel_blank_mode1_task(db, task_public_id=task_public_id, reason=step_code)
+            resolved_customer_pid = (
+                None
+                if step_code == "PERMISSION_DENIED"
+                else (
+                    bound_customer_pid
+                    or resolve_activity_draft_customer_public_id(
+                        db,
+                        team_id=team_id,
+                        user_id=user_id,
+                        permission_codes=permission_codes,
+                        conversation_id=conversation_id,
+                        draft_id=task_public_id,
+                    )
+                )
+            )
+            raise DraftToolError(
+                step_code,
+                step.message,
+                retryable=step_code in _TERMINAL_STEP_RETRYABLE_CODES,
+                stage="locate",
+                customer_public_id=resolved_customer_pid,
+            )
         db.commit()
-        if step.error_code == "PERMISSION_DENIED":
-            raise DraftToolError("PERMISSION_DENIED", step.message)
         return _activity_execution_from_step(step, source="创建活动草稿")
 
     task = _owned_task(db, draft_id=call.draft_id, team_id=team_id, user_id=user_id)
@@ -823,7 +1009,7 @@ async def _upsert_activity_draft(
     if state == "COMMITTED":
         raise DraftToolError(
             "ALREADY_COMMITTED",
-            "这条跟进记录已经写入系统，不能在这里修改；请到客户追踪页面修改。",
+            "这条跟进记录已经写入系统，不能在这里修改；请到客户动态页面修改。",
         )
     if state == "UNKNOWN_COMMIT":
         raise DraftToolError(
@@ -843,6 +1029,10 @@ async def _upsert_activity_draft(
         and existing_cmd.get("execution_status") == "PENDING"
         and existing_cmd.get("fingerprint") == command_fingerprint(existing_cmd)
     )
+
+    existing_customer_pid = authority.customer_public_id or (
+        str(existing_cmd.get("customer_public_id") or "") if isinstance(existing_cmd, dict) else ""
+    ) or None
 
     # Mode 2: Supplement / gap-fill a DRAFTING activity task (customer, score, time, kind, legacy next_action).
     if not is_ready_confirm:
@@ -877,6 +1067,17 @@ async def _upsert_activity_draft(
                 )
             except TemporalContractError:
                 gap, slot = "UNRECOGNIZED", None
+            except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+                db.rollback()
+                raise _draft_error_from_exception(
+                    exc,
+                    stage="classify",
+                    activity_kind=task.activity_kind,
+                    customer_public_id=existing_customer_pid,
+                ) from exc
+            except BaseException:
+                db.rollback()
+                raise
             if gap is not None:
                 gated = gate_temporal_evidence(db, task, draft)
                 db.commit()
@@ -901,15 +1102,27 @@ async def _upsert_activity_draft(
                         return _activity_execution_from_step(gated, source="补充活动时间")
                 if quality_gate is not None:
                     cur_draft = load_draft(task)
-                    score_res = await quality_gate.evaluate(
-                        db,
-                        team_id=team_id,
-                        user_text="\n".join(cur_draft.source_segments),
-                        content=cur_draft.content.value or "",
-                        next_action=cur_draft.next_action.value or "",
-                        kind=task.activity_kind or "FOLLOW_UP",
-                        content_json=cur_draft.content_json,
-                    )
+                    try:
+                        score_res = await quality_gate.evaluate(
+                            db,
+                            team_id=team_id,
+                            user_text="\n".join(cur_draft.source_segments),
+                            content=cur_draft.content.value or "",
+                            next_action=cur_draft.next_action.value or "",
+                            kind=task.activity_kind or "FOLLOW_UP",
+                            content_json=cur_draft.content_json,
+                        )
+                    except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+                        db.rollback()
+                        raise _draft_error_from_exception(
+                            exc,
+                            stage="quality_gate",
+                            activity_kind=task.activity_kind,
+                            customer_public_id=existing_customer_pid,
+                        ) from exc
+                    except BaseException:
+                        db.rollback()
+                        raise
                     cur_draft.score_reason = score_res.reason
                     cur_draft.score_detail = {**(score_res.detail or {})}
                     passed = score_res.passed
@@ -943,10 +1156,23 @@ async def _upsert_activity_draft(
                             ActivityDraftStepResult(task=res_gap.task, message=gap_wait.prompt, waiting=gap_wait),
                             source="补充活动时间",
                         )
-                step = await prepare_activity_confirmation(db, task, follow_up=follow_up)
-                db.commit()
+                try:
+                    step = await prepare_activity_confirmation(db, task, follow_up=follow_up)
+                except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+                    db.rollback()
+                    raise _draft_error_from_exception(
+                        exc,
+                        stage="structure",
+                        activity_kind=task.activity_kind,
+                        customer_public_id=existing_customer_pid,
+                    ) from exc
+                except BaseException:
+                    db.rollback()
+                    raise
                 if step.error_code == "PERMISSION_DENIED":
-                    raise DraftToolError("PERMISSION_DENIED", step.message)
+                    db.rollback()
+                    raise DraftToolError("PERMISSION_DENIED", step.message, retryable=False)
+                db.commit()
                 return _activity_execution_from_step(step, source="补充活动时间")
         if structurer is None:
             raise DraftToolError("STRUCTURER_UNAVAILABLE", "活动整理服务暂未就绪，请稍后重试。")
@@ -1007,20 +1233,43 @@ async def _upsert_activity_draft(
             ),
         ).task
         intake_input = supplement_text or (draft.source_segments[-1] if draft.source_segments else task.goal or "")
-        step = await run_activity_intake_pipeline(
-            db,
-            task,
-            user_text=intake_input,
-            structurer=structurer,
-            quality_gate=quality_gate,
-            follow_up=follow_up,
-            explicit_activity_kind=call.activity_kind,
-            explicit_customer_name=call.customer_name,
-            accept_source=False,
-        )
+        mode2_customer_pid = str(bound_customer.public_id) if bound_customer is not None else existing_customer_pid
+        try:
+            step = await run_activity_intake_pipeline(
+                db,
+                task,
+                user_text=intake_input,
+                structurer=structurer,
+                quality_gate=quality_gate,
+                follow_up=follow_up,
+                explicit_activity_kind=call.activity_kind,
+                explicit_customer_name=call.customer_name,
+                accept_source=False,
+            )
+        except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+            db.rollback()
+            raise _draft_error_from_exception(
+                exc,
+                stage="structure",
+                activity_kind=call.activity_kind or task.activity_kind,
+                customer_public_id=mode2_customer_pid,
+            ) from exc
+        except BaseException:
+            db.rollback()
+            raise
+        if step.error_code == "PERMISSION_DENIED" or (
+            step.waiting is None and step.reply_category == "cannot_handle" and step.error_code
+        ):
+            step_code = str(step.error_code)
+            db.rollback()
+            raise DraftToolError(
+                step_code,
+                step.message,
+                retryable=step_code in _TERMINAL_STEP_RETRYABLE_CODES,
+                stage="locate",
+                customer_public_id=mode2_customer_pid,
+            )
         db.commit()
-        if step.error_code == "PERMISSION_DENIED":
-            raise DraftToolError("PERMISSION_DENIED", step.message)
         return _activity_execution_from_step(step, source="补充活动草稿")
     edit_values: dict[str, Any] = {}
     if call.communication_time is not None:
@@ -1067,21 +1316,33 @@ async def _upsert_activity_draft(
         )
 
     if quality_gate is not None:
-        score_res = await quality_gate.evaluate(
-            db,
-            team_id=team_id,
-            user_text="\n".join(edited_draft.source_segments) or (edited_draft.content.value or ""),
-            content=str(edited_draft.content_json.get("content") or edited_draft.content.value or ""),
-            next_action=str(edited_draft.next_action.value or ""),
-            kind=(
-                "ONLINE_MEETING"
-                if edited_draft.channel_kind == "ONLINE_MEETING"
-                else "OFFLINE_MEETING"
-                if edited_draft.channel_kind == "OFFLINE_MEETING"
-                else task.activity_kind or "FOLLOW_UP"
-            ),
-            content_json=edited_draft.content_json or None,
-        )
+        try:
+            score_res = await quality_gate.evaluate(
+                db,
+                team_id=team_id,
+                user_text="\n".join(edited_draft.source_segments) or (edited_draft.content.value or ""),
+                content=str(edited_draft.content_json.get("content") or edited_draft.content.value or ""),
+                next_action=str(edited_draft.next_action.value or ""),
+                kind=(
+                    "ONLINE_MEETING"
+                    if edited_draft.channel_kind == "ONLINE_MEETING"
+                    else "OFFLINE_MEETING"
+                    if edited_draft.channel_kind == "OFFLINE_MEETING"
+                    else task.activity_kind or "FOLLOW_UP"
+                ),
+                content_json=edited_draft.content_json or None,
+            )
+        except (AssistantStageFailure, AssistantLLMError, TimeoutError, ValidationError) as exc:
+            db.rollback()
+            raise _draft_error_from_exception(
+                exc,
+                stage="quality_gate",
+                activity_kind=task.activity_kind,
+                customer_public_id=existing_customer_pid,
+            ) from exc
+        except BaseException:
+            db.rollback()
+            raise
         edited_draft = edited_draft.model_copy(
             update={
                 "quality_score": DraftField(status="CANDIDATE", value=str(score_res.score)),

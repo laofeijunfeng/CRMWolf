@@ -41,6 +41,7 @@ import type {
 } from '@/schemas/assistant-contracts'
 import type { MetricRequestView } from '@/schemas/assistantMetricRequest'
 import { assistantEntityDetailRoute, assistantPageRoute } from '@/components/agent/agentEntityNavigation'
+import { customerDetailRoute, isCustomerPublicId } from '@/utils/customerRoutes'
 import { handOffAssistantTurn, reclaimAssistantTurn, type BackgroundTurn } from '@/components/sales-assistant/assistantBackgroundTurn'
 import { assistantApiErrorDetail } from '@/components/sales-assistant/assistantApiError'
 import { assistantCommandReplyLabel } from '@/components/sales-assistant/replyLabel'
@@ -3063,17 +3064,14 @@ const reanswerActions = (entry: ChatEntry): AgentUIAction[] => (
   entry.ui?.suggested_actions.filter((action) => action.type === 'reanswer') ?? []
 )
 
-const CONFIG_FAILURE_CODES = new Set(['CONFIGURATION_ERROR', 'AUTHENTICATION_ERROR', 'REQUEST_PROTOCOL_ERROR'])
 const hasReanswerMenu = (entry: ChatEntry): boolean => reanswerActions(entry).length > 0
-const isConfigFailureEntry = (entry: ChatEntry): boolean => (
+const isTracedLoopErrorEntry = (entry: ChatEntry): boolean => (
   entry.ui?.metadata.route === 'QUERY'
   && entryBlocks(entry).some((block) => block.type === 'process')
-  && entryBlocks(entry).some(
-    (block) => block.type === 'error' && CONFIG_FAILURE_CODES.has(block.code)
-  )
+  && entryBlocks(entry).some((block) => block.type === 'error')
 )
 const hasMessageActions = (entry: ChatEntry): boolean => (
-  hasReanswerMenu(entry) || (isConfigFailureEntry(entry) && replyEntryId(entry) !== null)
+  hasReanswerMenu(entry) || (isTracedLoopErrorEntry(entry) && replyEntryId(entry) !== null)
 )
 // 「这一轮的记录」：整段会话只有一个抽屉，记下打开的是哪条回答。
 const traceTarget = shallowRef<{ entryId: string; conversationId: string } | null>(null)
@@ -3130,7 +3128,16 @@ const onAssistantAction = (entry: ChatEntry, actionId: string): void => {
     return
   }
   if (action?.type === 'open_page') {
-    if (action.page === 'ai_config') void router?.push('/settings/ai')
+    if (action.page === 'ai_config') {
+      void router?.push('/settings/ai')
+    } else if (action.page === 'customer_activities') {
+      const customerId = action.customer_public_id
+      if (customerId != null && isCustomerPublicId(customerId)) {
+        void router?.push(customerDetailRoute(customerId, { tab: 'followup' }))
+      } else {
+        void router?.push('/customers')
+      }
+    }
     return
   }
   void retryRootFailure(entry, actionId)

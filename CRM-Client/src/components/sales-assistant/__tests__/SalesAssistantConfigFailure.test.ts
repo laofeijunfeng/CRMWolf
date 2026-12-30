@@ -224,4 +224,179 @@ describe('SalesAssistantChat config failure split and trace labels (CRM-323)', (
     expect(modelLines[1]).not.toContain('AUTHENTICATION_ERROR')
     wrapper.unmount()
   })
+
+  it('renders inline 前往客户动态 on validation error and timeout warning notice, and navigates to customer followup tab or /customers', async () => {
+    const customerId = 'cus_1234567890abcdef1234567890abcdef'
+    const validationError: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 4,
+      turn_id: 'acm_val:reply',
+      role: 'assistant',
+      state: 'failed',
+      blocks: [
+        {
+          id: 'b_process_1',
+          type: 'process',
+          title: '查了什么',
+          summary: '查了 2 步 · 耗时 9.4 秒',
+          items: [
+            { key: 'loop_1', title: '更新活动草稿', status: 'FAILED', elapsed_ms: 5100 },
+            { key: 'loop_2', title: '整理回答', status: 'COMPLETED', elapsed_ms: 0 },
+          ],
+        },
+        {
+          id: 'b_error_1',
+          type: 'error',
+          code: 'MODEL_OUTPUT_INVALID',
+          title: '跟进草稿未生成成功（未写入系统）',
+          message: '整理这次沟通内容时，模型返回的内容未通过格式校验，本次没有写入系统。原始沟通内容已保留，你可以重新发送一次，或直接前往该客户的「客户动态」手动记录。',
+          retryable: true,
+          actions: [
+            {
+              type: 'open_page',
+              action_id: `open_page:customer_activities:${customerId}`,
+              label: '前往客户动态',
+              page: 'customer_activities',
+              customer_public_id: customerId,
+            },
+          ],
+        },
+      ],
+      suggested_actions: [
+        { type: 'reanswer', action_id: 'reanswer:acm_val:again', label: '再答一次', mode: 'again' },
+      ],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '跟进草稿未生成成功（未写入系统）' },
+    }
+    openConversation.mockResolvedValue(conversationView(validationError, 'acm_val'))
+    const wrapper = mount(SalesAssistantChat)
+    await flushPromises()
+
+    expect(wrapper.find('[data-agent-ui-process-header-tone="warning"]').exists()).toBe(true)
+    const errorJump = wrapper.get('[data-agent-error-action="open_page"]')
+    expect(errorJump.text()).toContain('前往客户动态')
+    await errorJump.trigger('click')
+    expect(routerPush).toHaveBeenCalledWith({ path: '/customers', query: { customerId, tab: 'followup' } })
+    wrapper.unmount()
+
+    routerPush.mockClear()
+    const unboundTimeoutNotice: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 5,
+      turn_id: 'acm_to:reply',
+      role: 'assistant',
+      state: 'final',
+      blocks: [
+        {
+          id: 'b_notice_1',
+          type: 'notice',
+          tone: 'warning',
+          title: '跟进整理超时（未写入系统）',
+          text: '整理跟进耗时过长已中止，本次没有写入系统，原始内容已保留。你可以稍后点「重新回答」再试一次，或前往「客户动态」手动记录。',
+          actions: [
+            {
+              type: 'open_page',
+              action_id: 'open_page:customer_activities',
+              label: '前往客户动态',
+              page: 'customer_activities',
+              customer_public_id: null,
+            },
+          ],
+        },
+      ],
+      suggested_actions: [
+        { type: 'reanswer', action_id: 'reanswer:acm_to:again', label: '再答一次', mode: 'again' },
+      ],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '跟进整理超时（未写入系统）' },
+    }
+    openConversation.mockResolvedValue(conversationView(unboundTimeoutNotice, 'acm_to'))
+    const noticeWrapper = mount(SalesAssistantChat)
+    await flushPromises()
+
+    const noticeJump = noticeWrapper.get('[data-agent-notice-action="open_page"]')
+    expect(noticeJump.text()).toContain('前往客户动态')
+    await noticeJump.trigger('click')
+    expect(routerPush).toHaveBeenCalledWith('/customers')
+    noticeWrapper.unmount()
+  })
+
+  it('shows trace button without reanswer on traced QUERY PERMISSION_DENIED draft error and renders Chinese draft tool labels', async () => {
+    const permError: AgentUIEnvelope = {
+      schema_version: 'crm.agent.ui.v1',
+      message_id: 6,
+      turn_id: 'acm_perm:reply',
+      role: 'assistant',
+      state: 'failed',
+      blocks: [
+        {
+          id: 'b_process_1',
+          type: 'process',
+          title: '查了什么',
+          items: [
+            { key: 'loop_1', title: '更新活动草稿', status: 'FAILED', elapsed_ms: 120 },
+            { key: 'loop_2', title: '整理回答', status: 'COMPLETED', elapsed_ms: 0 },
+          ],
+        },
+        {
+          id: 'b_error_1',
+          type: 'error',
+          code: 'PERMISSION_DENIED',
+          title: '缺少客户活动记录权限（未写入系统）',
+          message: '没有权限记录该客户活动，请联系团队管理员确认客户访问权限。',
+          retryable: false,
+          actions: [],
+        },
+      ],
+      suggested_actions: [],
+      metadata: { display: 'MESSAGE', route: 'QUERY', accessibility_label: '缺少客户活动记录权限（未写入系统）' },
+    }
+    openConversation.mockResolvedValue(conversationView(permError, 'acm_perm'))
+    const wrapper = mount(SalesAssistantChat)
+    await flushPromises()
+
+    const actionBar = wrapper.get('[data-assistant-reanswer]')
+    expect(actionBar.find('[data-assistant-open-trace]').exists()).toBe(true)
+    expect(actionBar.text()).not.toContain('重新回答')
+    wrapper.unmount()
+
+    const traceSteps: LoopTraceStep[] = [
+      {
+        step: 1,
+        title: '更新活动草稿',
+        status: 'FAILED',
+        description: '草稿整理未通过校验，已停止本次整理，未写入系统。',
+        elapsed_ms: 5100,
+        model_ms: 3200,
+        tool_ms: 5100,
+        rejected: false,
+        rejection_code: null,
+        calls: [
+          {
+            tool: 'upsert_activity_draft',
+            call_index: 0,
+            attempt: 1,
+            arguments_summary: '',
+            source: '整理跟进草稿',
+            conditions: [],
+            verify_route: null,
+            status: 'FAILED',
+            elapsed_ms: 5100,
+            hits: null,
+            empty: false,
+            clipped: false,
+            scope_clipped: false,
+            scope_clip_reason: null,
+            error_code: 'MODEL_OUTPUT_INVALID',
+            error_message: '整理结果未通过校验，未写入 CRM。',
+          },
+        ],
+        model_calls: [],
+      },
+    ]
+    const traceWrapper = mount(AssistantTraceStepList, { props: { steps: traceSteps } })
+    expect(traceWrapper.text()).toContain('更新跟进草稿')
+    expect(traceWrapper.text()).toContain('整理跟进草稿')
+    expect(traceWrapper.text()).toContain('失败：整理结果未通过校验，未写入 CRM。')
+    expect(traceWrapper.text()).not.toContain('upsert_activity_draft')
+    traceWrapper.unmount()
+  })
 })

@@ -145,11 +145,11 @@ class FocusTaskAction(AgentUIActionBase):
 
 
 class OpenPageAction(AgentUIActionBase):
-    """Navigate to an approved in-app page (e.g. AI config for authorized admins)."""
+    """Navigate to an approved in-app page (e.g. AI config for authorized admins, customer activities)."""
 
     type: Literal["open_page"]
-    page: Literal["ai_config"]
-
+    page: Literal["ai_config", "customer_activities"]
+    customer_public_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 AgentUIAction: TypeAlias = Annotated[
     OpenEntityAction

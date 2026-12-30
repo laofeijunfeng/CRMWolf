@@ -10,6 +10,7 @@ the one time question the owner may be asked.
 from __future__ import annotations
 
 import calendar
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -21,7 +22,7 @@ from app.services.assistant.contracts import DraftField, TaskDraft
 from app.services.assistant.llm_contracts import ModelDraftAction, TimeRole  # noqa: TC001 -- pydantic annotations
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Sequence
 
 StoredTimeKind = Literal[
     "EXPLICIT_DATE",
@@ -49,6 +50,37 @@ _SEGMENT_MAP: dict[str, MonthSegmentName] = {"EARLY": "EARLY", "MID": "MIDDLE", 
 _FUZZY_TIME_LABEL = "（模糊时间，未确定具体日期）"
 _FULL_MONTH_LABEL = "（整月，未确定具体日期）"
 
+logger = logging.getLogger(__name__)
+
+_QUOTE_CHARS = frozenset("“”‘’「」『』《》\"'")
+_ZERO_WIDTH_CHARS = frozenset("\u200b\u200c\u200d\ufeff")
+_PUNCT_CANONICAL: dict[str, str] = {
+    "，": ",",
+    "、": ",",
+    "。": ".",
+    "：": ":",
+    "；": ";",
+    "？": "?",
+    "！": "!",
+    "（": "(",
+    "【": "(",
+    "〔": "(",
+    "）": ")",
+    "】": ")",
+    "〕": ")",
+    "—": "-",
+    "–": "-",
+    "－": "-",
+    "‐": "-",
+    "‑": "-",
+    "‒": "-",
+    "―": "-",
+    "～": "~",
+    "·": ".",
+    "•": ".",
+    "・": ".",
+}
+_MIN_TOLERANT_ALNUM = 2
 
 class TemporalContractError(ValueError):
     """Model evidence contradicted the source text or the closed vocabulary."""
@@ -62,35 +94,189 @@ class ActionContractError(TemporalContractError):
     """An action the model read, or its quote, is not in the source."""
 
 
-def bind_action_quotes(text: str, actions: list[ModelDraftAction]) -> list[ModelDraftAction]:
-    """Resolve and validate the verbatim quote offsets of the model's actions against the source."""
+def _normalize_for_quote_match(text: str, *, drop_quotes: bool = False) -> tuple[str, list[int]]:
+    """Canonicalize punctuation, quotes, fullwidth ASCII, and whitespace with an index map back to ``text``."""
 
-    taken: list[tuple[int, int]] = []
-    bound: list[ModelDraftAction] = []
-    for action in actions:
-        if (
-            action.quote_start is not None
-            and action.quote_end is not None
-            and text[action.quote_start : action.quote_end] == action.evidence_quote
-        ):
-            span = (action.quote_start, action.quote_end)
-        else:
-            # The first occurrence that is not already another action's quote.
-            span = next(_free_occurrences(text, action.evidence_quote, taken), None)
-        if span is None:
-            raise ActionContractError("action quote is not in the source")
-        taken.append(span)
-        bound.append(action.model_copy(update={"quote_start": span[0], "quote_end": span[1]}))
-    return bound
+    norm_chars: list[str] = []
+    orig_indices: list[int] = []
+    for idx, ch in enumerate(text):
+        if ch.isspace() or ch in _ZERO_WIDTH_CHARS:
+            continue
+        if ch in _QUOTE_CHARS:
+            if drop_quotes:
+                continue
+            norm_chars.append('"')
+            orig_indices.append(idx)
+            continue
+        code = ord(ch)
+        if 0xFF01 <= code <= 0xFF5E:
+            ch = chr(code - 0xFEE0)
+        ch = _PUNCT_CANONICAL.get(ch, ch)
+        for lowered in ch.lower():
+            norm_chars.append(lowered)
+            orig_indices.append(idx)
+    return "".join(norm_chars), orig_indices
 
 
-def _free_occurrences(text: str, quote: str, taken: list[tuple[int, int]]) -> Iterator[tuple[int, int]]:
+def _segment_index_for(
+    span: tuple[int, int],
+    segments: Sequence[tuple[int, int]] | None,
+    within: int | None = None,
+) -> int | None:
+    if segments is None:
+        return 0
+    start, end = span
+    indexes = (within,) if within is not None else range(len(segments))
+    for index in indexes:
+        seg_start, seg_end = segments[index]
+        if seg_start <= start and end <= seg_end:
+            return index
+    return None
+
+
+def _overlaps_taken(span: tuple[int, int], taken: Sequence[tuple[int, int]]) -> bool:
+    start, end = span
+    return any(start < right and left < end for left, right in taken)
+
+
+def _pick_exact_span(
+    text: str,
+    quote: str,
+    *,
+    taken: Sequence[tuple[int, int]],
+    segments: Sequence[tuple[int, int]] | None,
+    within: int | None,
+    allow_shared: bool,
+) -> tuple[int, int, int] | None:
+    if not quote:
+        return None
+    shared: tuple[int, int, int] | None = None
     start = text.find(quote)
     while start != -1:
         end = start + len(quote)
-        if not any(start < right and left < end for left, right in taken):
-            yield start, end
+        seg_index = _segment_index_for((start, end), segments, within=within)
+        if seg_index is not None:
+            if not _overlaps_taken((start, end), taken):
+                return seg_index, start, end
+            if allow_shared and shared is None:
+                shared = (seg_index, start, end)
         start = text.find(quote, start + 1)
+    return shared
+
+
+def locate_quote_tolerant(
+    text: str,
+    quote: str,
+    *,
+    taken: Sequence[tuple[int, int]] = (),
+    segments: Sequence[tuple[int, int]] | None = None,
+    within: int | None = None,
+    allow_shared: bool = False,
+) -> tuple[int, int, int, bool] | None:
+    """Locate ``quote`` in ``text`` as ``(segment_index, orig_start, orig_end, normalized)``.
+
+    Tries exact substring search first; if unmatched, normalizes full/halfwidth punctuation,
+    quotes, and whitespace and maps back to an exact verbatim slice inside one segment.
+    """
+
+    if not text or not quote or not quote.strip():
+        return None
+    for candidate in (quote, quote.strip()):
+        exact = _pick_exact_span(
+            text,
+            candidate,
+            taken=taken,
+            segments=segments,
+            within=within,
+            allow_shared=allow_shared,
+        )
+        if exact is not None:
+            return exact[0], exact[1], exact[2], False
+
+    for drop_quotes in (False, True):
+        norm_quote, _ = _normalize_for_quote_match(quote, drop_quotes=drop_quotes)
+        alnum_count = sum(1 for ch in norm_quote if ch.isalnum())
+        if alnum_count < _MIN_TOLERANT_ALNUM:
+            continue
+        norm_text, orig_indices = _normalize_for_quote_match(text, drop_quotes=drop_quotes)
+        if not norm_text:
+            continue
+        shared: tuple[int, int, int] | None = None
+        pos = norm_text.find(norm_quote)
+        q_len = len(norm_quote)
+        while pos != -1:
+            orig_start = orig_indices[pos]
+            orig_end = orig_indices[pos + q_len - 1] + 1
+            seg_index = _segment_index_for((orig_start, orig_end), segments, within=within)
+            if seg_index is not None:
+                if not _overlaps_taken((orig_start, orig_end), taken):
+                    return seg_index, orig_start, orig_end, True
+                if allow_shared and shared is None:
+                    shared = (seg_index, orig_start, orig_end)
+            pos = norm_text.find(norm_quote, pos + 1)
+        if shared is not None:
+            return shared[0], shared[1], shared[2], True
+    return None
+
+
+def bind_action_quotes(text: str, actions: list[ModelDraftAction]) -> list[ModelDraftAction]:
+    """Resolve action quotes against ``text`` with punctuation/whitespace tolerance and Scheme A degradation.
+
+    Exact quotes keep their verbatim span. Quotes with minor punctuation/quote/whitespace drift are aligned
+    back to the exact verbatim slice of ``text``. Paraphrased quotes that still cannot be located are dropped
+    individually so they never abort the whole draft or create ungrounded follow-up tasks.
+    """
+
+    taken: list[tuple[int, int]] = []
+    bound: list[ModelDraftAction] = []
+    normalized_hits = 0
+    dropped_count = 0
+    for action in actions:
+        span: tuple[int, int] | None = None
+        matched_text = action.evidence_quote
+        if (
+            action.quote_start is not None
+            and action.quote_end is not None
+            and 0 <= action.quote_start < action.quote_end <= len(text)
+            and text[action.quote_start : action.quote_end] == action.evidence_quote
+            and not _overlaps_taken((action.quote_start, action.quote_end), taken)
+        ):
+            span = (action.quote_start, action.quote_end)
+        else:
+            located = locate_quote_tolerant(text, action.evidence_quote, taken=taken)
+            if located is not None:
+                _, orig_start, orig_end, used_normalized = located
+                span = (orig_start, orig_end)
+                matched_text = text[orig_start:orig_end]
+                if used_normalized:
+                    normalized_hits += 1
+        if span is None:
+            dropped_count += 1
+            continue
+        taken.append(span)
+        bound.append(
+            action.model_copy(
+                update={
+                    "evidence_quote": matched_text,
+                    "quote_start": span[0],
+                    "quote_end": span[1],
+                }
+            )
+        )
+    if normalized_hits:
+        logger.info(
+            "assistant action quotes normalized: matched=%d total=%d",
+            normalized_hits,
+            len(actions),
+        )
+    if dropped_count:
+        logger.warning(
+            "assistant action quotes dropped (Scheme A): dropped=%d kept=%d total=%d",
+            dropped_count,
+            len(bound),
+            len(actions),
+        )
+    return bound
 
 
 class StoredMention(BaseModel):

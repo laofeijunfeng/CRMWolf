@@ -97,7 +97,8 @@ export const FocusTaskActionSchema = z.object({ ...ActionBaseShape, type: z.lite
 export const OpenPageActionSchema = z.object({
   ...ActionBaseShape,
   type: z.literal('open_page'),
-  page: z.literal('ai_config')
+  page: z.enum(['ai_config', 'customer_activities']),
+  customer_public_id: z.string().min(1).max(64).nullable().optional(),
 }).strict()
 
 export const AgentUIActionSchema = z.discriminatedUnion('type', [

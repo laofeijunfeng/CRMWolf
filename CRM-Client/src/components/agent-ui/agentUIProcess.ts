@@ -59,12 +59,17 @@ export const processCallResult = (call: ProcessItemCall): string => (
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   query_records: '查询明细',
   aggregate: '统计',
+  query_chart: '生成图表',
   get_timeline: '时间线',
   search_content: '搜索内容',
   get_rules: '口径规则',
   suggest_thresholds: '确认门槛',
   lookup_knowledge: '团队知识',
   today_focus: '今日关注',
+  upsert_activity_draft: '更新跟进草稿',
+  upsert_entity_draft: '准备资料草稿',
+  discard_draft: '取消草稿',
+  inspect_draft: '查看草稿',
 }
 
 export const processToolLabel = (tool: string): string => TOOL_LABELS[tool] ?? tool

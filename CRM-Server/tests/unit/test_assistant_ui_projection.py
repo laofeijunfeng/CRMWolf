@@ -434,7 +434,7 @@ def test_written_activity_is_a_result_block() -> None:
     assert result.type == "action_result"
     assert result.status == "SUCCESS"
     assert result.title == "已保存"
-    assert result.message == "写到了客户追踪，这家客户的跟进记录，可以点开核对。"
+    assert result.message == "写到了客户动态，这家客户的跟进记录，可以点开核对。"
     assert result.message != result.title
 
 
@@ -453,7 +453,7 @@ def test_written_activity_lists_accepted_snapshot_facts_once() -> None:
     assert result.type == "action_result"
     assert result.title == "已保存：上海期货信息技术有限公司 · 微信跟进"
     assert result.message == (
-        "下一步：11 月 15 日跟进付款\n写到了客户追踪，上海期货信息技术有限公司的跟进记录，可以点开核对。"
+        "下一步：11 月 15 日跟进付款\n写到了客户动态，上海期货信息技术有限公司的跟进记录，可以点开核对。"
     )
     assert "活动已写入" not in result.message
     assert "不该出现的候选正文" not in result.message
@@ -2172,7 +2172,7 @@ def test_activity_written_replays_candidate_customer_name_when_activity_already_
     assert envelope is not None
     result = next(block for block in envelope.blocks if block.type == "action_result")
     assert result.title == "已保存：示例保险股份有限公司 · 线上会议"
-    assert result.message == "写到了客户追踪，示例保险股份有限公司的会议纪要，可以点开核对。"
+    assert result.message == "写到了客户动态，示例保险股份有限公司的会议纪要，可以点开核对。"
     assert result.entity_ref is not None
     assert result.entity_ref.display_name == "示例保险股份有限公司"
     assert result.subject is not None
@@ -2219,7 +2219,7 @@ def test_uncommitted_candidate_customer_is_not_treated_as_committed() -> None:
     result = next(block for block in envelope.blocks if block.type == "action_result")
     # An unaccepted customer never names the record; the kind alone is known.
     assert result.title == "已保存 · 线上会议"
-    assert result.message == "写到了客户追踪，这家客户的会议纪要，可以点开核对。"
+    assert result.message == "写到了客户动态，这家客户的会议纪要，可以点开核对。"
     assert result.entity_ref is None
 
 

@@ -51,4 +51,21 @@ describe('AgentUIProcessBlock 手动展开/收起在本轮内优先', () => {
     await wrapper.setProps({ block: running, running: true })
     expect(trigger.attributes('aria-expanded')).toBe('true')
   })
+
+  it('前一步失败但最后一步整理回答完成时，折叠头图标显示 warning 告警态而非绿色对勾', () => {
+    const failedThenCompleted: ProcessBlock = {
+      id: 'trace-process',
+      type: 'process',
+      title: '查了什么',
+      summary: '查了 2 步 · 耗时 9.4 秒',
+      items: [
+        { key: 'loop_1', title: '更新活动草稿', status: 'FAILED', elapsed_ms: 5100 },
+        { key: 'loop_2', title: '整理回答', status: 'COMPLETED', elapsed_ms: 0 },
+      ],
+    }
+    const wrapper = mount(AgentUIProcessBlock, { props: { block: failedThenCompleted, running: false } })
+    const headerIcon = wrapper.get('[data-agent-ui-process-header-tone="warning"]')
+    expect(headerIcon.classes()).toContain('text-tone-warning')
+    wrapper.unmount()
+  })
 })

@@ -594,7 +594,9 @@ class ConversationService:
         attachments = _message_attachments(row)
         explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
         records = _message_records(row)
-        if row.user_text or attachments or explicit_action is not None or records:
+        if row.command_json.get("operation") != "reanswer" and (
+            row.user_text or attachments or explicit_action is not None or records
+        ):
             result.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -883,7 +885,9 @@ class ConversationService:
         attachments = _message_attachments(row)
         explicit_action = _stored_explicit_action(row.command_json.get("explicit_action"))
         records = _message_records(row)
-        if row.user_text or attachments or explicit_action is not None or records:
+        if row.command_json.get("operation") != "reanswer" and (
+            row.user_text or attachments or explicit_action is not None or records
+        ):
             messages.append(
                 ConversationMessage(
                     id=f"{row.public_id}:user",
@@ -1175,7 +1179,21 @@ class ConversationService:
         )
         if not execute:
             return self._reply(db, conversation, entry)
-        entry.command_json = {**entry.command_json, "reanswer_source": source.public_id}
+        is_draft_retry = loop_actions.get("draft_failure_retryable") is True
+        inherited_action = (
+            (source.command_json.get("explicit_action") or source.command_json.get("reanswer_explicit_action"))
+            if is_draft_retry
+            else None
+        )
+        entry.command_json = {
+            **entry.command_json,
+            "reanswer_source": source.public_id,
+            **(
+                {"reanswer_explicit_action": inherited_action}
+                if isinstance(inherited_action, str) and inherited_action
+                else {}
+            ),
+        }
         _inherit_question(entry, source)
         crud.save(db, conversation, entry, lease_version=lease_version)
         return await self._process_loop_entry(
@@ -1186,7 +1204,8 @@ class ConversationService:
             authorization=authorization,
             on_step=None,
             text=_effective_text(source),
-            allow_write=False,
+            allow_write=is_draft_retry,
+            explicit_action=inherited_action if isinstance(inherited_action, str) and inherited_action else None,
             mode=request.mode,
         )
 

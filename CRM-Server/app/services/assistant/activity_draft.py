@@ -1033,24 +1033,45 @@ async def run_activity_intake_pipeline(
                     follow_up, db, team_id=task.team_id, user_text=user_text
                 )
                 locate_ms = int((monotonic() - started) * 1000)
-        except AssistantLLMError:
+        except AssistantLLMError as exc:
             reporter.stage_failed(stage("locate"))
+            from app.services.assistant.failure_contract import (
+                CONFIG_FAILURE_CODES,
+                ROOT_RETRYABLE_FAILURE_CODES,
+                AssistantFailureCode,
+                root_failure_code,
+                root_failure_presentation,
+            )
+
+            failure_code = root_failure_code(exc.code)
+            preserve_real = failure_code in CONFIG_FAILURE_CODES or failure_code in {
+                AssistantFailureCode.UPSTREAM_TIMEOUT,
+                AssistantFailureCode.UPSTREAM_UNAVAILABLE,
+                AssistantFailureCode.MODEL_OUTPUT_INVALID,
+            }
+            preserved_code = failure_code.value if preserve_real else "CUSTOMER_LOCATOR_UNAVAILABLE"
+            failure_message = (
+                root_failure_presentation(failure_code).message
+                if preserve_real
+                else "客户暂时没有识别出来，请稍后重试。"
+            )
+            retryable = failure_code in ROOT_RETRYABLE_FAILURE_CODES if preserve_real else True
             result = apply_task_update(
                 db,
                 task,
                 TaskUpdate(
-                    error_code="CUSTOMER_LOCATOR_UNAVAILABLE",
+                    error_code=preserved_code,
                     action_actor="SYSTEM",
                     action_name="locate_customer",
-                    action_result={"accepted": False, "retryable": True},
+                    action_result={"accepted": False, "retryable": retryable},
                 ),
             )
             return ActivityDraftStepResult(
                 task=result.task,
-                message="客户暂时没有识别出来，请稍后重试。",
+                message=failure_message,
                 waiting=None,
                 reply_category="cannot_handle",
-                error_code="CUSTOMER_LOCATOR_UNAVAILABLE",
+                error_code=preserved_code,
             )
         reporter.stage_done(stage("locate"), ms=locate_ms)
         if not customer_name and not contact_name:

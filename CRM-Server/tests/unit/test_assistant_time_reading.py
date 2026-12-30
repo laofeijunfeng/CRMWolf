@@ -131,6 +131,29 @@ def test_a_time_quote_that_is_not_in_the_sentence_is_not_taken() -> None:
     assert temporal_waiting(draft)["reason"] == "DATE"
 
 
+
+def test_a_time_quote_with_minor_punctuation_or_space_diff_aligns_verbatim_within_one_segment() -> None:
+    text = "刚刚电话沟通，我方“下周三”发送正式报价单。"
+    draft = _draft(text)
+    reading = ActivityReading(
+        kind="PHONE_FOLLOW_UP",
+        next_follow_time=TimeSlotReading(
+            raw_text='我方 "下周三" 发送正式报价单',
+            week_offset=1,
+            weekday=3,
+            action_text="发送正式报价单",
+        ),
+    )
+
+    attach_reading_evidence(draft, reading, source_text=text)
+
+    follow_up = _mentions(draft)[0]
+    assert follow_up["resolution_status"] == "RESOLVED"
+    assert follow_up["raw_text"] == "我方“下周三”发送正式报价单"
+    assert text[follow_up["quote_start"] : follow_up["quote_end"]] == "我方“下周三”发送正式报价单"
+    assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 30), "DATE")
+    assert temporal_waiting(draft) is None
+
 def test_a_follow_up_date_far_in_the_past_is_a_misread_unless_the_phrase_states_its_year() -> None:
     text = "12月15日寄的样品他们已经收到，1月5号去厂里看测试结果"
     draft = _draft(text)
@@ -286,7 +309,7 @@ class _Answerer:
         self.reading = reading
         self.calls: list[tuple[str, str | None]] = []
 
-    async def read(self, db, *, team_id, user_text, question=None):  # noqa: ANN001, ANN202, ARG002
+    async def read(self, db, *, team_id, user_text, question=None):
         self.calls.append((user_text, question))
         return self.reading
 
@@ -303,7 +326,9 @@ def _asked(text: str, reading: ActivityReading) -> tuple[TaskDraft, str]:
 
 def _answered(draft: TaskDraft, answer: str) -> None:
     draft.source_segments.append(answer)
-    draft.source_records.append(SourceSegment(segment_id=f"seg_{len(draft.source_records) + 1}", recorded_at=ANCHOR, text=answer))
+    draft.source_records.append(
+        SourceSegment(segment_id=f"seg_{len(draft.source_records) + 1}", recorded_at=ANCHOR, text=answer)
+    )
 
 
 @pytest.mark.asyncio
@@ -318,9 +343,13 @@ async def test_an_answer_is_read_as_the_answer_to_the_question_and_fills_the_ask
         ),
     )
     _answered(draft, "那就12月26日")
-    model = _Answerer(ActivityReading(kind="UNCLEAR", next_follow_time=TimeSlotReading(raw_text="12月26日", month=12, day=26)))
+    model = _Answerer(
+        ActivityReading(kind="UNCLEAR", next_follow_time=TimeSlotReading(raw_text="12月26日", month=12, day=26))
+    )
 
-    gap, slot = await read_time_answer(None, model, draft, team_id=1, target_id=target, question="下次跟进时间无法确定", text="那就12月26日")
+    gap, slot = await read_time_answer(
+        None, model, draft, team_id=1, target_id=target, question="下次跟进时间无法确定", text="那就12月26日"
+    )
 
     assert gap is None and slot is not None and slot.raw_text == "12月26日"
     assert model.calls == [("那就12月26日", "下次跟进时间无法确定")]
@@ -329,7 +358,9 @@ async def test_an_answer_is_read_as_the_answer_to_the_question_and_fills_the_ask
     # The owner's answer is accepted as said, and the next step now says the answered date instead of the vague phrase.
     assert draft.next_follow_time.status == "ACCEPTED" and draft.next_follow_time.value == "12月26日"
     assert "过阵子" not in (draft.next_action.value or "") and "12月26日" in (draft.next_action.value or "")
-    answered = next(item for item in _mentions(draft) if item["state"] == "ACTIVE" and item["role"] == "SALES_FOLLOW_UP")
+    answered = next(
+        item for item in _mentions(draft) if item["state"] == "ACTIVE" and item["role"] == "SALES_FOLLOW_UP"
+    )
     assert answered["correction_of"] == target and answered["source_segment_id"] == "seg_2"
 
 
@@ -342,7 +373,9 @@ async def test_a_typed_date_needs_no_model_call() -> None:
     )
     _answered(draft, "2026-12-26 15:00")
 
-    gap, slot = await read_time_answer(None, None, draft, team_id=1, target_id=target, question="哪天？", text="2026-12-26 15:00")
+    gap, slot = await read_time_answer(
+        None, None, draft, team_id=1, target_id=target, question="哪天？", text="2026-12-26 15:00"
+    )
 
     assert gap is None and slot is not None
     assert resolved_sales_follow_up(draft) == (datetime(2026, 12, 26, 15, 0), "DATETIME")
@@ -358,7 +391,9 @@ async def test_an_answer_without_a_time_keeps_the_question() -> None:
     _answered(draft, "我还没想好")
     model = _Answerer(ActivityReading(kind="UNCLEAR"))
 
-    gap, slot = await read_time_answer(None, model, draft, team_id=1, target_id=target, question="哪天？", text="我还没想好")
+    gap, slot = await read_time_answer(
+        None, model, draft, team_id=1, target_id=target, question="哪天？", text="我还没想好"
+    )
 
     assert gap == "UNRECOGNIZED" and slot is None
     question = temporal_waiting(draft)
@@ -375,7 +410,9 @@ async def test_an_answer_that_is_still_vague_asks_again_about_the_new_phrase() -
     _answered(draft, "月底吧")
     model = _Answerer(ActivityReading(kind="UNCLEAR", next_follow_time=TimeSlotReading(raw_text="月底", vague=True)))
 
-    gap, slot = await read_time_answer(None, model, draft, team_id=1, target_id=target, question="哪天？", text="月底吧")
+    gap, slot = await read_time_answer(
+        None, model, draft, team_id=1, target_id=target, question="哪天？", text="月底吧"
+    )
 
     assert gap == "DATE" and slot is not None
     question = temporal_waiting(draft)
@@ -392,7 +429,9 @@ async def test_an_answer_for_a_customer_promise_dates_that_promise_only() -> Non
         ActivityReading(
             kind="WECHAT_FOLLOW_UP",
             next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="发方案"),
-            customer_commitment_time=[TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -402,11 +441,21 @@ async def test_an_answer_for_a_customer_promise_dates_that_promise_only() -> Non
     model = _Answerer(
         ActivityReading(
             kind="UNCLEAR",
-            customer_commitment_time=[TimeSlotReading(raw_text="12月26日", month=12, day=26, action_text="评审", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="12月26日", month=12, day=26, action_text="评审", owner_text="客户")
+            ],
         )
     )
 
-    gap, _ = await read_time_answer(None, model, draft, team_id=1, target_id=str(question["mention_id"]), question=question["prompt"], text="12月26日评审")
+    gap, _ = await read_time_answer(
+        None,
+        model,
+        draft,
+        team_id=1,
+        target_id=str(question["mention_id"]),
+        question=question["prompt"],
+        text="12月26日评审",
+    )
 
     assert gap is None and temporal_waiting(draft) is None
     assert draft.content_json["customer_commitments"][0]["resolved_on"] == "2026-12-26"
@@ -428,7 +477,9 @@ async def test_a_typed_answer_is_said_on_the_card_the_way_dates_are_said() -> No
         draft,
         ActivityReading(
             kind="WECHAT_FOLLOW_UP",
-            customer_commitment_time=[TimeSlotReading(raw_text="下周", vague=True, action_text="内部评审", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="下周", vague=True, action_text="内部评审", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -437,7 +488,13 @@ async def test_a_typed_answer_is_said_on_the_card_the_way_dates_are_said() -> No
     _answered(draft, "2026-12-26 14:30")
 
     gap, _ = await read_time_answer(
-        None, None, draft, team_id=1, target_id=str(question["mention_id"]), question=question["prompt"], text="2026-12-26 14:30"
+        None,
+        None,
+        draft,
+        team_id=1,
+        target_id=str(question["mention_id"]),
+        question=question["prompt"],
+        text="2026-12-26 14:30",
     )
 
     assert gap is None
@@ -453,7 +510,9 @@ async def test_an_answer_that_the_date_is_not_fixed_keeps_the_time_and_stops_ask
     _answered(draft, "还没定")
     model = _Answerer(ActivityReading(kind="UNCLEAR", undated=True))
 
-    gap, slot = await read_time_answer(None, model, draft, team_id=1, target_id=target, question="哪天？", text="还没定")
+    gap, slot = await read_time_answer(
+        None, model, draft, team_id=1, target_id=target, question="哪天？", text="还没定"
+    )
 
     assert (gap, slot) == (None, None)
     assert temporal_waiting(draft) is None
@@ -472,7 +531,9 @@ async def test_a_promise_whose_date_is_not_fixed_is_said_so_on_the_card_and_a_re
         ActivityReading(
             kind="WECHAT_FOLLOW_UP",
             next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="发方案"),
-            customer_commitment_time=[TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -482,7 +543,13 @@ async def test_a_promise_whose_date_is_not_fixed_is_said_so_on_the_card_and_a_re
     model = _Answerer(ActivityReading(kind="UNCLEAR", undated=True))
 
     gap, slot = await read_time_answer(
-        None, model, draft, team_id=1, target_id=str(question["mention_id"]), question=question["prompt"], text="具体哪天还没定"
+        None,
+        model,
+        draft,
+        team_id=1,
+        target_id=str(question["mention_id"]),
+        question=question["prompt"],
+        text="具体哪天还没定",
     )
 
     assert (gap, slot) == (None, None) and temporal_waiting(draft) is None
@@ -495,7 +562,9 @@ async def test_a_promise_whose_date_is_not_fixed_is_said_so_on_the_card_and_a_re
         ActivityReading(
             kind="WECHAT_FOLLOW_UP",
             next_follow_time=TimeSlotReading(raw_text="12 月 29 日前", month=12, day=29, action_text="发方案"),
-            customer_commitment_time=[TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")],
+            customer_commitment_time=[
+                TimeSlotReading(raw_text="下周", week_offset=1, vague=True, action_text="内部评审", owner_text="客户")
+            ],
         ),
         source_text=text,
     )
@@ -511,7 +580,9 @@ async def test_a_question_asked_again_says_the_date_may_be_unfixed() -> None:
     _answered(draft, "聊得还行")
     model = _Answerer(ActivityReading(kind="UNCLEAR"))
 
-    gap, slot = await read_time_answer(None, model, draft, team_id=1, target_id=target, question="哪天？", text="聊得还行")
+    gap, slot = await read_time_answer(
+        None, model, draft, team_id=1, target_id=target, question="哪天？", text="聊得还行"
+    )
 
     again = temporal_waiting(draft)
     assert (gap, slot) == ("UNRECOGNIZED", None)

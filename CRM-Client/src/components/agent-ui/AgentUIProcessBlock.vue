@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -121,6 +122,21 @@ const statusClass = (status: ProcessItem['status']): string => {
   if (status === 'WAITING' || status === 'RUNNING') return 'text-brand'
   return 'text-tone-success'
 }
+const hasFailedStep = computed(() => props.block.items.some((item) => item.status === 'FAILED'))
+const headerIcon = computed<Component | null>(() => {
+  const latest = latestItem.value
+  if (!latest) return null
+  if (latest.status === 'RUNNING' || latest.status === 'FAILED') return statusIcon(latest.status)
+  if (hasFailedStep.value) return AlertCircle
+  return statusIcon(latest.status)
+})
+const headerIconClass = computed<string>(() => {
+  const latest = latestItem.value
+  if (!latest) return ''
+  if (latest.status === 'RUNNING' || latest.status === 'FAILED') return statusClass(latest.status)
+  if (hasFailedStep.value) return 'text-tone-warning'
+  return statusClass(latest.status)
+})
 
 const itemMeta = (item: ProcessItem): ProcessItemMeta => processItemMeta(item, props.meta?.[item.key], elapsedLabel.value)
 /** 展开区：有调用时是结构化详情，否则是服务端给的说明文字。 */
@@ -148,10 +164,11 @@ const resolvedSummary = computed(() => props.summary ?? props.block.summary ?? f
           aria-hidden="true"
         />
         <component
-          v-if="!status && latestItem"
-          :is="statusIcon(latestItem.status)"
+          v-if="!status && latestItem && headerIcon"
+          :is="headerIcon"
           class="size-icon-sm shrink-0"
-          :class="[statusClass(latestItem.status), latestItem.status === 'RUNNING' ? 'animate-spin motion-reduce:animate-none' : '']"
+          :class="[headerIconClass, latestItem.status === 'RUNNING' ? 'animate-spin motion-reduce:animate-none' : '']"
+          :data-agent-ui-process-header-tone="hasFailedStep && latestItem.status !== 'RUNNING' && latestItem.status !== 'FAILED' ? 'warning' : undefined"
           aria-hidden="true"
         />
         <span class="shrink-0 text-body font-medium text-foreground">{{ block.title }}</span>

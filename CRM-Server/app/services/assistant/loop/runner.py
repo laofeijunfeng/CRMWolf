@@ -42,6 +42,7 @@ from app.services.agent.ui.schemas import (
     AgentUIAction,
     AgentUIBlock,
     AskQuestionAction,
+    OpenPageAction,
     ProcessItemStatus,
     ReanswerAction,
     RequestMetricRegistrationAction,
@@ -246,7 +247,8 @@ class QueryLoopRunner:
         draft_mutations_used = 0
         last_draft_task_public_id: str | None = None
         last_draft_discarded = False
-
+        failed_draft_tools: set[str] = set()
+        failed_activity_draft: LoopToolResult | None = None
         def add_process(step: LoopTraceStep) -> None:
             payload: dict[str, object] = process_item_from_trace_step(step).model_dump(mode="json")
             for index, existing in enumerate(process_steps):
@@ -276,7 +278,7 @@ class QueryLoopRunner:
         async def turn() -> LoopResult:
             """The bounded loop and its closing; a fault inside it is caught by ``run`` and put on record."""
             nonlocal answer_repairs, cached_model_config, deadline, draft_claim_repairs
-            nonlocal last_query_frame, last_threshold, draft_mutations_used, last_draft_discarded
+            nonlocal failed_activity_draft, last_query_frame, last_threshold, draft_mutations_used, last_draft_discarded
             nonlocal last_draft_task_public_id, model_failure, number_repairs, steps_used, stopped
             while steps_used < max_steps:
                 if stop_check is not None and stop_check():
@@ -431,6 +433,28 @@ class QueryLoopRunner:
                         )
                         await emit(step_record)
                         continue
+                    blocked_retries = [
+                        call.tool for call in call_nomination.calls if call.tool in failed_draft_tools
+                    ]
+                    if blocked_retries:
+                        step_record.status = "FAILED"
+                        step_record.rejected = True
+                        step_record.description = "本轮草稿处理已失败并停止，不再重复调用。"
+                        step_record.elapsed_ms = _elapsed_ms(step_started)
+                        retry_blocked: dict[str, object] = {
+                            "tool": "call_tools",
+                            "ok": False,
+                            "error_code": "DRAFT_RETRY_BLOCKED",
+                            "error_message": (
+                                "上一步草稿整理已失败，本轮不再用相同工具重复尝试；请直接基于已有结果回复用户。"
+                            ),
+                        }
+                        observations.append(retry_blocked)
+                        step_history.append(
+                            {"nomination": _nomination_summary(nomination), "observations": [retry_blocked]}
+                        )
+                        await emit(step_record)
+                        continue
                     has_draft_call = any(call.tool in DRAFT_TOOL_NAMES for call in call_nomination.calls)
                     tool_started = monotonic()
                     if has_draft_call:
@@ -519,7 +543,7 @@ class QueryLoopRunner:
                     step_record.status = "COMPLETED" if any(item.ok for item in call_results) else "FAILED"
                     if step_record.status == "FAILED":
                         # A step whose every call failed says so itself; the calls below it keep their own codes.
-                        step_record.description = "这一步查询失败，请稍后重试。"
+                        step_record.description = _failed_step_description(call_nomination.calls, call_results)
                     step_obs: list[dict[str, object]] = []
                     for call, item in zip(call_nomination.calls, call_results, strict=True):
                         obs = item.observation()
@@ -556,6 +580,10 @@ class QueryLoopRunner:
                                     "config": call.config.model_dump(mode="json", exclude_none=True),
                                     "question": question[:500],
                                 }
+                        elif call.tool in DRAFT_MUTATION_TOOLS:
+                            failed_draft_tools.add(call.tool)
+                            if call.tool == "upsert_activity_draft":
+                                failed_activity_draft = item
                     step_history.append({"nomination": _nomination_summary(nomination), "observations": step_obs})
                     await emit(step_record)
                     if stopped:
@@ -568,6 +596,31 @@ class QueryLoopRunner:
                         trace.append(cancelled)
                         await emit(cancelled)
                         break
+                    if (
+                        step_record.status == "FAILED"
+                        and failed_activity_draft is not None
+                        and failed_activity_draft.error_code in _TERMINAL_ACTIVITY_DRAFT_FAILURE_CODES
+                        and not results
+                        and all(call.tool in DRAFT_TOOL_NAMES for call in call_nomination.calls)
+                    ):
+                        closing_step = LoopTraceStep(
+                            step=steps_used + 1,
+                            title=_ANSWER_TITLE,
+                            status="COMPLETED",
+                            elapsed_ms=0,
+                            model_ms=0,
+                            tool_ms=0,
+                        )
+                        trace.append(closing_step)
+                        await emit(closing_step)
+                        return self._activity_draft_failure_result(
+                            failed_activity_draft,
+                            results=results,
+                            process_steps=process_steps,
+                            trace=trace,
+                            entry_public_id=entry_public_id,
+                            query_frame=last_query_frame,
+                        )
                     continue
                 if action == "today_focus":
                     tool_started = monotonic()
@@ -700,6 +753,7 @@ class QueryLoopRunner:
                         query_frame=last_query_frame,
                         draft_task_public_id=last_draft_task_public_id,
                         draft_discarded=last_draft_discarded,
+                        failed_activity_draft=failed_activity_draft,
                     )
                 if action == "ask":
                     ask = cast("AskNomination", nomination).ask
@@ -1188,6 +1242,7 @@ class QueryLoopRunner:
         query_frame: dict[str, Any] | None = None,
         draft_task_public_id: str | None = None,
         draft_discarded: bool = False,
+        failed_activity_draft: LoopToolResult | None = None,
     ) -> LoopResult:
         text = re.sub(r"\s{2,}", " ", _INTERNAL_ID_RE.sub("", nomination.text.strip())).strip()
         blocks = _compose_results(results)
@@ -1206,8 +1261,20 @@ class QueryLoopRunner:
         else:
             mentions = _collect_mentions(text, results)
             blocks.insert(0, compose_text_block(text, mentions=mentions))
+        failed_draft_loop_actions: dict[str, object] = {}
+        if (
+            failed_activity_draft is not None
+            and draft_task_public_id is None
+            and failed_activity_draft.error_code in _TERMINAL_ACTIVITY_DRAFT_FAILURE_CODES
+        ):
+            failure_block, _, _, failed_draft_loop_actions = _activity_draft_failure_spec(
+                failed_activity_draft, block_id="b_draft_error_1"
+            )
+            blocks.insert(1, failure_block)
         is_read_only = draft_task_public_id is None
         loop_actions: dict[str, object] = {"read_only": is_read_only}
+        if failed_draft_loop_actions.get("draft_failure_retryable") is True:
+            loop_actions["draft_failure_retryable"] = True
         outcome_reason: str | None = None
         outcome_detail = ""
         uncovered = [item.strip() for item in nomination.uncovered_items if item.strip()]
@@ -1419,6 +1486,217 @@ class QueryLoopRunner:
             query_frame=query_frame,
             read_only=True,
         )
+    def _activity_draft_failure_result(
+        self,
+        failure_item: LoopToolResult,
+        *,
+        results: list[Any],
+        process_steps: list[dict[str, object]],
+        trace: list[LoopTraceStep],
+        entry_public_id: str,
+        query_frame: dict[str, Any] | None = None,
+    ) -> LoopResult:
+        blocks = _compose_results(results)
+        block, plain_text, allow_reanswer, loop_actions = _activity_draft_failure_spec(failure_item)
+        blocks.insert(0, block)
+        return LoopResult(
+            kind="error",
+            text=plain_text,
+            blocks=blocks[:28],
+            process_steps=process_steps,
+            trace=trace,
+            suggested_actions=reanswer_actions(entry_public_id) if allow_reanswer else [],
+            loop_actions=loop_actions,
+            query_frame=query_frame,
+            read_only=True,
+        )
+
+
+_TERMINAL_ACTIVITY_DRAFT_FAILURE_CODES: frozenset[str] = frozenset(
+    {
+        "MODEL_OUTPUT_INVALID",
+        "UPSTREAM_TIMEOUT",
+        "UPSTREAM_UNAVAILABLE",
+        "STRUCTURING_UNAVAILABLE",
+        "QUALITY_GATE_UNAVAILABLE",
+        "CUSTOMER_LOCATOR_UNAVAILABLE",
+        "CONFIGURATION_ERROR",
+        "AUTHENTICATION_ERROR",
+        "REQUEST_PROTOCOL_ERROR",
+        "PERMISSION_DENIED",
+        "INTERNAL_ERROR",
+    }
+)
+
+
+def _customer_activities_open_page_action(customer_public_id: str | None) -> OpenPageAction:
+    action_id = (
+        f"open_page:customer_activities:{customer_public_id}"
+        if customer_public_id
+        else "open_page:customer_activities"
+    )
+    return OpenPageAction(
+        type="open_page",
+        action_id=action_id,
+        label="前往客户动态",
+        page="customer_activities",
+        customer_public_id=customer_public_id,
+    )
+
+
+def _failed_step_description(calls: list[LoopToolCall], results: list[LoopToolResult]) -> str:
+    activity_failure = next(
+        (
+            item
+            for call, item in zip(calls, results, strict=True)
+            if call.tool == "upsert_activity_draft" and not item.ok
+        ),
+        None,
+    )
+    if activity_failure is not None:
+        code = activity_failure.error_code or ""
+        if code == "MODEL_OUTPUT_INVALID":
+            return "草稿整理未通过校验，已停止本次整理，未写入系统。"
+        if code == "UPSTREAM_TIMEOUT":
+            return "跟进整理超时，已停止本次整理，未写入系统。"
+        if code in {
+            "UPSTREAM_UNAVAILABLE",
+            "STRUCTURING_UNAVAILABLE",
+            "QUALITY_GATE_UNAVAILABLE",
+            "CUSTOMER_LOCATOR_UNAVAILABLE",
+        }:
+            return "模型服务暂不可达，已停止本次整理，未写入系统。"
+        if is_config_failure_code(code):
+            return "模型配置或鉴权异常，已停止本次整理，未写入系统。"
+        if code == "PERMISSION_DENIED":
+            return "缺少客户活动记录权限，已停止本次整理，未写入系统。"
+        if activity_failure.error_message:
+            return activity_failure.error_message
+        return "草稿整理失败，已停止本次整理，未写入系统。"
+    draft_failure = next(
+        (item for call, item in zip(calls, results, strict=True) if call.tool in DRAFT_TOOL_NAMES and not item.ok),
+        None,
+    )
+    if draft_failure is not None:
+        return draft_failure.error_message or "草稿操作未完成，未写入系统。"
+    return "这一步查询失败，请稍后重试。"
+
+
+def _activity_draft_failure_spec(
+    item: LoopToolResult,
+    *,
+    block_id: str | None = None,
+) -> tuple[AgentUIBlock, str, bool, dict[str, object]]:
+    code = item.error_code or "INTERNAL_ERROR"
+    customer_pid = item.draft_customer_public_id
+    target_phrase = "该客户的「客户动态」" if customer_pid else "「客户动态」"
+    open_activities: list[AgentUIAction] = [_customer_activities_open_page_action(customer_pid)]
+
+    if is_config_failure_code(code):
+        failure = root_failure_code(code)
+        presentation = root_failure_presentation(failure)
+        return (
+            compose_error(
+                code=failure.value,
+                title=presentation.title,
+                message=presentation.message,
+                block_id=block_id or "b_error_1",
+                retryable=False,
+            ),
+            presentation.message,
+            False,
+            {"read_only": True, "model_failure": failure.value, "retryable": False},
+        )
+    if code == "PERMISSION_DENIED":
+        detail = (item.error_message or "你没有记录客户活动的权限；本次未写入系统。").strip()
+        if "管理员" not in detail:
+            detail = f"{detail.rstrip('。')}，请联系团队管理员开通对应权限。"
+        return (
+            compose_error(
+                code="PERMISSION_DENIED",
+                title="缺少客户活动记录权限（未写入系统）",
+                message=detail,
+                block_id=block_id or "b_error_1",
+                retryable=False,
+            ),
+            detail,
+            False,
+            {"read_only": True, "retryable": False},
+        )
+    if code == "MODEL_OUTPUT_INVALID":
+        message = (
+            f"整理这次沟通内容时，模型返回的内容未通过格式校验，本次没有写入系统。"
+            f"原始沟通内容已保留，你可以重新发送一次，或直接前往{target_phrase}手动记录。"
+        )
+        return (
+            compose_error(
+                code="MODEL_OUTPUT_INVALID",
+                title="跟进草稿未生成成功（未写入系统）",
+                message=message,
+                block_id=block_id or "b_error_1",
+                retryable=True,
+                actions=open_activities,
+            ),
+            message,
+            True,
+            {"read_only": True, "model_failure": "MODEL_OUTPUT_INVALID", "draft_failure_retryable": True},
+        )
+    if code == "UPSTREAM_TIMEOUT":
+        text = (
+            f"整理跟进耗时过长已中止，本次没有写入系统，原始内容已保留。"
+            f"你可以稍后点「重新回答」再试一次，或前往{target_phrase}手动记录。"
+        )
+        return (
+            compose_notice(
+                text,
+                title="跟进整理超时（未写入系统）",
+                tone="warning",
+                block_id=block_id or "b_notice_1",
+                actions=open_activities,
+            ),
+            text,
+            True,
+            {"read_only": True, "model_failure": "UPSTREAM_TIMEOUT", "draft_failure_retryable": True},
+        )
+    if code in {
+        "UPSTREAM_UNAVAILABLE",
+        "STRUCTURING_UNAVAILABLE",
+        "QUALITY_GATE_UNAVAILABLE",
+        "CUSTOMER_LOCATOR_UNAVAILABLE",
+    }:
+        text = (
+            f"模型服务暂时不可达，本次没有写入系统，原始内容已保留。"
+            f"你可以稍后点「重新回答」再试一次，或前往{target_phrase}手动记录。"
+        )
+        return (
+            compose_notice(
+                text,
+                title="模型服务暂不可达（未写入系统）",
+                tone="warning",
+                block_id=block_id or "b_notice_1",
+                actions=open_activities,
+            ),
+            text,
+            True,
+            {"read_only": True, "model_failure": code, "draft_failure_retryable": True},
+        )
+    message = (
+        f"整理跟进时遇到异常，本次没有写入系统，原始内容已保留。"
+        f"你可以稍后点「重新回答」再试一次，或前往{target_phrase}手动记录。"
+    )
+    return (
+        compose_error(
+            code="INTERNAL_ERROR",
+            title="跟进草稿未生成成功（未写入系统）",
+            message=message,
+            block_id=block_id or "b_error_1",
+            retryable=True,
+            actions=open_activities,
+        ),
+        message,
+        True,
+        {"read_only": True, "model_failure": "INTERNAL_ERROR", "draft_failure_retryable": True},
+    )
 
 
 def _calls_title(calls: list[LoopToolCall]) -> str:

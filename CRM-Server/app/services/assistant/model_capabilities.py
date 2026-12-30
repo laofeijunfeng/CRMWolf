@@ -277,6 +277,9 @@ class AssistantModelCapabilities:
         body = (result.content_json.content if result.content_json else result.content).strip()
         if not body:
             raise AssistantLLMError("会议缺少正文", code=AssistantFailureCode.MODEL_OUTPUT_INVALID)
+        from app.services.assistant.temporal_evidence import bind_action_quotes
+
+        bind_action_quotes(CAPABILITY_SAMPLE, result.actions)
         return result
 
     async def _verify_quality(
