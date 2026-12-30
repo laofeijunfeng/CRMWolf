@@ -354,29 +354,31 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
       <template #cell-flow_name="{ row }">
-        <div class="font-medium text-foreground">{{ row.flow_name }}</div>
-        <div class="mt-1 text-xs text-muted-foreground">
+        <div class="min-w-0 max-w-full truncate font-medium text-foreground">{{ row.flow_name }}</div>
+        <div class="mt-1 min-w-0 max-w-full truncate text-xs text-muted-foreground">
           {{ row.flow_code }}
         </div>
-        <div v-if="row.description" class="mt-1 text-sm text-muted-foreground">
+        <div v-if="row.description" class="mt-1 min-w-0 max-w-full truncate text-sm text-muted-foreground">
           {{ row.description }}
         </div>
       </template>
       <template #cell-business_type="{ row }">
-        <Badge variant="secondary">
-          {{ businessTypeLabels[row.business_type] || row.business_type }}
-        </Badge>
-        <Badge v-if="row.license_type" variant="outline">
-          {{ licenseTypeLabels[row.license_type] || row.license_type }}
-        </Badge>
+        <div class="inline-flex max-w-full items-center gap-1">
+          <Badge variant="secondary">
+            {{ businessTypeLabels[row.business_type] || row.business_type }}
+          </Badge>
+          <Badge v-if="row.license_type" variant="outline">
+            {{ licenseTypeLabels[row.license_type] || row.license_type }}
+          </Badge>
+        </div>
       </template>
       <template #cell-amount_range="{ row }">
-        <span v-if="hasAmountRange(row.min_amount, row.max_amount)">
+        <span v-if="hasAmountRange(row.min_amount, row.max_amount)" class="block min-w-0 max-w-full truncate">
           <AmountText :value="row.min_amount ?? 0" size="sm" tone="warning" />
           <span> - </span>
           <AmountText :value="row.max_amount ?? 0" size="sm" tone="warning" />
         </span>
-        <span v-else>不限金额</span>
+        <span v-else class="block min-w-0 max-w-full truncate">不限金额</span>
       </template>
       <template #cell-node_count="{ row }">
         <span class="tabular-nums">{{ row.nodes?.length || 0 }}</span>

@@ -341,8 +341,8 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
       <template #cell-name="{ row }">
-        <div class="font-medium text-foreground">{{ row.name }}</div>
-        <div v-if="row.is_system" class="mt-1">
+        <div class="min-w-0 max-w-full truncate font-medium text-foreground">{{ row.name }}</div>
+        <div v-if="row.is_system" class="mt-1 min-w-0 max-w-full truncate">
           <Badge variant="outline">系统</Badge>
         </div>
       </template>

@@ -271,8 +271,8 @@ useTopBarRegistration({
         </Button>
       </template>
       <template #cell-stage_name="{ row }">
-        <div class="font-medium text-foreground">{{ row.stage_name }}</div>
-        <div v-if="row.description" class="mt-1 text-xs text-muted-foreground">{{ row.description }}</div>
+        <div class="min-w-0 max-w-full truncate font-medium text-foreground">{{ row.stage_name }}</div>
+        <div v-if="row.description" class="mt-1 min-w-0 max-w-full truncate text-xs text-muted-foreground">{{ row.description }}</div>
       </template>
       <template #cell-template_code="{ row }">
         <Badge variant="outline">{{ row.template_code }}</Badge>

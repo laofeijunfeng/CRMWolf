@@ -401,7 +401,7 @@ function setDisplayMode(value: string): void {
         <Progress
           :model-value="getJourneyProgressPercent(row)"
           :tone="getJourneyProgressTone(row)"
-          class="h-1.5 min-w-0 flex-1"
+          class="h-1.5 min-w-[48px] flex-1"
           :aria-label="getJourneyProgressLabel(row)"
         />
         <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
@@ -429,7 +429,7 @@ function setDisplayMode(value: string): void {
         <Progress
           :model-value="getJourneyPaymentProgress(row)"
           indicator-class="bg-primary"
-          class="h-1.5 min-w-0 flex-1"
+          class="h-1.5 min-w-[48px] flex-1"
           :aria-label="getJourneyPaymentProgressLabel(row)"
         />
         <span class="shrink-0 tabular-nums text-xs text-muted-foreground">
@@ -447,7 +447,7 @@ function setDisplayMode(value: string): void {
     </template>
     <template #cell-last_event_at="{ row }">
       <div class="data-table-stacked-cell">
-        <span class="tabular-nums text-body text-foreground">{{ formatDate(row.last_event_at) }}</span>
+        <span class="block min-w-0 max-w-full truncate tabular-nums text-body text-foreground">{{ formatDate(row.last_event_at) }}</span>
         <span
           v-if="row.expected_closing_date"
           class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"

@@ -417,8 +417,8 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
       <template #cell-name="{ row }">
-        <div class="font-medium text-foreground">{{ row.name }}</div>
-        <div class="mt-1 text-xs text-muted-foreground">{{ row.code }}</div>
+        <div class="min-w-0 max-w-full truncate font-medium text-foreground">{{ row.name }}</div>
+        <div class="mt-1 min-w-0 max-w-full truncate text-xs text-muted-foreground">{{ row.code }}</div>
       </template>
       <template #cell-stage_count="{ row }">
         <span class="tabular-nums">{{ Array.isArray(row.stage_templates) ? row.stage_templates.length : 0 }}</span>

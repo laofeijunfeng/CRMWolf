@@ -69,6 +69,12 @@ import {
 } from './listFieldCatalog'
 import { buildPaginationEntries, type PaginationEntry } from './paginationWindow'
 import {
+  parseWidthPx,
+  resolveAdaptiveColumnWidths,
+  type MeasuredColumnMetrics,
+} from './dataTableAutoWidth'
+import { findOverflowTooltipCandidate } from './dataTableOverflow'
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuTrigger
@@ -430,6 +436,12 @@ const hasDesktopRowActions = computed(() =>
 const desktopActionsColumnWidth = computed(() =>
   getDesktopTableRowActionsWidth(rowActionSets.value)
 )
+const measuredActionsWidth = ref<number | null>(null)
+const effectiveActionsColumnWidth = computed(() =>
+  hasDesktopRowActions.value
+    ? (measuredActionsWidth.value ?? desktopActionsColumnWidth.value)
+    : 0
+)
 const listBodyHidden = computed(() =>
   props.contentHidden || props.viewDisplayMode === 'board'
 )
@@ -443,7 +455,7 @@ const tableCardStyle = computed<Record<string, string>>(() => {
     style['height'] = props.height
   }
   if (hasDesktopRowActions.value) {
-    style['--data-table-actions-width'] = `${desktopActionsColumnWidth.value}px`
+    style['--data-table-actions-width'] = `${effectiveActionsColumnWidth.value}px`
   }
   return style
 })
@@ -824,16 +836,17 @@ const fallbackMetaColumns = computed(() => {
  * - 固定左侧列累加前面的固定列宽度
  * - 固定右侧列累加后面的固定列宽度
  */
-const getFixedOffset = (col: { index: number; width?: string; fixed?: 'left' | 'right' | undefined }): string | undefined => {
+const adaptiveColumnWidths = ref<Record<string, number>>({})
+const adaptiveTableWidth = ref<number | null>(null)
+
+const getFixedOffset = (col: { index: number; key?: string; width?: string; fixed?: 'left' | 'right' | undefined }): string | undefined => {
   if (col.fixed === 'left') {
-    // 累加前面所有左侧固定列的宽度
     let offset = props.selectable ? 40 : 0
     for (let i = 0; i < col.index; i++) {
       const prevCol = processedColumns.value[i]
       if (!prevCol) continue
       if (prevCol.fixed === 'left') {
-        // 解析宽度（如 "150px" → 150）
-        const widthValue = parseInt(prevCol.width?.replace('px', '') ?? '120', 10)
+        const widthValue = adaptiveColumnWidths.value[prevCol.key] ?? parseWidthPx(prevCol.width) ?? 120
         offset += widthValue
       }
     }
@@ -841,15 +854,12 @@ const getFixedOffset = (col: { index: number; width?: string; fixed?: 'left' | '
   }
 
   if (col.fixed === 'right') {
-    // 累加后面所有右侧固定列的宽度
-    // 桌面操作列位于最右侧，避免与业务固定列重叠；窄屏操作列隐藏后
-    // 通过 CSS 将 --data-table-actions-width 重置为 0。
     let offset = 'var(--data-table-actions-width, 0px)'
     for (let i = processedColumns.value.length - 1; i > col.index; i--) {
       const nextCol = processedColumns.value[i]
       if (!nextCol) continue
       if (nextCol.fixed === 'right') {
-        const widthValue = parseInt(nextCol.width?.replace('px', '') ?? '120', 10)
+        const widthValue = adaptiveColumnWidths.value[nextCol.key] ?? parseWidthPx(nextCol.width) ?? 120
         offset += ` + ${widthValue}px`
       }
     }
@@ -865,19 +875,65 @@ function getSummaryFixedOffset(col: DataTableColumn): string {
   return getFixedOffset(matched) ?? ''
 }
 
-// 滚动位置（用于动态显示/隐藏阴影与吸顶表头磨砂层次）
+// 滚动位置与常显细横向滚动条几何状态
 const scrollLeft = ref(0)
 const maxScrollLeft = ref(0)
 const scrollTop = ref(0)
+const contentClientWidth = ref(0)
+const contentScrollWidth = ref(0)
+const hScrollTrackRef = ref<HTMLElement | null>(null)
+const isDraggingHScroll = ref(false)
 
-// 是否显示左侧固定列阴影（当有滚动偏移时显示）
 const showLeftShadow = computed(() => scrollLeft.value > 0)
-
-// 是否显示右侧固定列阴影（当未滚动到最右侧时显示）
 const showRightShadow = computed(() => scrollLeft.value < maxScrollLeft.value - 1)
-
-// 是否已向下滚动（用于增强吸顶表头磨砂分离感）
+const isHorizontallyOverflowing = computed(() => maxScrollLeft.value > 1)
 const isScrolledVertically = computed(() => scrollTop.value > 2)
+const showDockedHScroll = computed(() =>
+  !props.embedded
+  && !listBodyHidden.value
+  && !isInitialLoading.value
+  && !hasBlockingError.value
+  && isHorizontallyOverflowing.value
+)
+
+const hScrollThumbPct = computed(() => {
+  if (contentScrollWidth.value <= 0 || contentClientWidth.value <= 0) return 100
+  const ratio = Math.min(1, contentClientWidth.value / contentScrollWidth.value)
+  return Math.max(8, Math.min(100, ratio * 100))
+})
+
+const hScrollThumbStyle = computed<Record<string, string>>(() => {
+  const thumbPct = hScrollThumbPct.value
+  const progress = maxScrollLeft.value > 0
+    ? Math.min(1, Math.max(0, scrollLeft.value / maxScrollLeft.value))
+    : 0
+  const leftPct = progress * (100 - thumbPct)
+  return {
+    width: `${thumbPct.toFixed(2)}%`,
+    left: `${leftPct.toFixed(2)}%`,
+  }
+})
+
+// 单例代理溢出全文 Tooltip 状态（仅真实截断时弹出）
+const tableBodyRef = ref<HTMLTableSectionElement | null>(null)
+const overflowTooltipOpen = ref(false)
+const overflowTooltipText = ref('')
+const overflowTooltipRect = ref<{ left: number; top: number; width: number; height: number } | null>(null)
+let overflowTooltipTarget: HTMLElement | null = null
+let overflowTooltipTimer: ReturnType<typeof setTimeout> | null = null
+
+const overflowTooltipAnchorStyle = computed<Record<string, string>>(() => {
+  const rect = overflowTooltipRect.value
+  if (rect === null) {
+    return { left: '0px', top: '0px', width: '0px', height: '0px' }
+  }
+  return {
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+  }
+})
 
 // 独立吸底汇总条 DOM 引用与列宽 / 滚动条占位同步状态
 const tableContentRef = ref<HTMLElement | null>(null)
@@ -888,10 +944,41 @@ const summaryTableWidth = ref<number | null>(null)
 const summaryScrollbarWidth = ref(0)
 
 let summaryLayoutRaf: number | null = null
+let adaptiveMeasureRaf: number | null = null
+let lastMeasuredContainerWidth = 0
 let scrollSyncLock: 'content' | 'summary' | null = null
 let scrollSyncUnlockRaf: number | null = null
 let lastSyncedSummaryScrollLeft = 0
 let lastSyncedContentScrollLeft = 0
+let activeHScrollCleanup: (() => void) | null = null
+
+const mainColStyles = computed<{ width?: string }[]>(() => {
+  const styles: { width?: string }[] = []
+  if (props.selectable) {
+    styles.push({ width: '40px' })
+  }
+  for (const col of processedColumns.value) {
+    const solved = adaptiveColumnWidths.value[col.key]
+    if (solved !== undefined) {
+      styles.push({ width: `${solved}px` })
+    } else if (col.width !== undefined) {
+      styles.push({ width: col.width })
+    } else {
+      styles.push({})
+    }
+  }
+  if (hasDesktopRowActions.value) {
+    styles.push({ width: 'var(--data-table-actions-width)' })
+  }
+  return styles
+})
+
+const mainTableStyle = computed<Record<string, string>>(() => {
+  if (props.embedded || adaptiveTableWidth.value === null) return {}
+  if (Object.keys(adaptiveColumnWidths.value).length === 0) return {}
+  const widthPx = `${adaptiveTableWidth.value}px`
+  return { width: widthPx, minWidth: widthPx }
+})
 
 const summaryColStyles = computed<{ width?: string }[]>(() => {
   const expectedCount =
@@ -903,17 +990,7 @@ const summaryColStyles = computed<{ width?: string }[]>(() => {
     return summaryColumnWidths.value.map((width) => ({ width: `${width}px` }))
   }
 
-  const fallback: { width?: string }[] = []
-  if (props.selectable) {
-    fallback.push({ width: '40px' })
-  }
-  for (const col of processedColumns.value) {
-    fallback.push(col.width !== undefined ? { width: col.width } : {})
-  }
-  if (hasDesktopRowActions.value) {
-    fallback.push({ width: 'var(--data-table-actions-width)' })
-  }
-  return fallback
+  return mainColStyles.value
 })
 
 const summaryDockStyle = computed<Record<string, string>>(() => ({
@@ -931,9 +1008,10 @@ const summaryTableStyle = computed<Record<string, string>>(() => {
 })
 
 const summaryLayoutSignature = computed(() =>
-  processedColumns.value.map((col) => `${col.key}:${col.width ?? ''}:${col.fixed ?? ''}`).join('|')
+  processedColumns.value
+    .map((col) => `${col.key}:${col.width ?? ''}:${col.fixed ?? ''}:${col.multiline === true ? 'm' : ''}:${col.inlineEditable === true ? 'e' : ''}`)
+    .join('|')
 )
-// ==================== Methods ====================
 function handlePageChange(p: number): void {
   emit('update:page', p)
 }
@@ -1395,12 +1473,321 @@ function lockScrollSync(source: 'content' | 'summary'): void {
   })
 }
 
+function closeOverflowTooltip(): void {
+  if (overflowTooltipTimer !== null) {
+    clearTimeout(overflowTooltipTimer)
+    overflowTooltipTimer = null
+  }
+  overflowTooltipTarget = null
+  overflowTooltipOpen.value = false
+}
+
+function openOverflowTooltipFor(targetEl: HTMLElement, text: string, immediate: boolean): void {
+  if (overflowTooltipTarget === targetEl && overflowTooltipOpen.value && overflowTooltipText.value === text) {
+    return
+  }
+  if (overflowTooltipTimer !== null) {
+    clearTimeout(overflowTooltipTimer)
+    overflowTooltipTimer = null
+  }
+  overflowTooltipTarget = targetEl
+  const show = (): void => {
+    if (overflowTooltipTarget !== targetEl || !targetEl.isConnected) return
+    const rect = targetEl.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    overflowTooltipRect.value = { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+    overflowTooltipText.value = text
+    overflowTooltipOpen.value = true
+  }
+  if (immediate) {
+    show()
+  } else {
+    overflowTooltipTimer = setTimeout(() => {
+      overflowTooltipTimer = null
+      show()
+    }, 180)
+  }
+}
+
+function handleBodyMouseOver(event: MouseEvent): void {
+  if (props.embedded) return
+  const candidate = findOverflowTooltipCandidate(event.target, tableBodyRef.value)
+  if (candidate === null) {
+    closeOverflowTooltip()
+    return
+  }
+  openOverflowTooltipFor(candidate.element, candidate.text, false)
+}
+
+function handleBodyMouseOut(event: MouseEvent): void {
+  if (overflowTooltipTarget === null) return
+  const related = event.relatedTarget
+  if (related instanceof Node && overflowTooltipTarget.contains(related)) return
+  closeOverflowTooltip()
+}
+
+function handleBodyFocusIn(event: FocusEvent): void {
+  if (props.embedded) return
+  const candidate = findOverflowTooltipCandidate(event.target, tableBodyRef.value)
+  if (candidate === null) {
+    closeOverflowTooltip()
+    return
+  }
+  openOverflowTooltipFor(candidate.element, candidate.text, true)
+}
+
+function handleBodyFocusOut(event: FocusEvent): void {
+  if (overflowTooltipTarget === null) return
+  const related = event.relatedTarget
+  if (related instanceof Node && overflowTooltipTarget.contains(related)) return
+  closeOverflowTooltip()
+}
+function handleOverflowTooltipOpenChange(nextOpen: boolean): void {
+  if (!nextOpen) {
+    closeOverflowTooltip()
+  }
+}
+
+
+function applyHorizontalScrollLeft(nextScrollLeft: number): void {
+  const contentEl = tableContentRef.value
+  if (contentEl === null) return
+  const max = Math.max(0, contentEl.scrollWidth - contentEl.clientWidth)
+  const clamped = Math.min(max, Math.max(0, nextScrollLeft))
+  contentEl.scrollLeft = clamped
+  scrollLeft.value = clamped
+  maxScrollLeft.value = max
+  const summaryEl = summaryScrollerRef.value
+  if (summaryEl !== null && Math.abs(summaryEl.scrollLeft - clamped) > 0.5) {
+    lockScrollSync('content')
+    summaryEl.scrollLeft = clamped
+    lastSyncedSummaryScrollLeft = summaryEl.scrollLeft
+  }
+}
+
+function handleHScrollThumbPointerDown(event: PointerEvent): void {
+  const trackEl = hScrollTrackRef.value
+  const contentEl = tableContentRef.value
+  if (trackEl === null || contentEl === null || maxScrollLeft.value <= 0) return
+  activeHScrollCleanup?.()
+  const startX = event.clientX
+  const startScrollLeft = contentEl.scrollLeft
+  const trackWidth = trackEl.getBoundingClientRect().width
+  const scrollableTrack = trackWidth * (1 - hScrollThumbPct.value / 100)
+  if (scrollableTrack <= 0) return
+  isDraggingHScroll.value = true
+  closeOverflowTooltip()
+  const onMove = (moveEvent: PointerEvent): void => {
+    const deltaX = moveEvent.clientX - startX
+    applyHorizontalScrollLeft(startScrollLeft + (deltaX / scrollableTrack) * maxScrollLeft.value)
+  }
+  const onUp = (): void => {
+    isDraggingHScroll.value = false
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    activeHScrollCleanup = null
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+  activeHScrollCleanup = onUp
+}
+
+function handleHScrollTrackPointerDown(event: PointerEvent): void {
+  const trackEl = hScrollTrackRef.value
+  if (trackEl === null || maxScrollLeft.value <= 0) return
+  const rect = trackEl.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const thumbWidth = rect.width * (hScrollThumbPct.value / 100)
+  const scrollableTrack = rect.width - thumbWidth
+  if (scrollableTrack <= 0) return
+  const clickOffset = event.clientX - rect.left - thumbWidth / 2
+  const ratio = Math.min(1, Math.max(0, clickOffset / scrollableTrack))
+  applyHorizontalScrollLeft(ratio * maxScrollLeft.value)
+}
+
+function handleHScrollKeydown(event: KeyboardEvent): void {
+  if (maxScrollLeft.value <= 0) return
+  const step = Math.max(80, Math.round(contentClientWidth.value * 0.25))
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    applyHorizontalScrollLeft(scrollLeft.value + step)
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    applyHorizontalScrollLeft(scrollLeft.value - step)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    applyHorizontalScrollLeft(0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    applyHorizontalScrollLeft(maxScrollLeft.value)
+  }
+}
+
+function measureAndSolveColumnWidths(): void {
+  if (props.embedded || isInitialLoading.value || hasBlockingError.value || listBodyHidden.value) return
+  const contentEl = tableContentRef.value
+  const tableEl = tableRef.value
+  if (contentEl === null || tableEl === null || processedColumns.value.length === 0) return
+  if (tableEl.querySelector('.inline-edit-cell.is-editing') !== null) return
+
+  const contentStyle = window.getComputedStyle(contentEl)
+  const hPad = (Number.parseFloat(contentStyle.paddingLeft) || 0) + (Number.parseFloat(contentStyle.paddingRight) || 0)
+  const containerWidth = Math.max(0, Math.floor(contentEl.clientWidth - hPad))
+  if (containerWidth <= 0) return
+
+  const expectedCount =
+    processedColumns.value.length
+    + (props.selectable ? 1 : 0)
+    + (hasDesktopRowActions.value ? 1 : 0)
+
+  const measuredByKey: Record<string, MeasuredColumnMetrics> = {}
+  let nextActionsWidth = desktopActionsColumnWidth.value
+  let hasRealLayout = false
+
+  tableEl.classList.add('is-measuring')
+  try {
+    const headerCells = tableEl.querySelectorAll<HTMLTableCellElement>('thead > tr > th')
+    if (headerCells.length !== expectedCount) return
+
+    const colOffset = props.selectable ? 1 : 0
+    const bodyRows = Array.from(tableEl.querySelectorAll<HTMLTableRowElement>('tbody > tr.data-table-row'))
+    const summaryCells = summaryScrollerRef.value?.querySelectorAll<HTMLTableCellElement>('tfoot > tr > td') ?? null
+
+    for (let colIdx = 0; colIdx < processedColumns.value.length; colIdx++) {
+      const col = processedColumns.value[colIdx]
+      const th = headerCells[colOffset + colIdx]
+      if (col === undefined || th === undefined) continue
+
+      const labelEl = th.querySelector<HTMLElement>('.data-table-header-label')
+      const labelWidth = labelEl?.getBoundingClientRect().width ?? 0
+      const thRectWidth = th.getBoundingClientRect().width
+      if (labelWidth > 0) hasRealLayout = true
+
+      const thStyle = window.getComputedStyle(th)
+      const thPad =
+        (Number.parseFloat(thStyle.paddingLeft) || 0)
+        + (Number.parseFloat(thStyle.paddingRight) || 0)
+        + (Number.parseFloat(thStyle.borderLeftWidth) || 0)
+        + (Number.parseFloat(thStyle.borderRightWidth) || 0)
+      const headerWidth = labelWidth > 0 ? Math.ceil(labelWidth + thPad + 4) : Math.ceil(thRectWidth)
+
+      let hasInlineEdit = col.inlineEditable === true
+      if (!hasInlineEdit) {
+        for (const rowEl of bodyRows) {
+          const td = rowEl.children[colOffset + colIdx]
+          if (td instanceof HTMLElement && td.querySelector('[data-inline-edit-cell="true"]') !== null) {
+            hasInlineEdit = true
+            break
+          }
+        }
+      }
+
+      let summaryWidth = 0
+      if (summaryCells !== null && summaryCells.length === expectedCount) {
+        const sumCell = summaryCells[colOffset + colIdx]
+        const sumInner = sumCell?.querySelector<HTMLElement>('.summary-metric-trigger, .summary-first-cell')
+        if (sumInner !== null && sumInner !== undefined && sumInner.scrollWidth > 0) {
+          summaryWidth = Math.ceil(sumInner.scrollWidth + 24)
+        }
+      }
+
+      const contentWidth = bodyRows.length > 0 ? Math.ceil(thRectWidth) : 0
+      measuredByKey[col.key] = {
+        key: col.key,
+        headerWidth,
+        contentWidth,
+        summaryWidth,
+        hasInlineEdit,
+      }
+    }
+
+    if (hasDesktopRowActions.value) {
+      const actionsTh = headerCells[headerCells.length - 1]
+      const actionsHeaderWidth = actionsTh
+        ? Math.ceil((actionsTh.querySelector<HTMLElement>('.data-table-header-label')?.getBoundingClientRect().width ?? 0) + 32)
+        : 88
+      let actionsBodyWidth = 0
+      for (const rowEl of bodyRows) {
+        const actionsTd = rowEl.querySelector<HTMLElement>('td.data-table-actions-cell')
+        const inner = actionsTd?.querySelector<HTMLElement>('.desktop-table-row-actions') ?? null
+        if (actionsTd !== null && inner !== null) {
+          const tdStyle = window.getComputedStyle(actionsTd)
+          const pad = (Number.parseFloat(tdStyle.paddingLeft) || 0) + (Number.parseFloat(tdStyle.paddingRight) || 0)
+          actionsBodyWidth = Math.max(actionsBodyWidth, Math.ceil(inner.scrollWidth + pad + 2))
+        }
+      }
+      if (actionsBodyWidth > 0) {
+        nextActionsWidth = Math.min(280, Math.max(88, actionsHeaderWidth, actionsBodyWidth))
+      }
+    }
+  } finally {
+    tableEl.classList.remove('is-measuring')
+  }
+
+  if (!hasRealLayout) return
+
+  const solved = resolveAdaptiveColumnWidths({
+    columns: processedColumns.value,
+    measuredByKey,
+    containerWidth,
+    selectionWidth: props.selectable ? 40 : 0,
+    actionsWidth: hasDesktopRowActions.value ? nextActionsWidth : 0,
+    density: props.density,
+  })
+
+  lastMeasuredContainerWidth = containerWidth
+  if (measuredActionsWidth.value !== nextActionsWidth) {
+    measuredActionsWidth.value = nextActionsWidth
+  }
+
+  const prev = adaptiveColumnWidths.value
+  const keys = Object.keys(solved.widthsByKey)
+  const changed =
+    Object.keys(prev).length !== keys.length
+    || keys.some((key) => Math.abs((prev[key] ?? 0) - (solved.widthsByKey[key] ?? 0)) > 0.5)
+  if (changed) {
+    adaptiveColumnWidths.value = solved.widthsByKey
+  }
+  if (adaptiveTableWidth.value !== solved.totalTableWidth) {
+    adaptiveTableWidth.value = solved.totalTableWidth
+  }
+
+  void nextTick(() => {
+    syncSummaryLayout()
+  })
+}
+
+function scheduleAdaptiveColumnMeasurement(): void {
+  if (props.embedded) return
+  if (typeof requestAnimationFrame === 'undefined') {
+    measureAndSolveColumnWidths()
+    return
+  }
+  if (adaptiveMeasureRaf !== null) {
+    cancelAnimationFrame(adaptiveMeasureRaf)
+  }
+  adaptiveMeasureRaf = requestAnimationFrame(() => {
+    adaptiveMeasureRaf = null
+    measureAndSolveColumnWidths()
+  })
+}
+
 function syncSummaryLayout(): void {
   const contentEl = tableContentRef.value
   const tableEl = tableRef.value
   if (contentEl === null || tableEl === null) return
 
-  const nextMaxScrollLeft = Math.max(0, contentEl.scrollWidth - contentEl.clientWidth)
+  const nextClientWidth = contentEl.clientWidth
+  const nextScrollWidth = contentEl.scrollWidth
+  const nextMaxScrollLeft = Math.max(0, nextScrollWidth - nextClientWidth)
+  if (contentClientWidth.value !== nextClientWidth) {
+    contentClientWidth.value = nextClientWidth
+  }
+  if (contentScrollWidth.value !== nextScrollWidth) {
+    contentScrollWidth.value = nextScrollWidth
+  }
   if (maxScrollLeft.value !== nextMaxScrollLeft) {
     maxScrollLeft.value = nextMaxScrollLeft
   }
@@ -1475,7 +1862,10 @@ function scheduleSummaryLayoutSync(): void {
 // 监听滚动位置并双向同步底部固定汇总条横向滚动
 function handleScroll(event: Event): void {
   const target = event.target as HTMLElement
+  closeOverflowTooltip()
   scrollTop.value = target.scrollTop
+  contentClientWidth.value = target.clientWidth
+  contentScrollWidth.value = target.scrollWidth
   maxScrollLeft.value = Math.max(0, target.scrollWidth - target.clientWidth)
 
   if (scrollSyncLock === 'summary' && Math.abs(target.scrollLeft - lastSyncedContentScrollLeft) <= 1) {
@@ -1501,6 +1891,8 @@ function handleSummaryScroll(event: Event): void {
   const contentEl = tableContentRef.value
   scrollLeft.value = target.scrollLeft
   if (contentEl !== null) {
+    contentClientWidth.value = contentEl.clientWidth
+    contentScrollWidth.value = contentEl.scrollWidth
     maxScrollLeft.value = Math.max(0, contentEl.scrollWidth - contentEl.clientWidth)
     if (Math.abs(contentEl.scrollLeft - target.scrollLeft) > 0.5) {
       lockScrollSync('summary')
@@ -1514,15 +1906,37 @@ watch(
   [tableContentRef, tableRef, summaryScrollerRef],
   ([contentEl, tableEl, summaryEl], _prev, onCleanup) => {
     if (contentEl === null || tableEl === null) return
+    measureAndSolveColumnWidths()
     syncSummaryLayout()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
+    let fontsCancelled = false
+    if (typeof document !== 'undefined' && document.fonts?.ready !== undefined) {
+      void document.fonts.ready.then(() => {
+        if (!fontsCancelled) scheduleAdaptiveColumnMeasurement()
+      })
+    }
+    if (typeof ResizeObserver === 'undefined') {
+      onCleanup(() => {
+        fontsCancelled = true
+      })
+      return
+    }
+    const observer = new ResizeObserver((entries) => {
+      const contentResized = entries.some((entry) => entry.target === contentEl)
+      if (contentResized) {
+        const cs = window.getComputedStyle(contentEl)
+        const pad = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0)
+        const nextContainerWidth = Math.max(0, Math.floor(contentEl.clientWidth - pad))
+        if (Math.abs(nextContainerWidth - lastMeasuredContainerWidth) >= 2) {
+          scheduleAdaptiveColumnMeasurement()
+        }
+      }
       syncSummaryLayout()
     })
     observer.observe(contentEl)
     observer.observe(tableEl)
     if (summaryEl !== null) observer.observe(summaryEl)
     onCleanup(() => {
+      fontsCancelled = true
       observer.disconnect()
     })
   },
@@ -1537,19 +1951,24 @@ watch(
     hasDesktopRowActions.value,
     props.density,
     props.data.length,
+    props.summaryData,
+    effectiveSummaryPreferences.value,
   ] as const,
   () => {
+    scheduleAdaptiveColumnMeasurement()
     syncSummaryLayout()
     scheduleSummaryLayoutSync()
   },
   { flush: 'post' }
 )
 
-// 监听数据变化，重置滚动状态并重新同步汇总列宽
+// 监听数据变化，关闭旧溢出提示、重算当页列宽并同步汇总列宽
 watch(() => props.data, () => {
+  closeOverflowTooltip()
   scrollLeft.value = tableContentRef.value?.scrollLeft ?? 0
   scrollTop.value = tableContentRef.value?.scrollTop ?? 0
   void nextTick(() => {
+    measureAndSolveColumnWidths()
     syncSummaryLayout()
   })
 })
@@ -1580,12 +1999,18 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  closeOverflowTooltip()
+  activeHScrollCleanup?.()
   if (ignoreRowClickTimer !== null) {
     clearTimeout(ignoreRowClickTimer)
   }
   if (summaryLayoutRaf !== null) {
     cancelAnimationFrame(summaryLayoutRaf)
     summaryLayoutRaf = null
+  }
+  if (adaptiveMeasureRaf !== null) {
+    cancelAnimationFrame(adaptiveMeasureRaf)
+    adaptiveMeasureRaf = null
   }
   if (scrollSyncUnlockRaf !== null) {
     cancelAnimationFrame(scrollSyncUnlockRaf)
@@ -1621,6 +2046,25 @@ onBeforeUnmount(() => {
           />
         </ContextMenuContent>
       </ContextMenu>
+      <Tooltip v-if="!embedded" :open="overflowTooltipOpen" :disable-closing-trigger="true" @update:open="handleOverflowTooltipOpenChange">
+        <TooltipTrigger as-child>
+          <span
+            class="pointer-events-none fixed z-[-1]"
+            :style="overflowTooltipAnchorStyle"
+            aria-hidden="true"
+          />
+        </TooltipTrigger>
+        <TooltipContent
+          v-if="overflowTooltipOpen && overflowTooltipText"
+          side="top"
+          align="start"
+          :side-offset="6"
+          class="pointer-events-none max-w-sm whitespace-normal break-words leading-relaxed"
+          data-testid="data-table-overflow-tooltip"
+        >
+          {{ overflowTooltipText }}
+        </TooltipContent>
+      </Tooltip>
       <div
         v-if="hasTableTools || $slots['tableTools'] || $slots['tableToolsBefore'] || $slots['tableToolsIcons'] || $slots['toolbarLeft']"
         class="data-table-tools"
@@ -1780,6 +2224,7 @@ onBeforeUnmount(() => {
               'has-mobile-cards': resolvedMobileMode === 'card',
               'is-scrolled-y': isScrolledVertically,
               'has-summary-row': isSummaryRowVisible,
+              'has-docked-hscroll': showDockedHScroll,
             },
             `data-table-content--${effectiveScrollMode}`
           ]"
@@ -1909,7 +2354,14 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <table ref="tableRef" class="data-table">
+        <table ref="tableRef" class="data-table" :style="mainTableStyle">
+          <colgroup v-if="!embedded">
+            <col
+              v-for="(colStyle, colIdx) in mainColStyles"
+              :key="colIdx"
+              :style="colStyle"
+            />
+          </colgroup>
           <thead class="data-table-header">
             <tr>
               <th v-if="selectable" class="data-table-header-cell data-table-selection-cell !w-[40px] !min-w-[40px] !max-w-[40px] !overflow-visible !pl-space-4 !pr-space-1 text-left !text-clip">
@@ -1930,11 +2382,12 @@ onBeforeUnmount(() => {
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
+                  col.fixed === 'left' && isHorizontallyOverflowing && !showLeftShadow ? 'is-overflow-edge' : '',
                   col.fixed === 'right' && showRightShadow ? 'has-shadow' : '',
                   col.headerClass ?? '',
                 ]"
                 :style="{
-                  width: col.width,
+                  width: adaptiveColumnWidths[col.key] !== undefined ? `${adaptiveColumnWidths[col.key]}px` : col.width,
                   ...(col.fixed ? {
                     position: 'sticky',
                     [col.fixed]: getFixedOffset(col),
@@ -1942,11 +2395,10 @@ onBeforeUnmount(() => {
                   } : {})
                 }"
               >
-                <span v-if="col.inlineEditable" class="inline-flex items-center gap-space-1">
+                <span class="data-table-header-label inline-flex items-center gap-space-1">
                   <span>{{ col.title }}</span>
-                  <Pencil class="data-table-header-edit-icon h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
+                  <Pencil v-if="col.inlineEditable" class="data-table-header-edit-icon h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
                 </span>
-                <template v-else>{{ col.title }}</template>
               </th>
               <th
                 v-if="hasDesktopRowActions"
@@ -1958,7 +2410,15 @@ onBeforeUnmount(() => {
               </th>
             </tr>
           </thead>
-          <tbody class="data-table-body">
+          <tbody
+            ref="tableBodyRef"
+            class="data-table-body"
+            @mouseover="handleBodyMouseOver"
+            @mouseout="handleBodyMouseOut"
+            @focusin="handleBodyFocusIn"
+            @focusout="handleBodyFocusOut"
+            @pointerdown="closeOverflowTooltip"
+          >
             <tr
               v-for="(row, index) in data"
               :key="getRowKey(row, index)"
@@ -2024,6 +2484,7 @@ onBeforeUnmount(() => {
                   getAlignClass(col.align),
                   col.fixed ? `fixed-${col.fixed}` : '',
                   col.fixed === 'left' && showLeftShadow ? 'has-shadow' : '',
+                  col.fixed === 'left' && isHorizontallyOverflowing && !showLeftShadow ? 'is-overflow-edge' : '',
                   col.fixed === 'right' && showRightShadow ? 'has-shadow' : '',
                   col.cellClass ?? '',
                 ]"
@@ -2093,10 +2554,41 @@ onBeforeUnmount(() => {
         class="data-table-batch-bar pointer-events-none z-[65] hidden justify-center sm:flex"
         :class="[
           effectiveScrollMode === 'contained' ? 'absolute inset-x-0 bottom-1' : 'sticky bottom-[52px] my-space-2',
-          { 'data-table-batch-bar--above-floating-footer': !isSummaryRowVisible && effectiveScrollMode === 'contained' },
+          {
+            'data-table-batch-bar--above-floating-footer': !isSummaryRowVisible && effectiveScrollMode === 'contained',
+            'is-above-hscroll': !isSummaryRowVisible && effectiveScrollMode === 'contained' && showDockedHScroll,
+          },
         ]"
       >
         <slot name="batch-bar" :selected-rows="selectedRowsOnPage" />
+      </div>
+      <div
+        v-if="showDockedHScroll && !isSummaryRowVisible"
+        class="data-table-hscroll-bar hidden shrink-0 items-center px-space-1 py-space-1 sm:flex"
+        :class="{ 'mb-16': effectiveScrollMode === 'contained' }"
+      >
+        <div
+          ref="hScrollTrackRef"
+          role="scrollbar"
+          aria-orientation="horizontal"
+          aria-label="表格横向滚动条"
+          :aria-valuenow="Math.round(scrollLeft)"
+          aria-valuemin="0"
+          :aria-valuemax="Math.round(maxScrollLeft)"
+          tabindex="0"
+          data-testid="data-table-hscroll-bar"
+          class="data-table-hscroll-track relative h-2.5 w-full cursor-pointer select-none rounded-pill bg-muted/80 ring-1 ring-border/60 transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
+          @pointerdown="handleHScrollTrackPointerDown"
+          @keydown="handleHScrollKeydown"
+        >
+          <div
+            data-testid="data-table-hscroll-thumb"
+            class="data-table-hscroll-thumb absolute inset-y-0 rounded-pill bg-muted-foreground/45 transition-colors hover:bg-muted-foreground/65"
+            :class="{ 'bg-muted-foreground/75': isDraggingHScroll }"
+            :style="hScrollThumbStyle"
+            @pointerdown.stop.prevent="handleHScrollThumbPointerDown"
+          />
+        </div>
       </div>
       </div>
 
@@ -2107,6 +2599,7 @@ onBeforeUnmount(() => {
         :class="[
           {
             'has-mobile-cards': resolvedMobileMode === 'card',
+            'has-docked-hscroll': showDockedHScroll,
             '!mx-0 !mt-space-2 !mb-0 !pr-0': hasCustomSummaryDock,
           },
           `data-table-summary-dock--${effectiveScrollMode}`
@@ -2138,6 +2631,7 @@ onBeforeUnmount(() => {
               :has-desktop-row-actions="hasDesktopRowActions"
               :show-left-shadow="showLeftShadow"
               :show-right-shadow="showRightShadow"
+              :is-overflowing="isHorizontallyOverflowing"
               :get-fixed-offset="getSummaryFixedOffset"
               :summary-data="props.summaryData ?? null"
               :loading="props.summaryLoading ?? false"
@@ -2150,6 +2644,33 @@ onBeforeUnmount(() => {
               @retry="emit('summary-retry')"
             />
           </table>
+        </div>
+        <div
+          v-if="showDockedHScroll"
+          class="data-table-hscroll-bar mt-space-1 hidden shrink-0 items-center px-space-1 sm:flex"
+        >
+          <div
+            ref="hScrollTrackRef"
+            role="scrollbar"
+            aria-orientation="horizontal"
+            aria-label="表格横向滚动条"
+            :aria-valuenow="Math.round(scrollLeft)"
+            aria-valuemin="0"
+            :aria-valuemax="Math.round(maxScrollLeft)"
+            tabindex="0"
+            data-testid="data-table-hscroll-bar"
+            class="data-table-hscroll-track relative h-2.5 w-full cursor-pointer select-none rounded-pill bg-muted/80 ring-1 ring-border/60 transition-colors hover:bg-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/50"
+            @pointerdown="handleHScrollTrackPointerDown"
+            @keydown="handleHScrollKeydown"
+          >
+            <div
+              data-testid="data-table-hscroll-thumb"
+              class="data-table-hscroll-thumb absolute inset-y-0 rounded-pill bg-muted-foreground/45 transition-colors hover:bg-muted-foreground/65"
+              :class="{ 'bg-muted-foreground/75': isDraggingHScroll }"
+              :style="hScrollThumbStyle"
+              @pointerdown.stop.prevent="handleHScrollThumbPointerDown"
+            />
+          </div>
         </div>
       </div>
 
@@ -2353,11 +2874,14 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
 
 // ==================== 表格样式 ====================
 .data-table {
-  width: 100%;
-  border-collapse: separate;  // 改为 separate 以支持 sticky
-  border-spacing: 0;
-  table-layout: fixed;
-  min-width: max-content;  // 确保表格不被压缩
+  width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; min-width: max-content;
+  &.is-measuring {
+    table-layout: auto !important; width: max-content !important; min-width: 0 !important;
+    col, th { width: auto !important; min-width: 0 !important; max-width: none !important; }
+    .data-table-selection-cell { width: 40px !important; min-width: 40px !important; max-width: 40px !important; }
+    .data-table-actions-header, .data-table-actions-cell { width: auto !important; min-width: 0 !important; max-width: none !important; }
+    .data-table-cell--multiline { white-space: normal !important; max-width: 320px !important; }
+  }
 }
 
 .data-table-mobile-list {
@@ -2973,14 +3497,12 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
     }
 
     .data-table-content {
-      min-height: 0;
-      padding: 0 4px 16px;
-      margin: 0 -4px;
-
+      min-height: 0; padding: 0 4px 16px; margin: 0 -4px;
+      &.has-docked-hscroll { padding-left: 0; padding-right: 0; margin-left: 0; margin-right: 0; }
+      &::-webkit-scrollbar:horizontal { display: none; height: 0; }
       &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
-        scrollbar-gutter: stable;
-        margin-right: -12px;
-        padding-bottom: 76px;
+        scrollbar-gutter: stable; margin-right: -12px; padding-bottom: 76px;
+        &.has-docked-hscroll { margin-right: -8px; &:not(.has-summary-row) { padding-bottom: 12px; } }
       }
 
       &:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement)::before {
@@ -3018,14 +3540,11 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
       }
     }
 
-    .data-table-batch-bar--above-floating-footer { bottom: 68px; }
+    .data-table-batch-bar--above-floating-footer { bottom: 68px; &.is-above-hscroll { bottom: 92px; } }
     .data-table-summary-dock {
       margin: 2px -4px -6px -4px;
-      &:not(.data-table-summary-dock--page):not(.data-table-summary-dock--none) {
-        margin-right: -12px;
-        padding-right: var(--data-table-scrollbar-width, 0px);
-        .data-table-summary-scroller { scrollbar-gutter: stable; }
-      }
+      &.has-docked-hscroll { margin-left: 0; margin-right: 0; .data-table-summary-scroller { padding-left: 0; padding-right: 0; } }
+      &:not(.data-table-summary-dock--page):not(.data-table-summary-dock--none) { margin-right: -12px; padding-right: var(--data-table-scrollbar-width, 0px); &.has-docked-hscroll { margin-right: -8px; } .data-table-summary-scroller { scrollbar-gutter: stable; } }
     }
     .data-table-summary-scroller { padding: 6px 4px; }
     &.data-table-card--has-batch-bar:not(.data-table-card--has-summary) .data-table-content:not(.data-table-content--page):not(.data-table-content--none):not(.data-table-content--replacement) {
@@ -3079,105 +3598,54 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         -webkit-backdrop-filter: blur(var(--surface-table-header-blur)) saturate(160%);
       }
 
-      &.fixed-left.has-shadow {
-        background: var(--surface-table-header);
-        box-shadow: 8px 0 12px -4px hsl(var(--foreground) / 0.05), inset 0 1px 0 var(--surface-glass-border);
-      }
-
-      &.fixed-right.has-shadow,
-      &.data-table-actions-header.has-shadow {
-        background: var(--surface-table-header);
-        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.07), inset 0 1px 0 var(--surface-glass-border);
-      }
+      &.fixed-left.is-overflow-edge { background: var(--surface-table-header); box-shadow: 1px 0 0 var(--hairline), inset 0 1px 0 var(--surface-glass-border); }
+      &.fixed-left.has-shadow { background: var(--surface-table-header); box-shadow: 1px 0 0 hsl(var(--border)), 10px 0 16px -6px hsl(var(--foreground) / 0.12), inset 0 1px 0 var(--surface-glass-border); }
+      &.fixed-right.has-shadow, &.data-table-actions-header.has-shadow { background: var(--surface-table-header); box-shadow: -1px 0 0 hsl(var(--border)), -10px 0 16px -6px hsl(var(--foreground) / 0.12), inset 0 1px 0 var(--surface-glass-border); }
     }
 
     .data-table-row > .data-table-cell {
-      height: 56px;
-      padding: 10px 16px;
-      background: hsl(var(--card));
-      border-top: 1px solid var(--hairline);
-      border-bottom: 1px solid var(--hairline);
+      height: 56px; padding: 10px 16px; background: hsl(var(--card)); border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);
       box-shadow: 0 2px 8px -4px hsl(var(--foreground) / 0.06), inset 0 1px 0 hsl(var(--card));
-      transition: background-color var(--duration-base) var(--ease-standard),
-        border-color var(--duration-base) var(--ease-standard),
-        box-shadow var(--duration-base) var(--ease-standard);
-      &:first-child {
-        border-left: 1px solid var(--hairline);
-        border-top-left-radius: var(--radius-lg);
-        border-bottom-left-radius: var(--radius-lg);
-      }
-
-      &:last-child {
-        border-right: 1px solid var(--hairline);
-        border-top-right-radius: var(--radius-lg);
-        border-bottom-right-radius: var(--radius-lg);
-      }
+      transition: background-color var(--duration-base) var(--ease-standard), border-color var(--duration-base) var(--ease-standard), box-shadow var(--duration-base) var(--ease-standard);
+      &:first-child { border-left: 1px solid var(--hairline); border-top-left-radius: var(--radius-lg); border-bottom-left-radius: var(--radius-lg); }
+      &:last-child { border-right: 1px solid var(--hairline); border-top-right-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); }
     }
 
     .data-table-row {
-      height: auto;
-      background: transparent;
-      border-bottom: 0;
-
-      &:hover,
-      &.is-context-open {
+      height: auto; background: transparent; border-bottom: 0;
+      &:hover, &.is-context-open {
         background: transparent;
-
-        > .data-table-cell,
-        > .data-table-cell:first-child,
-        > .data-table-cell:last-child,
-        > .data-table-cell.fixed-left,
-        > .data-table-cell.fixed-right,
-        > .data-table-selection-cell,
-        > .data-table-actions-cell {
-          background: hsl(var(--card));
-          border-color: color-mix(in srgb, hsl(var(--brand)) 22%, var(--hairline));
+        > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
+        > .data-table-cell.fixed-left, > .data-table-cell.fixed-right, > .data-table-selection-cell, > .data-table-actions-cell {
+          background: hsl(var(--card)); border-color: color-mix(in srgb, hsl(var(--brand)) 22%, var(--hairline));
           box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
         }
-
-        :deep(.desktop-table-row-action),
-        :deep(.desktop-table-row-more) {
-          border-color: hsl(var(--border));
-          color: hsl(var(--foreground));
-        }
+        :deep(.desktop-table-row-action), :deep(.desktop-table-row-more) { border-color: hsl(var(--border)); color: hsl(var(--foreground)); }
       }
-
       &.is-selected, &.is-highlighted {
         > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
-        > .data-table-cell.fixed-left, > .data-table-cell.fixed-right,
-        > .data-table-selection-cell, > .data-table-actions-cell {
-          background: color-mix(in srgb, hsl(var(--brand)) 5%, hsl(var(--card)));
-          border-color: hsl(var(--brand));
+        > .data-table-cell.fixed-left, > .data-table-cell.fixed-right, > .data-table-selection-cell, > .data-table-actions-cell {
+          background: color-mix(in srgb, hsl(var(--brand)) 5%, hsl(var(--card))); border-color: hsl(var(--brand));
         }
-        &:hover {
-          > .data-table-cell, > .data-table-cell:first-child, > .data-table-cell:last-child,
-          > .data-table-cell.fixed-left, > .data-table-cell.fixed-right,
-          > .data-table-selection-cell, > .data-table-actions-cell {
-            background: color-mix(in srgb, hsl(var(--brand)) 9%, hsl(var(--card)));
-            box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
-          }
+        &:hover > .data-table-cell, &:hover > .data-table-cell:first-child, &:hover > .data-table-cell:last-child,
+        &:hover > .data-table-cell.fixed-left, &:hover > .data-table-cell.fixed-right, &:hover > .data-table-selection-cell, &:hover > .data-table-actions-cell {
+          background: color-mix(in srgb, hsl(var(--brand)) 9%, hsl(var(--card)));
+          box-shadow: 0 10px 22px -12px hsl(var(--foreground) / 0.12), inset 0 1px 0 hsl(var(--card));
         }
       }
-
-      &.has-multiline > .data-table-cell {
-        vertical-align: middle;
+      &.has-multiline > .data-table-cell { vertical-align: middle; }
+      > .data-table-cell.fixed-left.is-overflow-edge { box-shadow: 1px 0 0 var(--hairline), 4px 0 8px -4px hsl(var(--foreground) / 0.05), 0 2px 8px -4px hsl(var(--foreground) / 0.06); }
+      > .data-table-cell.fixed-left.has-shadow, &:hover > .data-table-cell.fixed-left.has-shadow, &.is-context-open > .data-table-cell.fixed-left.has-shadow, &.is-selected:hover > .data-table-cell.fixed-left.has-shadow {
+        box-shadow: 1px 0 0 hsl(var(--border)), 10px 0 16px -6px hsl(var(--foreground) / 0.12), 0 2px 8px -4px hsl(var(--foreground) / 0.06);
+      }
+      > .data-table-cell.fixed-right.has-shadow, &:hover > .data-table-cell.fixed-right.has-shadow, &.is-context-open > .data-table-cell.fixed-right.has-shadow, &.is-selected:hover > .data-table-cell.fixed-right.has-shadow,
+      > .data-table-actions-cell.has-shadow, &:hover > .data-table-actions-cell.has-shadow, &.is-context-open > .data-table-actions-cell.has-shadow, &.is-selected:hover > .data-table-actions-cell.has-shadow {
+        box-shadow: -1px 0 0 hsl(var(--border)), -10px 0 16px -6px hsl(var(--foreground) / 0.12), 0 2px 8px -4px hsl(var(--foreground) / 0.06);
       }
     }
 
-    .data-table-cell--multiline {
-      white-space: normal;
-      overflow-wrap: anywhere;
-      vertical-align: middle;
-    }
-
-    .data-table-actions-cell {
-      box-shadow: none;
-
-      &.has-shadow {
-        box-shadow: -10px 0 14px -8px hsl(var(--foreground) / 0.08);
-      }
-    }
-
+    .data-table-cell--multiline { white-space: normal; overflow-wrap: anywhere; vertical-align: middle; }
+    .data-table-actions-cell { box-shadow: none; }
     .data-table-empty-cell {
       background: hsl(var(--card));
       border: 1px solid var(--hairline);

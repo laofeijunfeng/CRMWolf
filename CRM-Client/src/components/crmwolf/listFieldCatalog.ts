@@ -34,8 +34,13 @@ export interface ListFieldOption {
   label: string
 }
 
+export type DataTableColumnWidthBehavior = 'auto' | 'fixed' | 'grow'
+
 export interface ListFieldColumnConfig {
   width?: string
+  minWidth?: string | number | undefined
+  maxWidth?: string | number | undefined
+  widthBehavior?: DataTableColumnWidthBehavior | undefined
   align?: 'left' | 'center' | 'right'
   fixed?: 'left' | 'right' | undefined
   hideable?: boolean | undefined
@@ -130,6 +135,9 @@ export interface DataTableColumn {
   group?: string
   role?: ListFieldRole
   width?: string
+  minWidth?: string | number | undefined
+  maxWidth?: string | number | undefined
+  widthBehavior?: DataTableColumnWidthBehavior | undefined
   align?: 'left' | 'center' | 'right'
   fixed?: 'left' | 'right' | undefined
   hideable?: boolean | undefined
@@ -394,6 +402,9 @@ export function projectListFieldCatalog(
         ...(field.group !== undefined ? { group: field.group } : {})
       }
       if (column.width !== undefined) projected.width = column.width
+      if (column.minWidth !== undefined) projected.minWidth = column.minWidth
+      if (column.maxWidth !== undefined) projected.maxWidth = column.maxWidth
+      if (column.widthBehavior !== undefined) projected.widthBehavior = column.widthBehavior
       if (column.align !== undefined) projected.align = column.align
       if (column.fixed !== undefined) projected.fixed = column.fixed
       if (column.hideable !== undefined) projected.hideable = column.hideable

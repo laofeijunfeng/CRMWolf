@@ -311,6 +311,52 @@ describe('CRM-318 InlineEditCell', () => {
     expect(normalized.status).toBe('PENDING')
     expect(normalized.operation_id).toBe('op_pending_202')
   })
+
+  it('avoids negative-margin clipping on inner button and preserves truncation-safe hierarchy across all 6 edit types', () => {
+    const cases = [
+      { type: 'text', align: 'left', value: '无锡' },
+      { type: 'industry', align: 'left', value: '新能源' },
+      { type: 'select', align: 'left', value: '51-200人' },
+      { type: 'date', align: 'left', value: '2026-12-31' },
+      { type: 'currency', align: 'right', value: '88000' },
+      { type: 'number', align: 'right', value: '50' },
+    ] as const
+
+    for (const item of cases) {
+      const wrapper = mount(InlineEditCell, {
+        props: {
+          type: item.type,
+          align: item.align,
+          modelValue: item.value,
+          editable: true,
+          fieldLabel: item.type,
+          testId: `clip-${item.type}`,
+          options: [{ value: item.value, label: item.value }],
+          onSave: vi.fn(async () => {}),
+        },
+        slots: { default: () => item.value },
+      })
+
+      const root = wrapper.get('[data-inline-edit-cell="true"]')
+      const trigger = wrapper.get(`[data-testid="clip-${item.type}-trigger"]`)
+      // Outer wrapper owns the edge alignment offset and must not shrink-to-fit with inline-flex + max-w-full
+      expect(root.classes()).toContain('flex')
+      expect(root.classes()).not.toContain('inline-flex')
+      expect(root.classes()).not.toContain('max-w-full')
+      if (item.align === 'left') {
+        expect(root.classes()).toContain('-ml-1.5')
+      } else {
+        expect(root.classes()).toContain('-mr-1.5')
+      }
+      // Inner button must NEVER carry negative margins or max-w-none bypass
+      expect(trigger.classes()).not.toContain('-ml-1.5')
+      expect(trigger.classes()).not.toContain('-mr-1.5')
+      expect(trigger.classes()).not.toContain('max-w-none')
+      expect(trigger.classes()).toContain('min-w-0')
+      expect(trigger.classes()).toContain('max-w-full')
+      wrapper.unmount()
+    }
+  })
 })
 
 describe('CRM-318 DataTableSelection, SummaryRow 4A, BatchActionBar & ResultView', () => {

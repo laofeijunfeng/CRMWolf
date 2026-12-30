@@ -79,11 +79,13 @@
 
         <!-- 单号列：mono font + 点击复制 -->
         <template #cell-application_number="{ row }">
-          <CopyableText
-            :value="row.application_number"
-            label="审批单号"
-            data-testid="copy-number"
-          />
+          <span class="block min-w-0 max-w-full truncate">
+            <CopyableText
+              :value="row.application_number"
+              label="审批单号"
+              data-testid="copy-number"
+            />
+          </span>
         </template>
 
         <template #cell-business_type="{ row }">
@@ -93,7 +95,7 @@
         </template>
 
         <template #cell-cc_time="{ row }">
-          <span class="font-mono text-muted-foreground text-sm">{{ row.cc_time ? formatDateRelative(row.cc_time) : '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate font-mono text-muted-foreground text-sm">{{ row.cc_time ? formatDateRelative(row.cc_time) : '-' }}</span>
         </template>
 
         <!-- 实体列 -->
@@ -103,8 +105,8 @@
 
         <!-- 产品列：沿关联商机取（License 用申请快照）；没有产品时显示「—」 -->
         <template #cell-product_name="{ row }">
-          <span v-if="row.product_name">{{ row.product_name }}</span>
-          <span v-else class="text-muted-foreground">{{ PRODUCT_EMPTY_TEXT }}</span>
+          <span v-if="row.product_name" class="block min-w-0 max-w-full truncate">{{ row.product_name }}</span>
+          <span v-else class="block min-w-0 max-w-full truncate text-muted-foreground">{{ PRODUCT_EMPTY_TEXT }}</span>
         </template>
 
         <!-- 金额列：mono font + 强调 -->
@@ -122,7 +124,7 @@
 
         <!-- 时间列：relative time -->
         <template #cell-created_time="{ row }">
-          <span class="font-mono text-muted-foreground text-sm">
+          <span class="block min-w-0 max-w-full truncate font-mono text-muted-foreground text-sm">
             {{ formatDateRelative(row.created_time) }}
           </span>
         </template>

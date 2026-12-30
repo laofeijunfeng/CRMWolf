@@ -34,7 +34,6 @@ import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { formatCurrency } from '@/utils/format'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   Dialog,
   DialogContent,
@@ -2375,7 +2374,7 @@ defineExpose({
           :test-id="`customer-inline-city-${row.id}`"
           :on-save="(val) => handleInlineUpdateCustomer(row, { city: String(val) })"
         >
-          <span>{{ row.city || '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate">{{ row.city || '-' }}</span>
         </InlineEditCell>
       </template>
 
@@ -2416,7 +2415,7 @@ defineExpose({
           :test-id="`customer-inline-industry-${row.id}`"
           :on-save="(val) => handleInlineUpdateCustomer(row, { industry: String(val) })"
         >
-          <span>{{ industryLabel(row) || '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate">{{ industryLabel(row) || '-' }}</span>
         </InlineEditCell>
       </template>
 
@@ -2451,9 +2450,9 @@ defineExpose({
           @view-all="openCustomerJourneys(row.id)"
         >
           <template #trigger>
-            <div class="inline-flex items-center gap-control whitespace-nowrap" data-testid="customer-deal-journey-trigger">
-              <StatusBadge :status="customerDerivedStatusKey(row)" type="customerDerived" />
-              <span v-if="row.derived_stage_hint" class="customer-status-stage-hint text-caption leading-[var(--line-height-body)] text-muted-foreground">{{ row.derived_stage_hint }}</span>
+            <div class="inline-flex min-w-0 max-w-full items-center gap-control whitespace-nowrap" data-testid="customer-deal-journey-trigger">
+              <StatusBadge class="shrink-0" :status="customerDerivedStatusKey(row)" type="customerDerived" />
+              <span v-if="row.derived_stage_hint" class="customer-status-stage-hint min-w-0 truncate text-caption leading-[var(--line-height-body)] text-muted-foreground">{{ row.derived_stage_hint }}</span>
             </div>
           </template>
         </CustomerDealJourneyHoverCard>
@@ -2515,12 +2514,7 @@ defineExpose({
         {{ row.touchpoint_count_30d ?? 0 }}
       </template>
       <template #cell-last_touchpoint_summary="{ row }">
-        <Tooltip v-if="row.last_touchpoint_summary">
-          <TooltipTrigger as-child>
-            <span class="block max-w-full truncate text-muted-foreground">{{ row.last_touchpoint_summary }}</span>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-sm whitespace-pre-wrap">{{ row.last_touchpoint_summary }}</TooltipContent>
-        </Tooltip>
+        <span v-if="row.last_touchpoint_summary" class="block min-w-0 max-w-full truncate text-muted-foreground">{{ row.last_touchpoint_summary }}</span>
         <span v-else class="text-muted-foreground">-</span>
       </template>
       <template #cell-has_overdue_followup="{ row }">

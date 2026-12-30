@@ -1216,15 +1216,15 @@ watch(
 
       <template #cell-license_expiry="{ row }">
         <span
-          class="inline-flex items-center gap-space-2 whitespace-nowrap text-caption font-semibold tabular-nums"
+          class="inline-flex min-w-0 max-w-full items-center gap-space-2 whitespace-nowrap text-caption font-semibold tabular-nums"
           :class="campaignTextToneClass(row.entity.license_expiry_tone)"
         >
           <span
-            class="h-3.5 w-1 rounded-pill"
+            class="h-3.5 w-1 shrink-0 rounded-pill"
             :class="campaignIndicatorBgClass(row.entity.license_expiry_tone)"
             aria-hidden="true"
           />
-          {{ row.entity.license_expiry_label || '未授权' }}
+          <span class="min-w-0 truncate">{{ row.entity.license_expiry_label || '未授权' }}</span>
         </span>
       </template>
 
@@ -1269,7 +1269,7 @@ watch(
             <Progress
               :model-value="row.entity.cumulative_progress_percent ?? 0"
               :tone="businessJourneyProgressTone(toBoardStage(row.entity.board_stage))"
-              class="h-1.5 flex-1"
+              class="h-1.5 min-w-[48px] flex-1"
               :aria-label="`${row.entity.name} 累计进度 ${row.entity.cumulative_progress_percent ?? 0}%`"
             />
             <span class="w-8 shrink-0 text-right text-caption font-medium tabular-nums text-muted-foreground">
@@ -1280,7 +1280,7 @@ watch(
       </template>
 
       <template #cell-opportunity_amount="{ row }">
-        <span class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
+        <span class="min-w-0 max-w-full truncate whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground">
           {{ formatCampaignCurrency(row.entity.opportunity_amount ?? 0) }}
         </span>
       </template>
@@ -1303,7 +1303,7 @@ watch(
           </span>
           <span
             v-else-if="row.entity.contract_amount !== null && row.entity.contract_amount !== undefined"
-            class="whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground"
+            class="min-w-0 max-w-full truncate whitespace-nowrap text-control-sm font-semibold tabular-nums text-foreground"
           >
             {{ formatCampaignCurrency(row.entity.contract_amount) }}
           </span>

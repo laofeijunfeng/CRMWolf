@@ -75,8 +75,8 @@ function hasDisabledReason(action: ActionConfig): boolean {
       @click="executeAction($event, action)"
     >
       <component :is="action.icon" v-if="action.icon" class="desktop-table-row-action-icon" aria-hidden="true" />
-      <span class="desktop-table-row-action-copy">
-        <span>{{ action.label }}</span>
+      <span class="desktop-table-row-action-copy min-w-0 overflow-hidden">
+        <span class="max-w-full truncate">{{ action.label }}</span>
         <span v-if="hasDisabledReason(action)" class="desktop-table-row-action-reason">{{ action.disabledReason }}</span>
       </span>
     </Button>

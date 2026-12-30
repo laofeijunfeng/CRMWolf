@@ -100,7 +100,7 @@ async function handleSave(nextValue: string | number): Promise<void> {
   >
     <span
       v-if="hasValue"
-      class="tone-surface inline-flex items-center gap-space-1 rounded-pill px-space-2 py-0.5 text-caption font-medium"
+      class="tone-surface inline-flex min-w-0 max-w-full items-center gap-space-1 rounded-pill px-space-2 py-0.5 text-caption font-medium"
       :data-tone="currentTone"
     >
       <span
@@ -109,7 +109,7 @@ async function handleSave(nextValue: string | number): Promise<void> {
         :class="campaignIndicatorBgClass(currentTone)"
         aria-hidden="true"
       />
-      <span class="truncate">{{ currentLabel }}</span>
+      <span class="min-w-0 truncate">{{ currentLabel }}</span>
     </span>
     <span v-else class="text-caption text-muted-foreground">—</span>
   </InlineEditCell>

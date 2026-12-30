@@ -1225,7 +1225,7 @@ watchEffect(() => {
           :test-id="`lead-inline-product_name-${row.id}`"
           :on-save="(val) => handleInlineUpdateLead(row, { product_public_id: String(val) })"
         >
-          <span>{{ formatProductIntentName(row) }}</span>
+          <span class="block min-w-0 max-w-full truncate">{{ formatProductIntentName(row) }}</span>
         </InlineEditCell>
       </template>
 
@@ -1243,7 +1243,7 @@ watchEffect(() => {
           :test-id="`lead-inline-city-${row.id}`"
           :on-save="(val) => handleInlineUpdateLead(row, { city: String(val) })"
         >
-          <span>{{ row.city || '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate">{{ row.city || '-' }}</span>
         </InlineEditCell>
       </template>
 

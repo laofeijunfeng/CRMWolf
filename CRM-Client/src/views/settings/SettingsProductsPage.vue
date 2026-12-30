@@ -440,8 +440,8 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
       <template #cell-name="{ row }">
-        <div class="font-medium text-foreground">{{ row.name }}</div>
-        <div class="mt-1 text-xs text-muted-foreground">{{ row.description || '暂无描述' }}</div>
+        <div class="min-w-0 max-w-full truncate font-medium text-foreground">{{ row.name }}</div>
+        <div class="mt-1 min-w-0 max-w-full truncate text-xs text-muted-foreground">{{ row.description || '暂无描述' }}</div>
       </template>
       <template #cell-status="{ row }">
         <StatusBadge
@@ -451,17 +451,17 @@ watch([hasAccess, teamId], (): void => {
         />
       </template>
       <template #cell-modules="{ row }">
-        <div class="text-sm">
+        <div class="min-w-0 max-w-full truncate text-sm">
           模块：{{ row.modules.length }} 个
           <span v-if="row.modules.find((module) => module.module_role === 'BASE')">
             ；基础模块：{{ row.modules.find((module) => module.module_role === 'BASE')?.name }}
           </span>
         </div>
-        <div class="mt-1 space-y-1">
+        <div class="mt-1 min-w-0 space-y-1">
           <div
             v-for="module in row.modules"
             :key="module.public_id"
-            class="text-sm text-muted-foreground"
+            class="min-w-0 max-w-full truncate text-sm text-muted-foreground"
           >
             {{ module.name }}
           </div>

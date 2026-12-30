@@ -1001,7 +1001,7 @@ defineExpose({
           <AmountText :value="row.total_amount" />
           <span
             v-if="row.standard_unit_price !== null && row.standard_unit_price !== undefined"
-            class="inline-flex items-center gap-0.5 text-caption text-muted-foreground"
+            class="inline-flex min-w-0 max-w-full items-center gap-0.5 truncate text-caption text-muted-foreground"
           >
             <span>客单价</span>
             <AmountText :value="row.standard_unit_price" size="sm" />
@@ -1028,7 +1028,7 @@ defineExpose({
       <!-- 签署日期（含创建时间） -->
       <template #cell-signing_date="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="tabular-nums text-body text-foreground">{{ formatDate(row.signing_date) }}</span>
+          <span class="min-w-0 max-w-full truncate tabular-nums text-body text-foreground">{{ formatDate(row.signing_date) }}</span>
           <span
             v-if="row.created_time"
             class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"

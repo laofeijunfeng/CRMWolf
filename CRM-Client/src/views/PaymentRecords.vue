@@ -1029,11 +1029,11 @@ defineExpose({
       </template>
 
       <template #cell-purchase_type="{ row }">
-        <div class="payment-record-purchase-lines grid gap-space-1">
+        <div class="payment-record-purchase-lines grid min-w-0 gap-space-1">
           <div
             v-for="segment in purchaseSegmentsById.get(row.id)"
             :key="segment.key"
-            class="min-h-space-4 content-center"
+            class="min-h-space-4 min-w-0 content-center truncate"
           >
             <StatusBadge
               v-if="segment.purchaseType"
@@ -1046,11 +1046,11 @@ defineExpose({
       </template>
 
       <template #cell-purchase_headcount="{ row }">
-        <div class="payment-record-purchase-lines grid gap-space-1">
+        <div class="payment-record-purchase-lines grid min-w-0 gap-space-1">
           <div
             v-for="segment in purchaseSegmentsById.get(row.id)"
             :key="segment.key"
-            class="min-h-space-4 content-center"
+            class="min-h-space-4 min-w-0 content-center truncate"
           >
             {{ segment.headcount === null ? '—' : `${segment.headcount} 人` }}
           </div>
@@ -1058,11 +1058,11 @@ defineExpose({
       </template>
 
       <template #cell-purchase_amount="{ row }">
-        <div class="payment-record-purchase-lines grid gap-space-1">
+        <div class="payment-record-purchase-lines grid min-w-0 gap-space-1">
           <div
             v-for="segment in purchaseSegmentsById.get(row.id)"
             :key="segment.key"
-            class="min-h-space-4 content-center"
+            class="min-h-space-4 min-w-0 content-center truncate"
           >
             <AmountText :value="segment.amount" />
           </div>
@@ -1086,10 +1086,10 @@ defineExpose({
       <!-- 回款日期（含创建时间） -->
       <template #cell-payment_date="{ row }">
         <div class="data-table-stacked-cell">
-          <span class="whitespace-nowrap tabular-nums text-body text-foreground">{{ row.payment_date || '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate tabular-nums text-body text-foreground">{{ row.payment_date || '-' }}</span>
           <span
             v-if="row.created_time"
-            class="block min-w-0 max-w-full whitespace-nowrap text-caption tabular-nums text-muted-foreground"
+            class="block min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
           >
             {{ row.created_time.slice(0, 10) }}
           </span>

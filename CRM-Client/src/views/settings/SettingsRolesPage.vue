@@ -361,7 +361,7 @@ watch(() => route.query['action'], (action) => {
         </Button>
       </template>
       <template #cell-name="{ row }">
-        <span class="font-medium text-foreground">{{ row.name }}</span>
+        <span class="block min-w-0 max-w-full truncate font-medium text-foreground">{{ row.name }}</span>
       </template>
       <template #cell-template_key="{ row }">
         <StatusBadge
@@ -378,7 +378,7 @@ watch(() => route.query['action'], (action) => {
         <span class="tabular-nums">{{ row.member_count }}</span>
       </template>
       <template #cell-description="{ row }">
-        <span class="text-muted-foreground">{{ row.description || '-' }}</span>
+        <span class="block min-w-0 max-w-full truncate text-muted-foreground">{{ row.description || '-' }}</span>
       </template>
       <template #cell-updated_at="{ row }">
         <span class="tabular-nums">{{ formatDate(row.updated_at) }}</span>

@@ -16,7 +16,8 @@
     "prepare": "cd .. && husky install .husky",
     "lint:design-system": "node scripts/check-design-system-governance.mjs",
     "lint:design-system:all": "node scripts/check-design-system-governance.mjs --all",
-    "test:governance": "node --test scripts/tests/*.test.mjs"
+    "test:governance": "node --test scripts/tests/*.test.mjs",
+    "test:list-layout": "playwright test tests/e2e/desktop-list-layout.spec.ts"
   },
   "dependencies": {
     "@internationalized/date": "^3.12.2",

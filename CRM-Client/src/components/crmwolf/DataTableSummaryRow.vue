@@ -20,6 +20,7 @@ interface Props {
   hasDesktopRowActions: boolean
   showLeftShadow: boolean
   showRightShadow: boolean
+  isOverflowing?: boolean | undefined
   getFixedOffset: (col: DataTableColumn) => string | undefined
   summaryData: ListSummaryResponse | null
   loading: boolean
@@ -31,6 +32,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  isOverflowing: false,
   unit: '条',
   selectedRows: () => [],
 })
@@ -264,11 +266,13 @@ function getCellClasses(col: DataTableColumn, index: number): string[] {
     classes.push('data-table-summary-cell--first', 'fixed-left')
     if (props.selectable) classes.push('!pl-space-2')
     if (props.showLeftShadow) classes.push('has-shadow')
+    else if (props.isOverflowing) classes.push('is-overflow-edge')
     return classes
   }
   if (col.fixed === 'left') {
     classes.push('fixed-left')
     if (props.showLeftShadow) classes.push('has-shadow')
+    else if (props.isOverflowing) classes.push('is-overflow-edge')
   } else if (col.fixed === 'right') {
     classes.push('fixed-right')
     if (props.showRightShadow) classes.push('has-shadow')
@@ -617,17 +621,9 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
     background: hsl(var(--card));
   }
 
-  &.fixed-left.has-shadow {
-    box-shadow:
-      0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent),
-      8px 0 12px -4px hsl(var(--foreground) / 0.06);
-  }
-
-  &.fixed-right.has-shadow {
-    box-shadow:
-      0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent),
-      -10px 0 14px -8px hsl(var(--foreground) / 0.08);
-  }
+  &.fixed-left.is-overflow-edge { box-shadow: 0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent), 1px 0 0 var(--hairline); }
+  &.fixed-left.has-shadow { box-shadow: 0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent), 1px 0 0 hsl(var(--border)), 10px 0 16px -6px hsl(var(--foreground) / 0.12); }
+  &.fixed-right.has-shadow { box-shadow: 0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent), -1px 0 0 hsl(var(--border)), -10px 0 16px -6px hsl(var(--foreground) / 0.12); }
 }
 
 .data-table-summary-selection-cell {
@@ -650,11 +646,7 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
   text-align: right;
   background: hsl(var(--card));
 
-  &.has-shadow {
-    box-shadow:
-      0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent),
-      -10px 0 14px -8px hsl(var(--foreground) / 0.08);
-  }
+  &.has-shadow { box-shadow: 0 -4px 12px color-mix(in srgb, hsl(var(--foreground)) 4%, transparent), -1px 0 0 hsl(var(--border)), -10px 0 16px -6px hsl(var(--foreground) / 0.12); }
 }
 
 .data-table-summary-cell--error {

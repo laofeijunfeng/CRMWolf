@@ -558,10 +558,10 @@ useTopBarRegistration({
 
         <template #cell-name="{ row }">
           <div class="data-table-stacked-cell min-w-0">
-            <div class="flex flex-wrap items-center gap-space-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-space-2">
               <RouterLink
                 :to="`/settings/automation/${row.public_id}`"
-                class="truncate text-body font-medium text-brand hover:underline"
+                class="min-w-0 max-w-full truncate text-body font-medium text-brand hover:underline"
                 @click.stop
               >
                 {{ row.name }}
@@ -594,16 +594,16 @@ useTopBarRegistration({
                 {{ formatShortTime(row.last_run.created_time) }}
                 <span v-if="row.last_run.elapsed_ms"> · {{ formatElapsed(row.last_run.elapsed_ms) }}</span>
               </div>
-              <div class="mt-space-1 flex flex-col items-start gap-space-1">
+              <div class="mt-space-1 flex min-w-0 max-w-full flex-col items-start gap-space-1">
                 <Tooltip v-if="row.last_run.summary_text">
                   <TooltipTrigger as-child>
-                    <div class="max-w-full overflow-hidden">
+                    <div class="min-w-0 max-w-full">
                       <StatusBadge
                         type="automationRun"
                         :status="row.last_run.status"
                         :label="row.last_run.summary_text"
                         size="small"
-                        class="max-w-full truncate"
+                        class="!inline-block min-w-0 max-w-full truncate align-middle [&_.status-badge-dot]:inline-block [&_.status-badge-dot]:align-middle"
                       />
                     </div>
                   </TooltipTrigger>

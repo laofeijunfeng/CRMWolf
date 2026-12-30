@@ -1327,7 +1327,7 @@ defineExpose({
           :test-id="`opp-inline-purchase_type-${row.id}`"
           :on-save="(val) => handleInlineUpdateOpportunity(row, { purchase_type: String(val) as PurchaseType })"
         >
-          <span>{{ PURCHASE_TYPE_LABELS[row.purchase_type] ?? row.purchase_type ?? '-' }}</span>
+          <span class="block min-w-0 max-w-full truncate">{{ PURCHASE_TYPE_LABELS[row.purchase_type] ?? row.purchase_type ?? '-' }}</span>
         </InlineEditCell>
       </template>
 
@@ -1343,7 +1343,7 @@ defineExpose({
           :test-id="`opp-inline-expected_closing_date-${row.id}`"
           :on-save="(val) => handleInlineUpdateOpportunity(row, { expected_closing_date: String(val) })"
         >
-          <span class="tabular-nums">{{ formatDate(row.expected_closing_date) }}</span>
+          <span class="block min-w-0 max-w-full truncate tabular-nums">{{ formatDate(row.expected_closing_date) }}</span>
         </InlineEditCell>
       </template>
 
@@ -1355,7 +1355,7 @@ defineExpose({
           </span>
           <span
             v-if="row.win_probability !== undefined"
-            class="text-caption tabular-nums text-muted-foreground"
+            class="min-w-0 max-w-full truncate text-caption tabular-nums text-muted-foreground"
           >
             赢率 {{ row.win_probability }}%
           </span>
@@ -1385,7 +1385,7 @@ defineExpose({
           <StatusBadge :status="mapOpportunityStatus(row.status)" type="opportunity" />
           <span
             v-if="row.approval_phase"
-            class="text-caption text-muted-foreground"
+            class="min-w-0 max-w-full truncate text-caption text-muted-foreground"
           >
             审批：{{ getApprovalPhaseText(row.approval_phase) }}
           </span>

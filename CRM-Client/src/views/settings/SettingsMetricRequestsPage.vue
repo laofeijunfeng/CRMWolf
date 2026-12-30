@@ -355,6 +355,12 @@ watch([hasAccess, (): string => String(teamStore.currentTeam?.id ?? '')], () => 
           @change="handleStatusTabChange"
         />
       </template>
+      <template #cell-title="{ row }">
+        <span class="block min-w-0 max-w-full truncate">{{ row.title }}</span>
+      </template>
+      <template #cell-definition_text="{ row }">
+        <span class="block min-w-0 max-w-full truncate">{{ row.definition_text }}</span>
+      </template>
       <template #cell-created_time="{ row }">
         <span class="tabular-nums text-muted-foreground">{{ formatDateRelative(row.created_time) }}</span>
       </template>
@@ -367,7 +373,7 @@ watch([hasAccess, (): string => String(teamStore.currentTeam?.id ?? '')], () => 
         />
       </template>
       <template #cell-admin_note="{ row }">
-        <span class="[overflow-wrap:anywhere]">{{ row.admin_note ?? '—' }}</span>
+        <span class="block min-w-0 max-w-full truncate">{{ row.admin_note ?? '—' }}</span>
       </template>
       <template #mobile-card="{ row }">
         <div class="flex items-start justify-between gap-space-2">

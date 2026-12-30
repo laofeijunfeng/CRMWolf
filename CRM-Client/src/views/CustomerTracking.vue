@@ -2019,7 +2019,7 @@ watchEffect(() => {
 
       <!-- 列 1：业务类型 / 来源（严禁彩虹色，待办为中性灰胶囊，@我为柔蓝胶囊） -->
       <template #cell-business_type="{ row }">
-        <div class="flex flex-col items-start gap-0.5">
+        <div class="flex min-w-0 max-w-full flex-col items-start gap-0.5">
           <span
             v-if="row.row_kind === 'mention'"
             class="inline-flex items-center gap-1 rounded-pill bg-brand/10 px-2 py-0.5 text-caption font-medium text-brand"
@@ -2033,7 +2033,7 @@ watchEffect(() => {
           >
             {{ row.business_type_display }}
           </span>
-          <span class="truncate text-caption text-muted-foreground">
+          <span class="max-w-full truncate text-caption text-muted-foreground">
             {{ row.source_display }}
           </span>
         </div>
@@ -2076,7 +2076,7 @@ watchEffect(() => {
         <div v-if="row.row_kind === 'mention'" class="flex min-w-0 flex-col items-start gap-1">
           <button
             type="button"
-            class="inline-flex max-w-full items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-left text-caption font-medium transition-colors"
+            class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-left text-caption font-medium transition-colors"
             :class="
               row.mention.access_mode === 'redacted'
                 ? 'border-warning/30 bg-warning/10 text-tone-warning hover:bg-warning/15'
@@ -2105,7 +2105,7 @@ watchEffect(() => {
         <div v-else class="flex min-w-0 flex-col items-start gap-1">
           <button
             type="button"
-            class="inline-flex max-w-full items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-left text-caption transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/50"
+            class="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-pill border px-2.5 py-0.5 text-left text-caption transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/50"
             :class="
               row.linked_entity && !row.linked_entity.can_view
                 ? 'border-warning/30 bg-warning/10 text-tone-warning hover:bg-warning/15'
@@ -2137,10 +2137,10 @@ watchEffect(() => {
           </button>
           <span
             v-if="row.linked_entity?.entity_status_warning"
-            class="inline-flex items-center gap-1 text-caption text-tone-warning"
+            class="inline-flex min-w-0 max-w-full items-center gap-1 truncate text-caption text-tone-warning"
           >
             <AlertTriangle class="size-3 shrink-0" aria-hidden="true" />
-            {{ row.linked_entity.entity_status_warning }}
+            <span class="min-w-0 truncate">{{ row.linked_entity.entity_status_warning }}</span>
           </span>
         </div>
       </template>

@@ -492,22 +492,24 @@ watch([hasAccess, teamId], (): void => {
         </Button>
       </template>
       <template #cell-member="{ row }">
-        <div class="flex items-center gap-3">
-          <Avatar class="h-9 w-9 bg-primary text-sm font-semibold text-primary-foreground">
+        <div class="flex min-w-0 items-center gap-3">
+          <Avatar class="h-9 w-9 shrink-0 bg-primary text-sm font-semibold text-primary-foreground">
             <AvatarImage v-if="row.avatar_url" :src="row.avatar_url" alt="头像" />
             <AvatarFallback>{{ row.name?.charAt(0) || 'U' }}</AvatarFallback>
           </Avatar>
           <div class="min-w-0">
-            <div class="font-medium text-foreground">{{ row.name }}</div>
-            <div class="mt-1 text-xs text-muted-foreground">
+            <div class="truncate font-medium text-foreground">{{ row.name }}</div>
+            <div class="mt-1 truncate text-xs text-muted-foreground">
               {{ row.email }}
             </div>
           </div>
         </div>
       </template>
       <template #cell-roles="{ row }">
-        <Badge v-for="role in row.roles" :key="role.id" variant="outline">{{ role.name }}</Badge>
-        <Badge v-if="row.roles.length === 0" variant="secondary">暂无角色</Badge>
+        <div class="flex min-w-0 flex-wrap items-center gap-1">
+          <Badge v-for="role in row.roles" :key="role.id" variant="outline">{{ role.name }}</Badge>
+          <Badge v-if="row.roles.length === 0" variant="secondary">暂无角色</Badge>
+        </div>
       </template>
       <template #cell-joined_at="{ row }">
         <span class="tabular-nums">{{ formatDate(row.joined_at) }}</span>

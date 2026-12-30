@@ -393,9 +393,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="inline-edit-cell relative inline-flex max-w-full min-w-0 items-center"
+    class="inline-edit-cell relative flex min-w-0 items-center"
     :class="[
-      align === 'right' ? 'w-full justify-end' : align === 'center' ? 'w-full justify-center' : '',
+      align === 'right'
+        ? (editable && !(isEditing && isTextLike) ? '-mr-1.5 justify-end' : 'justify-end')
+        : align === 'center'
+          ? 'justify-center'
+          : (editable && !(isEditing && isTextLike) ? '-ml-1.5' : ''),
       {
         'is-editable': editable && !isEditing,
         'is-editing': isEditing,
@@ -414,7 +418,7 @@ onBeforeUnmount(() => {
         <Tooltip>
           <TooltipTrigger as-child>
             <span
-              class="inline-flex max-w-full items-center gap-space-1 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/45"
+              class="inline-flex min-w-0 max-w-full items-center gap-space-1 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring/45"
               :class="{
                 'inline-edit-readonly--locked cursor-not-allowed border border-hairline bg-muted/70 px-space-2 py-0.5 text-muted-foreground': locked,
               }"
@@ -423,7 +427,7 @@ onBeforeUnmount(() => {
               :data-testid="testId ? `${testId}-readonly` : undefined"
             >
               <Lock v-if="locked" class="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span class="inline-flex min-w-0 items-center"><slot /></span>
+              <span :class="type === 'text' || type === 'industry' ? 'block min-w-0 max-w-full truncate' : 'inline-flex min-w-0 max-w-full items-center overflow-hidden'"><slot /></span>
             </span>
           </TooltipTrigger>
           <TooltipContent side="top" class="inline-flex items-center gap-1.5">
@@ -432,11 +436,10 @@ onBeforeUnmount(() => {
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <span v-else class="inline-flex max-w-full items-center gap-space-1 rounded-sm">
-        <span class="inline-flex min-w-0 items-center"><slot /></span>
+      <span v-else class="inline-flex min-w-0 max-w-full items-center gap-space-1 rounded-sm">
+        <span :class="type === 'text' || type === 'industry' ? 'block min-w-0 max-w-full truncate' : 'inline-flex min-w-0 max-w-full items-center overflow-hidden'"><slot /></span>
       </span>
     </template>
-
     <!-- 2. 可编辑且当前在文本/数字/货币输入态 -->
     <template v-else-if="isEditing && isTextLike">
       <div class="relative inline-flex w-full min-w-[108px] items-center">
@@ -476,10 +479,9 @@ onBeforeUnmount(() => {
         <PopoverTrigger as-child>
           <button
             type="button"
-            class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
+            class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] min-w-0 max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
             :class="[
-              type === 'select' || type === 'date' ? 'w-max shrink-0 max-w-none' : 'max-w-full',
-              align === 'right' ? '-mr-1.5 justify-end' : align === 'center' ? '' : '-ml-1.5',
+              align === 'right' ? 'justify-end' : '',
               {
                 '!border-brand !bg-brand/10 !text-brand': isEditing && popoverOpen,
                 '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt,
@@ -497,7 +499,7 @@ onBeforeUnmount(() => {
             />
             <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
             <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
-            <span :class="type === 'select' || type === 'date' ? 'inline-flex shrink-0 items-center' : 'inline-flex min-w-0 items-center overflow-hidden'"><slot /></span>
+            <span :class="type === 'industry' ? 'block min-w-0 max-w-full truncate' : 'inline-flex min-w-0 max-w-full items-center overflow-hidden'"><slot /></span>
             <ChevronDown
               v-if="isEditing && popoverOpen"
               class="ml-1 h-3.5 w-3.5 shrink-0 text-brand"
@@ -690,9 +692,9 @@ onBeforeUnmount(() => {
     <template v-else>
       <button
         type="button"
-        class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
+        class="group -my-0.5 inline-flex min-h-[var(--control-h-sm)] min-w-0 max-w-full cursor-pointer items-center rounded-sm border border-transparent bg-transparent px-1.5 py-0.5 text-left text-inherit transition-colors hover:enabled:border-brand/30 hover:enabled:bg-brand/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring/45"
         :class="[
-          align === 'right' ? '-mr-1.5 justify-end' : align === 'center' ? '' : '-ml-1.5',
+          align === 'right' ? 'justify-end' : '',
           { '!border-success/30 !bg-success/10 !text-tone-success': showSavedReceipt },
         ]"
         :disabled="isSaving"
@@ -707,7 +709,7 @@ onBeforeUnmount(() => {
         />
         <Loader2 v-if="isSaving" class="mr-1 h-3.5 w-3.5 shrink-0 animate-spin text-brand" aria-hidden="true" />
         <Check v-else-if="showSavedReceipt" class="mr-1 h-3.5 w-3.5 shrink-0 text-tone-success" aria-hidden="true" />
-        <span class="inline-flex min-w-0 items-center overflow-hidden"><slot /></span>
+        <span :class="type === 'text' ? 'block min-w-0 max-w-full truncate' : 'inline-flex min-w-0 max-w-full items-center overflow-hidden'"><slot /></span>
         <Pencil
           v-if="align !== 'right' && !showSavedReceipt && !isSaving"
           class="h-3 w-0 shrink-0 overflow-hidden text-brand opacity-0 transition-[width,opacity,margin] group-hover:ml-1 group-hover:w-3 group-hover:opacity-75 group-focus-visible:ml-1 group-focus-visible:w-3 group-focus-visible:opacity-75"

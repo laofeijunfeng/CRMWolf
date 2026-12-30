@@ -895,7 +895,7 @@ defineExpose({
       <!-- 计划编号 -->
       <template #cell-plan_number="{ row }">
         <span
-          class="number-cell number-cell-link"
+          class="number-cell number-cell-link block min-w-0 max-w-full truncate"
           @click.stop="handleViewDetail(row as PaymentPlanWithDetails)"
         >
           {{ row.plan_number || `#${row.id}` }}
@@ -904,7 +904,7 @@ defineExpose({
 
       <!-- 客户名称 -->
       <template #cell-customer_name="{ row }">
-        <span class="customer-name-link">{{ row.customer_name || '-' }}</span>
+        <span class="customer-name-link block min-w-0 max-w-full truncate">{{ row.customer_name || '-' }}</span>
       </template>
 
       <!-- 计划金额 -->
