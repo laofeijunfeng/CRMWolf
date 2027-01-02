@@ -210,6 +210,41 @@ describe('DataTableSummaryRow', () => {
     await errorWrapper.get('[data-testid="data-table-summary-retry"]').trigger('click')
     expect(errorWrapper.emitted('retry')).toEqual([[]])
   })
+  it('keeps zero currency/numeric summary metrics in neutral tone without blue/brand highlight (CRM-338)', () => {
+    const zeroSummary: ListSummaryResponse = {
+      total: 3,
+      columns: {
+        total_amount: { kind: 'currency', sum: 0, avg: 0, min: 0, max: 0, filled_count: 3, empty_count: 0 },
+      },
+      hidden_columns: [],
+    }
+    const wrapper = mountSummaryRow({
+      total: 3,
+      summaryData: zeroSummary,
+    })
+    const amountCell = wrapper.get('[data-testid="summary-cell-total_amount"]')
+    expect(amountCell.classes()).not.toContain('summary-metric-trigger--currency')
+
+    const selectedWrapper = mountSummaryRow({
+      total: 3,
+      summaryData: zeroSummary,
+      selectable: true,
+      selectedRows: [{ id: 1, opportunity_name: '项目零', total_amount: 0, owner_name: '张三' }],
+    })
+    expect(selectedWrapper.get('[data-testid="data-table-selected-subtotal-badge"]').text()).toBe('已选小计')
+    expect(selectedWrapper.get('.summary-first-cell').text()).toContain('全量 3 条')
+    const selectedAmountCell = selectedWrapper.get('[data-testid="summary-cell-total_amount"]')
+    expect(selectedAmountCell.classes()).not.toContain('!text-brand')
+    expect(selectedAmountCell.classes()).not.toContain('summary-metric-trigger--currency')
+  })
+
+  it("counts empty records in the list's own unit, in both the dataset and the selection subtotal (CRM-338)", () => {
+    const dateCell = '[data-testid="summary-cell-expected_closing_date"]'
+    expect(mountSummaryRow({ unit: '份' }).get(dateCell).text()).toContain('5 份')
+
+    const selection = mountSummaryRow({ unit: '份', selectable: true, selectedRows: [{ id: 1, expected_closing_date: null }] })
+    expect(selection.get(dateCell).text()).toContain('1 份')
+  })
 })
 
 describe('MobileListSummaryBar', () => {
@@ -292,7 +327,7 @@ describe('DataTable summary integration', () => {
     { id: 1, opportunity_name: '项目 A', total_amount: 100000, owner_name: '张三' },
   ]
 
-  it('renders concise total copy and centered pagination slot when summaryEnabled is true', () => {
+  it('omits redundant total-text in pagination footer when summary row is visible (CRM-338)', () => {
     const wrapper = trackMount(
       mount(DataTable, {
         props: {
@@ -308,11 +343,37 @@ describe('DataTable summary integration', () => {
       }),
     )
 
-    expect(wrapper.get('.total-text').text()).toBe('共 120 条')
+    expect(wrapper.find('.total-text').exists()).toBe(false)
     expect(wrapper.find('.data-table-pagination').exists()).toBe(true)
     expect(wrapper.get('.data-table-card').classes()).toContain('data-table-card--has-summary')
   })
 
+  it('reports the total in the footer and mobile list end again when the summary fails (CRM-338)', async () => {
+    const wrapper = trackMount(
+      mount(DataTable, {
+        props: {
+          fields: tableFields,
+          data: tableRows,
+          rowKey: 'id',
+          total: 120,
+          page: 1,
+          pageSize: 20,
+          summaryEnabled: true,
+          summaryData: sampleSummaryData,
+          mobileInfiniteScroll: true,
+          mobileHasMore: false,
+        },
+      }),
+    )
+    expect(wrapper.find('.total-text').exists()).toBe(false)
+    expect(wrapper.get('.mobile-infinite-caption--done').text()).toBe('已加载全部')
+
+    await wrapper.setProps({ summaryError: '汇总计算失败', summaryData: null })
+
+    expect(wrapper.get('[data-testid="data-table-summary-row"]').text()).toContain('汇总计算失败')
+    expect(wrapper.get('.total-text').text()).toBe('共 120 条')
+    expect(wrapper.get('.mobile-infinite-caption--done').text()).toBe('已展示全部 120 条')
+  })
 
   it('hides desktop summary row when no visible numeric/currency/percent column exists or all are hidden_columns (1A)', async () => {
     const nonNumericFields: ListFieldDefinition[] = [
@@ -353,6 +414,7 @@ describe('DataTable summary integration', () => {
     expect(permissionHiddenWrapper.find('[data-testid="data-table-summary-row"]').exists()).toBe(false)
     expect(permissionHiddenWrapper.get('.data-table-card').classes()).not.toContain('data-table-card--has-summary')
   })
+
   it('preserves columns when saving summary preference and preserves summaries when saving columns (Edge Case #8)', async () => {
     const storedColumns = [
       { key: 'total_amount', order: 0, visible: true },
@@ -769,6 +831,25 @@ describe('useListSummary', () => {
     expect(fetchSpy.mock.calls[2]?.[1]?.customer_id).toBe('CUST-20260101-0002')
     expect(serializeListSummaryRequest({ tab: 'open', customer_id: '  CUST-20260101-0002  ', filters: [] }).customer_id).toBe('CUST-20260101-0002')
     expect(serializeListSummaryRequest({ tab: 'open', customer_id: '   ', filters: [] })).not.toHaveProperty('customer_id')
+  })
+})
+
+describe('useListSummary urgent quick filter (CRM-338)', () => {
+  it('refetches when only due_window changes', async () => {
+    const dueWindow = ref<string | null>(null)
+    const fetchSpy = vi.spyOn(listSummaryApi, 'fetchSummary').mockResolvedValue(sampleSummaryData)
+    const summary = useListSummary({
+      resource: 'follow_up_tasks',
+      getRequest: () => ({ tab: 'open', due_window: dueWindow.value, search: null, filters: [] }),
+    })
+
+    await summary.refresh()
+    dueWindow.value = 'overdue'
+    await summary.refresh()
+    await summary.refresh()
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(fetchSpy.mock.calls[1]?.[1]?.due_window).toBe('overdue')
   })
 })
 

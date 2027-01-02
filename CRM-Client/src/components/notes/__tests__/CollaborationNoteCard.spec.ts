@@ -183,4 +183,19 @@ describe('CollaborationNoteCard', () => {
     expect(wrapper.find('[data-testid="collab-note-failed-strip"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="collab-note-failed-retry-btn"]').exists()).toBe(false)
   })
+
+  it('collapses to pure right-pane locator strip when activeInSplit is true (CRM-338)', () => {
+    const note = buildCardNote({ refine_status: 'FAILED', can_refine: true })
+    const wrapper = mount(CollaborationNoteCard, {
+      props: { note, activeInSplit: true },
+    })
+    const strip = wrapper.get('[data-testid="collab-note-section-customer"]')
+    expect(strip.text()).toContain('客户长期笔记')
+    expect(wrapper.get('[data-testid="collab-note-editing-badge"]').text()).toContain('正在右栏查看')
+    expect(wrapper.find('[data-testid="collab-note-version-pill"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="collab-note-footer-meta"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="collab-note-quick-refine-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="collab-note-quick-history-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="collab-note-failed-strip"]').exists()).toBe(false)
+  })
 })

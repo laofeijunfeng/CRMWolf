@@ -317,6 +317,23 @@ def test_combo_activity_write_mentions_attached_todo_collaborator_grant_and_q2a_
     assert act.mentioned_user_ids == [presales.id]
     assert result.created_todo_public_id is not None
 
+    # The derived todo on the activity card carries the same due granularity as the todo itself (CRM-338).
+    created_todo = db.query(FollowUpTask).filter(FollowUpTask.public_id == result.created_todo_public_id).one()
+    timeline = build_customer_timeline(
+        db,
+        team_id=1,
+        customer=customer,
+        current_user=sales,
+        timeline_type="all",
+        journey=None,
+        keyword=None,
+        skip=0,
+        limit=20,
+    )
+    (derived_todo,) = next(item for item in timeline.items if item.kind == "activity").activity.derived_todos
+    assert derived_todo.public_id == created_todo.public_id
+    assert derived_todo.due_at_granularity == created_todo.due_at_granularity == "DATETIME"
+
     # Verify collaborator grant upgraded VIEW -> FOLLOW_UP and preserved EDIT without downgrade.
     presales_member = (
         db.query(CustomerMember).filter_by(team_id=1, customer_id=customer.id, user_id=str(presales.id)).one()

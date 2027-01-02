@@ -48,18 +48,30 @@ describe('todoUtils', () => {
 
   it('formats overdue, today, and closed todo due labels consistently', () => {
     const now = new Date(2026, 11, 28, 14, 0, 0)
-    expect(formatRelativeTodoDue('2026-12-27T10:00:00', 'OPEN', now)).toEqual({
+    expect(formatRelativeTodoDue({ due_at: '2026-12-27T10:00:00', status: 'OPEN' }, now)).toEqual({
       label: '逾期 2 天',
       tone: 'overdue',
     })
-    expect(formatRelativeTodoDue('2026-12-28T18:00:00', 'OPEN', now)).toEqual({
+    expect(formatRelativeTodoDue({ due_at: '2026-12-28T18:00:00', status: 'OPEN' }, now)).toEqual({
       label: '今日 18:00',
       tone: 'today',
     })
-    expect(formatRelativeTodoDue('2026-12-27T10:00:00', 'COMPLETED', now)).toEqual({
+    expect(formatRelativeTodoDue({ due_at: '2026-12-27T10:00:00', status: 'COMPLETED' }, now)).toEqual({
       label: '12-27 10:00',
       tone: 'closed',
     })
+  })
+
+  it('treats day-level deadlines as due all day and overdue only from the next day (CRM-338)', () => {
+    const now = new Date(2026, 11, 28, 14, 0, 0)
+    const dayLevel = (dueAt: string): ReturnType<typeof formatRelativeTodoDue> =>
+      formatRelativeTodoDue({ due_at: dueAt, due_at_granularity: 'DATE', status: 'OPEN' }, now)
+
+    expect(dayLevel('2026-12-28T00:00:00')).toEqual({ label: '今日 00:00', tone: 'today' })
+    expect(dayLevel('2026-12-27T00:00:00')).toEqual({ label: '逾期 1 天', tone: 'overdue' })
+    expect(
+      formatRelativeTodoDue({ due_at: '2026-12-28T09:00:00', due_at_granularity: 'DATETIME', status: 'OPEN' }, now).tone,
+    ).toBe('overdue')
   })
 })
 
@@ -69,11 +81,10 @@ describe('useFollowUpConfirmationStore urgent summary deduplication', () => {
     vi.clearAllMocks()
   })
 
-  it('uses deduplicated urgent_count after fetchUrgentSummary and keeps pendingCount synced', async () => {
+  it('keeps urgentCount at 0 until fetchUrgentSummary loads and never falls back to pendingCount (CRM-338)', async () => {
     const store = useFollowUpConfirmationStore()
     store.pendingCount = 2
-    expect(store.urgentCount).toBe(2)
-
+    expect(store.urgentCount).toBe(0)
     followUpTaskApiMocks.getUrgentSummary.mockResolvedValue({
       urgent_count: 4,
       pending_confirmation_count: 2,

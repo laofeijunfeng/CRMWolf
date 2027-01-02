@@ -20,7 +20,6 @@ import customerActivityApi from '@/api/customerActivity'
 import type {
   CustomerTimelineActivity,
   CustomerTimelineActivityItem,
-  CustomerTimelineDerivedTodo,
   CustomerTimelineItem,
 } from '@/api/customerTimeline'
 import type { FollowUpTaskItem, TodoCompleteResponse } from '@/api/followUpTask'
@@ -116,7 +115,6 @@ const emit = defineEmits<{
   'view-journey': [journeyPublicId: string]
   'filter-change': []
   'open-reading': [itemId: string, trigger?: HTMLElement]
-  'todo-count-change': [payload: { openCount: number; overdueCount: number }]
   'todo-changed': []
   'collaborators-granted': [userIds: number[]]
 }>()
@@ -126,7 +124,7 @@ const confirmationStore = hasPinia ? useFollowUpConfirmationStore() : null
 
 const panelRootRef = ref<HTMLElement | null>(null)
 const quickInput = ref<{ expand: (methodOrMode?: string) => Promise<void>; collapse: () => Promise<void> } | null>(null)
-const pinnedTodosRef = ref<{ refresh: () => Promise<void> } | null>(null)
+const pinnedTodosRef = ref<{ refresh: () => Promise<void>; locateTodo: (publicId: string) => Promise<void> } | null>(null)
 
 // 移动端通过顶栏 `+` 打开统一快捷输入
 const mobileQuickInputOpen = ref(false)
@@ -177,7 +175,6 @@ const ALL_JOURNEYS = 'all'
 
 const items = computed(() => props.timeline.items.value)
 const filter = computed(() => props.timeline.filter.value)
-const counts = computed(() => props.timeline.counts.value)
 const recommendedJourney = computed(() => props.timeline.recommendedJourney.value)
 const monthGroups = computed(() => groupTimelineByMonth(items.value))
 const isFiltered = computed(() =>
@@ -186,10 +183,10 @@ const isFiltered = computed(() =>
 const showFilters = computed(() => props.timeline.unfilteredTotal.value > 0 || isFiltered.value)
 
 const typeOptions = computed<{ value: CustomerTimelineType; label: string }[]>(() => [
-  { value: 'all', label: `全部 ${counts.value.all}` },
-  { value: 'activity', label: `正式跟进 ${counts.value.activity}` },
-  { value: 'discussion', label: `内部讨论 ${counts.value.discussion}` },
-  { value: 'journey', label: `协作与里程碑 ${counts.value.journey}` },
+  { value: 'all', label: '全部' },
+  { value: 'activity', label: '正式跟进' },
+  { value: 'discussion', label: '内部讨论' },
+  { value: 'journey', label: '协作与里程碑' },
 ])
 
 const allJourneysLabel = computed(() => `全部业务旅程 (${props.timeline.journeyOptions.value.length})`)
@@ -310,7 +307,7 @@ watch(
       return
     }
 
-    if (counts.value.discussion > 0 && filter.value.type !== 'discussion' && autoSwitchedTargetKey.value !== key) {
+    if (props.timeline.counts.value.discussion > 0 && filter.value.type !== 'discussion' && autoSwitchedTargetKey.value !== key) {
       autoSwitchedTargetKey.value = key
       props.timeline.setFilter({ type: 'discussion', journeyId: filter.value.journeyId, keyword: '' })
       emit('filter-change')
@@ -409,29 +406,8 @@ function openCompleteTodoFromTask(task: FollowUpTaskItem): void {
   completeDialogOpen.value = true
 }
 
-function openCompleteTodoFromDerived(
-  todo: CustomerTimelineDerivedTodo,
-  journeyPublicId: string | null = null,
-): void {
-  completingTodoTask.value = {
-    public_id: todo.public_id,
-    title: todo.title,
-    business_type: todo.business_type,
-    business_type_label: todo.business_type_label,
-    due_at: todo.due_at ?? null,
-    status: todo.status,
-    customer: {
-      public_id: props.customerId,
-      name: props.customerName,
-      account_name: props.customerName,
-    },
-    creator_info: null,
-    linked_entity: null,
-    is_external_business_type: todo.is_external_business_type,
-    can_create_activity_on_customer: todo.can_create_activity_on_customer,
-  }
-  completeDialogDefaultJourneyId.value = journeyPublicId ?? props.lockedJourneyId ?? filter.value.journeyId ?? recommendedJourney.value.publicId
-  completeDialogOpen.value = true
+async function handleLocateDerivedTodo(todoPublicId: string): Promise<void> {
+  await pinnedTodosRef.value?.locateTodo(todoPublicId)
 }
 
 async function handleTodoCompleted(response: TodoCompleteResponse): Promise<void> {
@@ -679,7 +655,6 @@ defineExpose({
       :journey-id="props.lockedJourneyId"
       :readonly="props.readonly"
       :elevated="props.elevated"
-      @count-change="emit('todo-count-change', $event)"
       @changed="emit('todo-changed')"
       @request-complete="openCompleteTodoFromTask"
     />
@@ -817,7 +792,7 @@ defineExpose({
               @comment-created="emit('discussion-mutated')"
               @comment-mutated="emit('discussion-mutated')"
               @collaborators-granted="emit('collaborators-granted', $event)"
-              @complete-todo="openCompleteTodoFromDerived($event, item.journey?.public_id ?? null)"
+              @locate-todo="void handleLocateDerivedTodo($event)"
               @convert-to-todo="openConvertFromActivity"
             />
             <CustomerTimelineDiscussionCard
@@ -831,7 +806,7 @@ defineExpose({
               @collaborators-granted="emit('collaborators-granted', $event)"
               @deleted="handleDiscussionDeleted"
               @mutated="emit('discussion-mutated')"
-              @complete-todo="openCompleteTodoFromDerived($event, item.journey?.public_id ?? null)"
+              @locate-todo="void handleLocateDerivedTodo($event)"
               @convert-to-todo="openConvertFromDiscussion"
             />
             <CustomerTimelineTodoCompletionRow

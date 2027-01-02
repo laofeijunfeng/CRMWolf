@@ -414,7 +414,7 @@ async function handleSubmit(): Promise<void> {
           {{
             isEditMode
               ? '支持编辑内容、业务类型、改期或改派同事；改派后将通知新执行人。'
-              : '选择业务类型后智能置顶匹配岗位同事，创建后自动发飞书卡片提醒。'
+              : '选择业务类型后智能置顶匹配岗位同事。'
           }}
         </DialogDescription>
       </DialogHeader>
@@ -642,7 +642,7 @@ async function handleSubmit(): Promise<void> {
 
       <DialogFooter class="flex min-w-0 flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
         <span class="min-w-0 text-caption text-muted-foreground">
-          指派后自动发飞书卡片提醒接单与逾期 · 合同金额红线不变
+          {{ isEditMode ? '指派后' : '创建后' }}自动发飞书卡片提醒接单与逾期 · 合同金额红线不变
         </span>
         <div class="flex shrink-0 items-center justify-end gap-2">
           <Button type="button" variant="outline" :disabled="submitting" @click="emit('update:open', false)">
@@ -655,7 +655,7 @@ async function handleSubmit(): Promise<void> {
             data-testid="todo-submit-btn"
             @click="handleSubmit"
           >
-            {{ submitting ? '提交中…' : isEditMode ? '保存修改' : '创建并通知飞书' }}
+            {{ submitting ? '提交中…' : isEditMode ? '保存修改' : '创建待办' }}
           </Button>
         </div>
       </DialogFooter>

@@ -726,6 +726,24 @@ const isSummaryRowVisible = computed(() =>
     )
   )
 )
+const isMobileSummaryVisible = computed(() =>
+  props.summaryEnabled === true
+  && !props.embedded
+  && (
+    Boolean(slots['mobile-summary'])
+    || props.summaryLoading === true
+    || Boolean(props.summaryError)
+    || (props.summaryData !== null ? props.summaryData.total > 0 : props.total > 0)
+  )
+)
+// 汇总区已经报了总数时，分页栏 / 列表底端不再重复；汇总计算失败时那里没有总数，改由分页栏报
+const hasSummaryError = computed(() => Boolean(props.summaryError))
+const isTotalInSummaryRow = computed(() =>
+  isSummaryRowVisible.value && (hasCustomSummaryDock.value || !hasSummaryError.value)
+)
+const isTotalInMobileSummary = computed(() =>
+  isMobileSummaryVisible.value && (Boolean(slots['mobile-summary']) || !hasSummaryError.value)
+)
 const isBatchBarVisible = computed(() =>
   Boolean(slots['batch-bar'])
   && selectedRowsOnPage.value.length > 0
@@ -2350,6 +2368,7 @@ onBeforeUnmount(() => {
             :loading="props.mobileLoadingMore"
             :total="total"
             :page-size="pageSize"
+            :hide-total="isTotalInMobileSummary"
             @load-more="emit('load-more')"
           />
         </div>
@@ -2683,7 +2702,7 @@ onBeforeUnmount(() => {
           'data-table-footer--hidden-mobile': props.mobileInfiniteScroll
         }"
       >
-        <span class="total-text">共 {{ total }} 条</span>
+        <span v-if="!isTotalInSummaryRow" class="total-text">共 {{ total }} 条</span>
         <Pagination
           class="data-table-pagination"
           :page="page"
@@ -3748,16 +3767,19 @@ $sticky-row-hover-bg: linear-gradient(var(--wash-hover), var(--wash-hover)), hsl
         box-shadow: var(--shadow-1);
 
         .total-text {
+          grid-column: 1;
           justify-self: start;
         }
 
         .data-table-pagination {
+          grid-column: 2;
           width: auto;
           margin: 0;
           justify-self: center;
         }
 
         .page-size-field {
+          grid-column: 3;
           justify-self: end;
         }
       }

@@ -57,14 +57,13 @@ const isTeamView = computed(() => props.activeViewScope === 'team')
 const showTeamDirtyBanner = computed(() => isTeamView.value && props.teamViewDirty === true)
 const hasFilters = computed(() => props.filters.length > 0)
 const hasHiddenColumnsNotice = computed(() => props.showHiddenColumns && props.hiddenColumnCount > 0)
-const showSummaryStrip = computed(() => hasFilters.value || isTeamView.value)
+const showSummaryStrip = computed(() => hasFilters.value)
 const showSave = computed(() => props.saveViewEnabled && hasFilters.value)
 const hasActiveContent = computed(() =>
   hasFilters.value
   || hasHiddenColumnsNotice.value
   || props.applyError !== null
-  || isTeamView.value
-  || props.teamViewDirty === true
+  || showTeamDirtyBanner.value
 )
 const teamDirtyBannerMessage = computed(() =>
   `当前基于团队视图「${props.activeViewName || '团队视图'}」临时调整了${props.teamViewDirtySummary || '条件'}，仅对你本次浏览生效，不会覆盖全队原版。`

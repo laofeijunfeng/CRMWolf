@@ -374,6 +374,51 @@ describe('CustomerTimelinePanel', () => {
     expect(wrapper.emitted('filter-change')).toHaveLength(1)
   })
 
+  it('shows derived todos as a plain summary that jumps to the pinned area, without a second checkbox (CRM-338)', async () => {
+    const now = new Date()
+    const at = (dayOffset: number, hour: number): string => {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset)
+      const pad = (value: number): string => String(value).padStart(2, '0')
+      return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}T${pad(hour)}:00:00`
+    }
+    const derived = (id: string, overrides: Record<string, unknown>): Record<string, unknown> => ({
+      public_id: id,
+      title: `待办 ${id}`,
+      business_type: 'CUSTOMER_FOLLOW_UP',
+      business_type_label: '客户跟进',
+      status: 'OPEN',
+      owner_id: '1',
+      can_operate: true,
+      ...overrides,
+    })
+    const source = activityItem(5, '2026-12-08T10:00:00', '确认续约预算')
+    const withTodos = {
+      ...source,
+      activity: {
+        ...(source['activity'] as Record<string, unknown>),
+        derived_todos: [
+          derived('fut_late', { due_at: at(-3, 0), due_at_granularity: 'DATE' }),
+          derived('fut_today', { due_at: at(0, 0), due_at_granularity: 'DATE' }),
+          derived('fut_done', { due_at: at(-3, 0), due_at_granularity: 'DATE', status: 'COMPLETED' }),
+        ],
+      },
+    }
+    const timeline = useCustomerTimeline()
+    await loadFirstPage(timeline, [withTodos])
+    const wrapper = mountPanel(timeline)
+    await flushPromises()
+
+    const row = (id: string): string => `[data-testid="timeline-activity-derived-todo-${id}"]`
+    const locateButton = (id: string): string => `[data-testid="timeline-activity-derived-todo-locate-${id}"]`
+    expect(wrapper.get('[data-testid="timeline-activity-derived-todos"]').find('[role="checkbox"]').exists()).toBe(false)
+    expect(wrapper.get(row('fut_late')).text()).toContain('逾期 3 天')
+    expect(wrapper.get(row('fut_today')).text()).toContain('今日到期')
+    expect(wrapper.get(row('fut_done')).text()).toContain('已完成')
+    expect(wrapper.find(locateButton('fut_late')).exists()).toBe(true)
+    expect(wrapper.find(locateButton('fut_done')).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('hides journey filter dropdown and uses journey timeline endpoint in lockedJourneyId mode', async () => {
     const timeline = useCustomerTimeline()
     requestGet.mockResolvedValueOnce(rawPage([activityItem(1, '2026-12-08T10:00:00', '旅程内沟通')]))

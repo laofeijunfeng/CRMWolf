@@ -73,7 +73,6 @@ import type { CollaborationNotePaneHeaderRef } from '@/components/notes/noteForm
 import CollaborationNoteModal from '@/components/notes/CollaborationNoteModal.vue'
 
 // Dialogs
-import FollowUpFormDialog from '@/components/dialogs/FollowUpFormDialog.vue'
 import CustomerFormDialog from '@/components/dialogs/CustomerFormDialog.vue'
 import ContactFormDialog from '@/components/dialogs/ContactFormDialog.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
@@ -131,7 +130,6 @@ import { dealJourneyApi, type BusinessJourneyListItem, type DealJourney } from '
 import { opportunityApi, PurchaseType, type Opportunity } from '@/api/opportunity'
 import invoiceApi, { type InvoiceTitleListResponse, type InvoiceTitleResponse } from '@/api/invoice'
 import deploymentApi, { type DeploymentInfoResponse } from '@/api/deployment'
-import { followUpTaskApi } from '@/api/followUpTask'
 import {
   collaborationNoteApi,
   type CollaborationNoteResponse,
@@ -210,10 +208,9 @@ const detailError = ref<FeedbackError | null>(null)
 const activePanel = ref('customer-info')  // Sidebar 导航切换
 
 const searchHighlightedActivityId = ref<string | null>(null)
-const openTodoCount = ref(0)
 // ==================== Dialog States ====================
 const customerEditDialogOpen = ref(false)
-const followUpDialogOpen = ref(false)
+const pendingMobileComposerMode = ref<'activity' | 'discussion' | 'todo' | null>(null)
 const discussionCreateDialogOpen = ref(false)
 const todoCreateDialogOpen = ref(false)
 /** 客户动态 inline composer holds an unsaved draft; it unmounts on tab switch, journey drill-down and close. */
@@ -368,7 +365,6 @@ const customerNote = ref<CollaborationNoteResponse | null>(null)
 const customerNoteLoading = ref(false)
 const customerNoteError = ref<string | null>(null)
 let customerNoteRequestId = 0
-let openTodoCountRequestId = 0
 
 const loadCustomerNote = async (customerPublicId?: string): Promise<void> => {
   const targetId = customerPublicId ?? customer.value?.public_id
@@ -393,35 +389,12 @@ const loadCustomerNote = async (customerPublicId?: string): Promise<void> => {
   }
 }
 
-const loadOpenTodoCount = async (customerPublicId?: string): Promise<void> => {
-  const targetId = customerPublicId ?? customer.value?.public_id
-  if (targetId === undefined || targetId === '' || isSourceMode.value) {
-    openTodoCount.value = 0
-    return
-  }
-  const reqId = ++openTodoCountRequestId
-  try {
-    const resp = await followUpTaskApi.list({
-      owner_scope: 'customer',
-      customer_id: targetId,
-      status: 'open',
-      task_kind: 'all',
-      limit: 1,
-    })
-    if (reqId !== openTodoCountRequestId) return
-    openTodoCount.value = resp.total
-  } catch {
-    // 静默预取待办角标失败不阻断客户详情展示
-  }
-}
-
 const navTabs = computed<NavTabItem[]>(() => [
   { key: 'customer-info', label: '客户信息' },
   {
     key: 'followup',
     label: '客户动态',
     count: timeline.unfilteredTotal.value,
-    ...(openTodoCount.value > 0 ? { badge: openTodoCount.value } : {}),
   },
   { key: 'journeys', label: '业务旅程', count: journeys.value.length },
 ])
@@ -481,14 +454,6 @@ const handleCreateInvoiceTitle = (): void => {
     return
   }
   invoiceTitleDialogOpen.value = true
-}
-
-const handleCreateFollowUp = (): void => {
-  if (!canCreateActivity.value) {
-    toast.error('你没有在该客户下添加跟进的权限')
-    return
-  }
-  followUpDialogOpen.value = true
 }
 
 const handleEdit = (): void => {
@@ -719,18 +684,9 @@ const canCreateInvoiceTitle = computed(() =>
 const canEditInvoiceTitle = computed(() =>
   canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:edit')
 )
-const hasMobileFooterAction = computed(() => {
-  if (activePanel.value === 'customer-info') {
-    return canEditCurrentCustomer.value || canCreateActivity.value
-  }
-  if (activePanel.value === 'followup') {
-    return canCreateActivity.value
-  }
-  if (activePanel.value === 'journeys') {
-    return canCreateOpportunityForCustomer.value
-  }
-  return false
-})
+const hasMobileFooterAction = computed(() =>
+  activePanel.value === 'customer-info' && canEditCurrentCustomer.value,
+)
 const hasDesktopFooterAction = computed(() => canEditCurrentCustomer.value)
 const canDeleteInvoiceTitle = computed(() =>
   canEditCustomerBilling.value && permissionStore.hasPermission('invoice:title:delete')
@@ -787,15 +743,18 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => [
 ])
 
 const openMobileTimelineComposer = async (mode: 'activity' | 'discussion' | 'todo'): Promise<void> => {
+  if (mode === 'activity' && !canCreateActivity.value) {
+    toast.error('你没有在该客户下添加跟进的权限')
+    return
+  }
   setActivePanel('followup')
   await nextTick()
   if (timelinePanelRef.value !== null) {
+    pendingMobileComposerMode.value = null
     await timelinePanelRef.value.openQuickComposer(mode)
     return
   }
-  if (mode === 'activity') handleCreateFollowUp()
-  else if (mode === 'discussion') discussionCreateDialogOpen.value = true
-  else todoCreateDialogOpen.value = true
+  pendingMobileComposerMode.value = mode
 }
 
 const handleMobileAddSelect = async (id: string): Promise<void> => {
@@ -821,8 +780,6 @@ const handleMobileAddSelect = async (id: string): Promise<void> => {
 const handleCustomerTodoChanged = async (): Promise<void> => {
   if (timelinePanelRef.value !== null) {
     await timelinePanelRef.value.refreshTodos()
-  } else if (customer.value) {
-    await loadOpenTodoCount(customer.value.public_id)
   }
   emit('refresh')
 }
@@ -969,7 +926,6 @@ const loadAllData = async (customerId: string): Promise<boolean> => {
     }
     customerNote.value = null
     void loadCustomerNote(customerDetailResult.value.public_id)
-    void loadOpenTodoCount(customerDetailResult.value.public_id)
     if (props.targetSection === 'licenses') {
       await nextTick()
       licensesAnchor.value?.scrollIntoView({ block: 'start' })
@@ -1243,7 +1199,6 @@ const handleCustomerEditSuccess = async (): Promise<void> => {
 
 // FollowUp handlers
 const handleFollowUpSuccess = async (): Promise<void> => {
-  followUpDialogOpen.value = false
   clearFollowUpPollingTimer()
   if (props.customerId !== null) {
     const targetCustomerId = props.customerId
@@ -1621,7 +1576,7 @@ watch(() => props.visible, (visible): void => {
     resetLocalNavigation()
     customer.value = null
     searchHighlightedActivityId.value = null
-    openTodoCount.value = 0
+    pendingMobileComposerMode.value = null
     customerNote.value = null
     discussionCreateDialogOpen.value = false
     todoCreateDialogOpen.value = false
@@ -1648,7 +1603,7 @@ watch(() => props.customerId, (customerId, previousCustomerId): void => {
     noteModalOpen.value = false
     noteModalTarget.value = null
     clearFollowUpPollingTimer()
-    openTodoCount.value = 0
+    pendingMobileComposerMode.value = null
     customerNote.value = null
     discussionCreateDialogOpen.value = false
     todoCreateDialogOpen.value = false
@@ -2048,6 +2003,14 @@ watch(
     if ((item === null || item === undefined) && focus.value?.kind === 'reader') void closeFocus()
   },
 )
+
+watch(timelinePanelRef, (panel) => {
+  const queuedMode = pendingMobileComposerMode.value
+  if (panel !== null && queuedMode !== null && activePanel.value === 'followup') {
+    pendingMobileComposerMode.value = null
+    void nextTick(() => panel.openQuickComposer(queuedMode))
+  }
+})
 
 // ==================== v2 客户信息入口清单 ====================
 /** 图 66：姓名 · 主要联系人 · 电话 +N（全角空格分隔；没有电话就用职位） */
@@ -2533,7 +2496,11 @@ const focusAddLabel = computed<string>(() => {
                   :value="tab.key"
                   class="mobile-detail-segmented__item"
                 >
-                  <span>{{ tab.label }}<template v-if="tab.key === 'followup' && openTodoCount > 0"> · {{ openTodoCount }}</template></span>
+                  <span>{{ tab.label }}</span>
+                  <span
+                    v-if="tab.key === 'followup' && tab.count !== undefined && tab.count > 0"
+                    class="mobile-detail-segmented__count"
+                  >{{ tab.count }}</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -3038,7 +3005,7 @@ const focusAddLabel = computed<string>(() => {
               :target-activity-id="targetActivityId ?? null"
               :retrying-ids="retryingActivityIds"
               v-bind="elevated ? { elevated: true } : {}"
-              @add="handleCreateFollowUp"
+              @add="void openMobileTimelineComposer('activity')"
               @created="handleFollowUpSuccess"
               @discussion-mutated="handleMobileDiscussionCreated"
               @quick-input-dirty-change="quickInputDirty = $event"
@@ -3047,7 +3014,6 @@ const focusAddLabel = computed<string>(() => {
               @view-journey="handleTimelineViewJourney"
               @filter-change="handleTimelineFilterChange"
               @open-reading="openTimelineReader"
-              @todo-count-change="openTodoCount = $event.openCount"
               @todo-changed="emit('refresh')"
               @collaborators-granted="handleDiscussionCollaboratorsGranted"
             />
@@ -3084,7 +3050,7 @@ const focusAddLabel = computed<string>(() => {
                 :journeys="journeys"
                 :highlighted-journey-id="focus?.kind === 'journey' ? focus.journeyId : highlightedJourneyId"
                 :restore-focus-journey-id="restoreFocusJourneyId"
-                :show-add="isMobile && canCreateOpportunityForCustomer"
+                :show-add="false"
                 :can-copy="canCreateOpportunityForCustomer"
                 @add="handleCreateOpportunity"
                 @view="handleViewJourney"
@@ -3143,32 +3109,6 @@ const focusAddLabel = computed<string>(() => {
           >
             编辑
           </Button>
-
-          <template v-if="activePanel === 'customer-info' && canCreateActivity">
-            <Button
-              variant="default"
-              type="button"
-              class="customer-detail-sheet__footer-mobile-only"
-              @click="handleCreateFollowUp"
-            >
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              记跟进
-            </Button>
-          </template>
-
-          <template v-else-if="activePanel === 'followup' && canCreateActivity">
-            <Button variant="default" type="button" class="customer-detail-sheet__footer-mobile-only" @click="handleCreateFollowUp">
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              记跟进
-            </Button>
-          </template>
-
-          <template v-else-if="activePanel === 'journeys' && canCreateOpportunityForCustomer">
-            <Button variant="default" type="button" class="customer-detail-sheet__footer-mobile-only" @click="handleCreateOpportunity">
-              <Plus class="h-3.5 w-3.5" aria-hidden="true" />
-              新建商机
-            </Button>
-          </template>
         </DetailSheetFooter>
       </template>
       </template>
@@ -3456,14 +3396,6 @@ const focusAddLabel = computed<string>(() => {
   </DetailSheetSurface>
 
   <!-- Dialogs -->
-  <FollowUpFormDialog v-bind="elevated ? { elevated: true } : {}"
-    v-if="customerId !== null"
-    :customer-id="customerId"
-    :open="followUpDialogOpen"
-    @update:open="followUpDialogOpen = $event"
-    @success="handleFollowUpSuccess"
-  />
-
   <DiscussionCreateDialog
     v-if="customer && !isSourceMode"
     v-model:open="discussionCreateDialogOpen"
@@ -3749,8 +3681,7 @@ const focusAddLabel = computed<string>(() => {
 }
 
 .customer-mobile-hero,
-.customer-mobile-tabs,
-.customer-detail-sheet__footer-mobile-only {
+.customer-mobile-tabs {
   display: none;
 }
 
@@ -3896,10 +3827,6 @@ const focusAddLabel = computed<string>(() => {
 
   .customer-detail-sheet__footer--mobile-empty {
     display: none;
-  }
-
-  .customer-detail-sheet__footer-mobile-only {
-    display: inline-flex;
   }
 }
 

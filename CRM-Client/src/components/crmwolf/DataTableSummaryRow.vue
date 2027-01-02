@@ -117,6 +117,11 @@ function computeSelectedColumnStats(
 const errorColspan = computed(() => Math.max(props.columns.length, 1))
 const errorStickyLeft = computed(() => (props.selectable ? '40px' : '0px'))
 
+/** 未填 / 已填数的是记录条数，跟列表自己的量词走；列单位（如「人」）只用于数值 */
+function metricUnit(metric: SummaryMetric, summary: DataTableColumnSummary): string | undefined {
+  return metric === 'empty_count' || metric === 'filled_count' ? props.unit : summary.unit
+}
+
 function handlePopoverOpenChange(columnKey: string, open: boolean): void {
   if (open) {
     openPopoverKey.value = columnKey
@@ -149,6 +154,7 @@ interface ResolvedSummaryColumn {
   activeFormattedValue: string
   selectedFormattedValue: string
   currencyHighlight: boolean
+  selectionHighlight: boolean
   warningHighlight: boolean
   options: ResolvedMetricOption[]
 }
@@ -177,6 +183,7 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
         activeFormattedValue: '',
         selectedFormattedValue: '',
         currencyHighlight: false,
+        selectionHighlight: false,
         warningHighlight: false,
         options: [],
       }
@@ -191,15 +198,29 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
       ?? props.summaryPreferences[summary.apiKey]
       ?? summary.defaultMetric
 
+    const effectiveStats = selectedStats ?? stats
+    const activeRawValue: number | null =
+      activeMetric === 'none'
+        ? null
+        : activeMetric === 'empty_count'
+          ? effectiveStats.empty_count
+          : activeMetric === 'filled_count'
+            ? effectiveStats.filled_count
+            : effectiveStats[activeMetric]
+    const hasNonZeroValue = activeRawValue !== null && activeRawValue !== 0
+
     const currencyHighlight =
       summary.kind === 'currency'
       && activeMetric !== 'none'
       && activeMetric !== 'empty_count'
       && activeMetric !== 'filled_count'
+      && hasNonZeroValue
+
+    const selectionHighlight = isSelectionMode.value && activeMetric !== 'none' && hasNonZeroValue
 
     const warningHighlight =
       activeMetric === 'empty_count'
-      && (selectedStats ?? stats).empty_count > 0
+      && effectiveStats.empty_count > 0
       && summary.warnWhenEmpty !== false
 
     const options = getAvailableSummaryMetrics(stats.kind)
@@ -207,7 +228,7 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
       .map((metric) => ({
         metric,
         label: SUMMARY_METRIC_LABELS[metric],
-        formattedValue: formatSummaryMetricValue(stats, metric, { unit: summary.unit }),
+        formattedValue: formatSummaryMetricValue(stats, metric, { unit: metricUnit(metric, summary) }),
       }))
 
     return {
@@ -218,25 +239,17 @@ const resolvedColumns = computed<ResolvedSummaryColumn[]>(() =>
       selectedStats,
       activeMetric,
       activePrefix: SUMMARY_METRIC_PREFIXES[activeMetric],
-      activeFormattedValue: formatSummaryMetricValue(stats, activeMetric, { unit: summary.unit }),
+      activeFormattedValue: formatSummaryMetricValue(stats, activeMetric, { unit: metricUnit(activeMetric, summary) }),
       selectedFormattedValue: selectedStats
-        ? formatSummaryMetricValue(selectedStats, activeMetric, { unit: summary.unit })
+        ? formatSummaryMetricValue(selectedStats, activeMetric, { unit: metricUnit(activeMetric, summary) })
         : '',
       currencyHighlight,
+      selectionHighlight,
       warningHighlight,
       options,
     }
   }),
 )
-
-const primaryFullComparison = computed<string>(() => {
-  if (!isSelectionMode.value) return ''
-  const candidate = resolvedColumns.value.find(
-    (item) => item.index > 0 && item.summary?.kind === 'currency' && item.stats !== null && item.stats.sum !== null,
-  )
-  if (!candidate || !candidate.stats) return ''
-  return formatSummaryMetricValue(candidate.stats, 'sum', { compact: true })
-})
 
 function getAlignClass(align?: 'left' | 'center' | 'right'): string {
   switch (align) {
@@ -414,10 +427,10 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
               class="inline-flex h-control-xs items-center rounded-pill bg-brand/15 px-space-2 text-caption font-semibold tabular-nums text-brand"
               data-testid="data-table-selected-subtotal-badge"
             >
-              已选 {{ selectedRowCount }} {{ unit }}小计
+              已选小计
             </span>
             <span class="summary-page-hint">
-              · 全量 {{ displayTotal }} {{ unit }}{{ primaryFullComparison ? ` ${primaryFullComparison}` : '' }}
+              · 全量 {{ displayTotal }} {{ unit }}
             </span>
           </template>
           <template v-else>
@@ -448,8 +461,9 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
                   <PopoverTrigger as-child>
                     <button
                       type="button"
-                      class="summary-metric-trigger !text-brand"
+                      class="summary-metric-trigger"
                       :class="{
+                        '!text-brand': item.selectionHighlight && !item.warningHighlight,
                         'summary-metric-trigger--currency': item.currencyHighlight,
                         'summary-metric-trigger--warning': item.warningHighlight,
                         'is-open': openPopoverKey === item.col.key,
@@ -457,8 +471,8 @@ function getCellStyle(col: DataTableColumn, index: number): Record<string, strin
                       :data-testid="`summary-cell-${item.col.key}`"
                       :aria-label="`${item.col.title}已选小计与全量对照`"
                     >
-                      <span class="summary-metric-prefix !text-brand/85">{{ item.activePrefix }}</span>
-                      <span class="summary-metric-value !font-semibold !text-brand">{{ item.selectedFormattedValue }}</span>
+                      <span class="summary-metric-prefix" :class="{ '!text-brand/85': item.selectionHighlight && !item.warningHighlight }">{{ item.activePrefix }}</span>
+                      <span class="summary-metric-value !font-semibold" :class="{ '!text-brand': item.selectionHighlight && !item.warningHighlight }">{{ item.selectedFormattedValue }}</span>
                       <ChevronDown class="summary-metric-chevron" aria-hidden="true" />
                     </button>
                   </PopoverTrigger>

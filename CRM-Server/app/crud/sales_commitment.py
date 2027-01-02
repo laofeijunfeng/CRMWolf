@@ -49,6 +49,7 @@ from app.services.legacy_profile_source import (
 )
 from app.utils.time import (
     DUE_AT_GRANULARITY_DATETIME,
+    FOLLOW_UP_TASK_DUE_WINDOW_DUE_TODAY,
     FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE,
     business_now,
     calculate_follow_up_task_due_window,
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from sqlalchemy.orm import Query, Session
+    from sqlalchemy.sql.elements import ColumnElement
 
     from app.schemas.sales_commitment import (
         FollowUpTaskConfirmationCaseInternalCreate,
@@ -831,6 +833,60 @@ class FollowUpTaskCRUD:
         total = query.order_by(None).count()
         return query.offset(skip).limit(limit).all(), total
 
+    @staticmethod
+    def _build_overdue_expr(today_start: datetime, anchor_now: datetime) -> ColumnElement[bool]:
+        return and_(
+            FollowUpTask.due_at.isnot(None),
+            or_(
+                FollowUpTask.due_at < today_start,
+                and_(
+                    FollowUpTask.due_at_granularity == DUE_AT_GRANULARITY_DATETIME,
+                    FollowUpTask.due_at < anchor_now,
+                ),
+            ),
+        )
+
+    @classmethod
+    def _build_due_today_expr(
+        cls, today_start: datetime, tomorrow_start: datetime, anchor_now: datetime
+    ) -> ColumnElement[bool]:
+        overdue_expr = cls._build_overdue_expr(today_start, anchor_now)
+        return and_(
+            FollowUpTask.due_at.isnot(None),
+            FollowUpTask.due_at >= today_start,
+            FollowUpTask.due_at < tomorrow_start,
+            ~overdue_expr,
+        )
+
+    def count_due_buckets(
+        self,
+        db: Session,
+        query: Query[FollowUpTask],
+        *,
+        now: datetime | None = None,
+    ) -> tuple[int, int]:
+        anchor_now = now or business_now()
+        today_window = calculate_follow_up_task_due_window("today", now=anchor_now)
+        today_start = today_window.starts_at
+        tomorrow_start = today_window.ends_at
+        if today_start is None or tomorrow_start is None:
+            return 0, 0
+        overdue_expr = self._build_overdue_expr(today_start, anchor_now)
+        due_today_expr = self._build_due_today_expr(today_start, tomorrow_start, anchor_now)
+        task_ids_subquery = query.order_by(None).with_entities(FollowUpTask.id).subquery()
+        row = (
+            db.query(
+                func.sum(case((overdue_expr, 1), else_=0)),
+                func.sum(case((due_today_expr, 1), else_=0)),
+            )
+            .filter(
+                FollowUpTask.status == FollowUpTaskStatus.OPEN,
+                FollowUpTask.id.in_(db.query(task_ids_subquery.c.id)),
+            )
+            .one()
+        )
+        return int(row[0] or 0), int(row[1] or 0)
+
     def get_urgent_summary(
         self,
         db: Session,
@@ -843,26 +899,13 @@ class FollowUpTaskCRUD:
         today_window = calculate_follow_up_task_due_window("today", now=anchor_now)
         today_start = today_window.starts_at
         tomorrow_start = today_window.ends_at
+        if today_start is None or tomorrow_start is None:
+            raise ValueError("无法计算当日时间窗口")
 
         pending_confirm_expr = self._pending_confirmation_exists_expr(team_id, owner_id)
-        overdue_expr = and_(
-            FollowUpTask.due_at.isnot(None),
-            or_(
-                FollowUpTask.due_at < today_start,
-                and_(
-                    FollowUpTask.due_at_granularity == DUE_AT_GRANULARITY_DATETIME,
-                    FollowUpTask.due_at < anchor_now,
-                ),
-            ),
-        )
-        due_today_expr = and_(
-            FollowUpTask.due_at.isnot(None),
-            FollowUpTask.due_at >= today_start,
-            FollowUpTask.due_at < tomorrow_start,
-            ~overdue_expr,
-        )
+        overdue_expr = self._build_overdue_expr(today_start, anchor_now)
+        due_today_expr = self._build_due_today_expr(today_start, tomorrow_start, anchor_now)
         urgent_expr = or_(overdue_expr, due_today_expr)
-
         row = (
             db.query(
                 func.count(FollowUpTask.id),
@@ -1011,14 +1054,20 @@ class FollowUpTaskCRUD:
                 now=due_window_now,
                 timezone_name=due_window_timezone,
             )
-            if due_query_window.name == FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE:
+            if due_query_window.name == FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE and due_query_window.ends_at is not None:
                 query = query.filter(
-                    or_(
-                        FollowUpTask.due_at < due_query_window.ends_at,
-                        (
-                            (FollowUpTask.due_at_granularity == DUE_AT_GRANULARITY_DATETIME)
-                            & (FollowUpTask.due_at < due_query_window.anchor_now)
-                        ),
+                    self._build_overdue_expr(due_query_window.ends_at, due_query_window.anchor_now)
+                )
+            elif (
+                due_query_window.name == FOLLOW_UP_TASK_DUE_WINDOW_DUE_TODAY
+                and due_query_window.starts_at is not None
+                and due_query_window.ends_at is not None
+            ):
+                query = query.filter(
+                    self._build_due_today_expr(
+                        due_query_window.starts_at,
+                        due_query_window.ends_at,
+                        due_query_window.anchor_now,
                     )
                 )
             else:

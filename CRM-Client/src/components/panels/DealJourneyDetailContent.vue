@@ -1444,6 +1444,9 @@ defineExpose({
   canDeleteLicenseApplication,
   /** 加载到的旅程名：宿主没拿到名字（商机 / 记录只有旅程 id）时，路径第一段靠它补 */
   journeyName: displayJourneyName,
+  hasMobileAddTarget: computed(() => Boolean(journeyDetail.value || opportunity.value)),
+  mobileAddItems,
+  handleMobileAddSelect,
 })
 function formatDate(dateStr: string | undefined | null): string {
   if (dateStr === undefined || dateStr === null || dateStr.trim() === '') return '-'
@@ -2284,7 +2287,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 :customer-id="opportunity.customer_id"
                 :contracts="relatedContracts"
                 :loading="contractLoading"
-                :show-add="canCreateRelatedContract"
+                :show-add="false"
                 :can-edit="canEditContractRow"
                 :can-submit-approval="canSubmitContractApproval"
                 :can-withdraw-approval="canWithdrawContractApproval"
@@ -2303,7 +2306,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   :customer-id="opportunity.customer_id"
                   :payments="paymentPlans"
                   :loading="relationLoading"
-                  :show-add="canCreatePaymentPlan"
+                  :show-add="false"
                   :can-record="canRecordPaymentPlan"
                   :can-edit="canEditPaymentPlan"
                   :can-delete="canDeletePaymentPlan"
@@ -2321,7 +2324,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                   :invoice-applications="invoiceApplications"
                   :downloading-application-id="downloadingInvoiceApplicationId"
                   :show-invoice-titles="false"
-                  :show-add-application="canCreateInvoice"
+                  :show-add-application="false"
                   @add="handleAddInvoiceTitle"
                   @add-application="handleCreateInvoiceApplication"
                   @edit="handleInvoiceTitleAction"
@@ -2341,7 +2344,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               :deployments="deployments"
               :load-error="licenseApplicationsLoadError"
               :show-deployments="false"
-              :show-apply="canCreateLicenseApplication && hasPrimaryOpportunity"
+              :show-apply="false"
               :can-delete-application="canDeleteLicenseApplication"
               @add-deployment="handleAddDeployment"
               @delete-application="handleDeleteLicenseApplication"

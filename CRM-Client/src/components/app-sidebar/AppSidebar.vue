@@ -132,9 +132,11 @@ const canAccessApprovalCenter = computed(() =>
 const confirmationRefreshIntervalMs = 45_000
 let confirmationRefreshTimer: number | undefined
 let confirmationRefreshInFlight = false
+let confirmationRefreshRun = 0
 
-async function refreshPendingConfirmationCount(): Promise<void> {
-  if (confirmationRefreshInFlight) return
+async function refreshPendingConfirmationCount(force = false): Promise<void> {
+  if (confirmationRefreshInFlight && !force) return
+  const run = ++confirmationRefreshRun
   confirmationRefreshInFlight = true
   try {
     const tasks: Promise<unknown>[] = [
@@ -149,7 +151,8 @@ async function refreshPendingConfirmationCount(): Promise<void> {
     }
     await Promise.allSettled(tasks)
   } finally {
-    confirmationRefreshInFlight = false
+    // 被强制刷新顶替的旧一轮晚返回时，不能清掉新一轮的占用标记
+    if (run === confirmationRefreshRun) confirmationRefreshInFlight = false
   }
 }
 
@@ -159,8 +162,9 @@ watch(canAccessApprovalCenter, (canAccess) => {
   }
 })
 
+// 上一个团队的请求还没回来时也要立刻为新团队重新取数，否则角标会空到下一次定时刷新
 watch(() => teamStore.switchRevision, () => {
-  void refreshPendingConfirmationCount()
+  void refreshPendingConfirmationCount(true)
 })
 
 function handleWindowFocus(): void {

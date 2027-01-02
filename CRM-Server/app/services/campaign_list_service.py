@@ -133,6 +133,9 @@ SCOPE_LABELS: dict[str, str] = {
     CampaignListScope.TEAM: "团队共享",
 }
 
+# 专属列筛选里「未填写 / 未指派」的约定值, 与前端一致
+_EMPTY_FILTER_VALUE = "__EMPTY__"
+
 LEAD_STATUS_LABELS: dict[int, tuple[str, str]] = {
     0: ("新建", "info"),
     1: ("跟进中", "warning"),
@@ -1556,11 +1559,52 @@ class CampaignListService:
 
         return normalized_values, displays
 
+    @staticmethod
+    def _build_status_chips(
+        *,
+        column_key: str,
+        configured_opts: list[dict[str, Any]],
+        rows: list[CampaignListItemRowResponse],
+    ) -> list[CampaignColumnOptionCount]:
+        """状态快筛胶囊: 按配置顺序给出全部选项(含 0 条), 历史值和「未填写」只在有记录时追加。"""
+        value_counts: dict[str, int] = {}
+        empty_count = 0
+        for row in rows:
+            value = row.custom_values.get(column_key)
+            if value is None or value == "":
+                empty_count += 1
+            else:
+                value_counts[value] = value_counts.get(value, 0) + 1
+
+        configured_values = {str(opt["value"]) for opt in configured_opts}
+        chips = [
+            CampaignColumnOptionCount(
+                value=str(opt["value"]),
+                label=str(opt.get("label") or opt["value"]),
+                tone=str(opt.get("tone") or "neutral"),
+                count=value_counts.get(str(opt["value"]), 0),
+            )
+            for opt in configured_opts
+        ]
+        chips.extend(
+            CampaignColumnOptionCount(value=value, label=value, tone="neutral", count=count)
+            for value, count in value_counts.items()
+            if value not in configured_values
+        )
+        if empty_count > 0:
+            chips.append(
+                CampaignColumnOptionCount(
+                    value=_EMPTY_FILTER_VALUE, label="未填写", tone="neutral", count=empty_count
+                )
+            )
+        return chips
+
     def _compute_full_summary(
         self,
         *,
         campaign_list: CampaignList,
         rows: list[CampaignListItemRowResponse],
+        chip_rows: list[CampaignListItemRowResponse] | None = None,
         total_raw_count: int,
         permission_codes: set[str],
     ) -> CampaignListSummaryResponse:
@@ -1667,7 +1711,11 @@ class CampaignListService:
                         )
 
                 if not status_chips and counts_by_value:
-                    status_chips = [c for c in counts_by_value if c.count > 0][:5]
+                    status_chips = self._build_status_chips(
+                        column_key=key,
+                        configured_opts=configured_opts,
+                        rows=rows if chip_rows is None else chip_rows,
+                    )
 
                 if col.summary_mode == "NON_DEFAULT_COUNT" and configured_opts:
                     default_val = str(configured_opts[0]["value"])
@@ -1688,7 +1736,7 @@ class CampaignListService:
                     elif counts_by_value:
                         top_opt = max(counts_by_value, key=lambda c: c.count)
                         highlight_label = f"{top_opt.label} {top_opt.count}/{total}"
-                        highlight_tone = top_opt.tone
+                        highlight_tone = top_opt.tone if top_opt.count > 0 else "neutral"
             elif col.field_type == CampaignListColumnType.SHORT_TEXT:
                 if total > 0 and empty_count == 0:
                     highlight_label = "已全部填写"
@@ -1875,49 +1923,87 @@ class CampaignListService:
                 )
             )
 
-        # Apply optional search and custom column filters
+        return self._filter_visible_rows(rows, search=search, column_filters=column_filters), len(raw_items)
+
+    @staticmethod
+    def _filter_visible_rows(
+        rows: list[CampaignListItemRowResponse],
+        *,
+        search: str | None = None,
+        column_filters: dict[str, str] | None = None,
+    ) -> list[CampaignListItemRowResponse]:
         keyword = (search or "").strip().lower()
         active_col_filters = {
             k.strip().lower(): v.strip()
             for k, v in (column_filters or {}).items()
             if k and v is not None and str(v).strip() != ""
         }
-        if keyword or active_col_filters:
-            filtered: list[CampaignListItemRowResponse] = []
-            for row in rows:
-                if keyword:
-                    haystack = " ".join(
-                        filter(
-                            None,
-                            [
-                                row.entity.name,
-                                row.entity.subtitle,
-                                row.entity.owner_name,
-                                row.entity.contact_name,
-                                row.entity.contact_phone,
-                                row.entity.customer_name,
-                                row.entity.board_stage_label,
-                                *(d.label for d in row.custom_displays.values() if d.label),
-                            ],
-                        )
-                    ).lower()
-                    if keyword not in haystack:
-                        continue
-                matched = True
-                for fkey, fval in active_col_filters.items():
-                    actual = row.custom_values.get(fkey)
-                    if fval == "__EMPTY__":
-                        if actual is not None and actual != "":
-                            matched = False
-                            break
-                    elif actual != fval:
+        if not keyword and not active_col_filters:
+            return rows
+        filtered: list[CampaignListItemRowResponse] = []
+        for row in rows:
+            if keyword:
+                haystack = " ".join(
+                    filter(
+                        None,
+                        [
+                            row.entity.name,
+                            row.entity.subtitle,
+                            row.entity.owner_name,
+                            row.entity.contact_name,
+                            row.entity.contact_phone,
+                            row.entity.customer_name,
+                            row.entity.board_stage_label,
+                            *(d.label for d in row.custom_displays.values() if d.label),
+                        ],
+                    )
+                ).lower()
+                if keyword not in haystack:
+                    continue
+            matched = True
+            for fkey, fval in active_col_filters.items():
+                actual = row.custom_values.get(fkey)
+                if fval == _EMPTY_FILTER_VALUE:
+                    if actual is not None and actual != "":
                         matched = False
                         break
-                if matched:
-                    filtered.append(row)
-            rows = filtered
+                elif actual != fval:
+                    matched = False
+                    break
+            if matched:
+                filtered.append(row)
+        return filtered
 
-        return rows, len(raw_items)
+    def _split_rows_for_summary(
+        self,
+        *,
+        campaign_list: CampaignList,
+        unfiltered_rows: list[CampaignListItemRowResponse],
+        search: str | None = None,
+        column_filters: dict[str, str] | None = None,
+    ) -> tuple[list[CampaignListItemRowResponse], list[CampaignListItemRowResponse]]:
+        primary_select_key = next(
+            (
+                str(col.column_key).strip().lower()
+                for col in campaign_list.columns
+                if col.field_type == CampaignListColumnType.SINGLE_SELECT
+            ),
+            None,
+        )
+        if primary_select_key is None or not column_filters:
+            filtered = self._filter_visible_rows(unfiltered_rows, search=search, column_filters=column_filters)
+            return filtered, filtered
+
+        other_filters: dict[str, str] = {}
+        primary_filter: dict[str, str] = {}
+        for k, v in column_filters.items():
+            if k.strip().lower() == primary_select_key:
+                primary_filter[k] = v
+            else:
+                other_filters[k] = v
+        chip_rows = self._filter_visible_rows(unfiltered_rows, search=search, column_filters=other_filters)
+        filtered_rows = self._filter_visible_rows(chip_rows, search=None, column_filters=primary_filter)
+        return filtered_rows, chip_rows
 
     def list_items(
         self,
@@ -1936,12 +2022,16 @@ class CampaignListService:
         campaign_list, codes = self._require_visible_list(
             db, team_id=team_id, user_id=user_id, list_public_id=list_public_id
         )
-        all_rows, total_raw_count = self._load_visible_rows_for_list(
+        unfiltered_rows, total_raw_count = self._load_visible_rows_for_list(
             db,
             team_id=team_id,
             user_id=user_id,
             campaign_list=campaign_list,
             permission_codes=codes,
+        )
+        all_rows, chip_rows = self._split_rows_for_summary(
+            campaign_list=campaign_list,
+            unfiltered_rows=unfiltered_rows,
             search=search,
             column_filters=column_filters,
         )
@@ -1949,6 +2039,7 @@ class CampaignListService:
         summary = self._compute_full_summary(
             campaign_list=campaign_list,
             rows=all_rows,
+            chip_rows=chip_rows,
             total_raw_count=total_raw_count,
             permission_codes=codes,
         )
@@ -2095,31 +2186,28 @@ class CampaignListService:
         campaign_list.updated_time = now
         db.commit()
 
-        has_active_filter = bool((payload.search and payload.search.strip()) or payload.column_filters)
-        filtered_rows, total_raw_count = self._load_visible_rows_for_list(
+        unfiltered_rows, total_raw_count = self._load_visible_rows_for_list(
             db,
             team_id=team_id,
             user_id=user_id,
             campaign_list=campaign_list,
             permission_codes=codes,
+        )
+        filtered_rows, chip_rows = self._split_rows_for_summary(
+            campaign_list=campaign_list,
+            unfiltered_rows=unfiltered_rows,
             search=payload.search,
             column_filters=payload.column_filters,
         )
         summary = self._compute_full_summary(
             campaign_list=campaign_list,
             rows=filtered_rows,
+            chip_rows=chip_rows,
             total_raw_count=total_raw_count,
             permission_codes=codes,
         )
         updated_row = next((r for r in filtered_rows if r.public_id == str(item.public_id)), None)
-        if updated_row is None and has_active_filter:
-            unfiltered_rows, _ = self._load_visible_rows_for_list(
-                db,
-                team_id=team_id,
-                user_id=user_id,
-                campaign_list=campaign_list,
-                permission_codes=codes,
-            )
+        if updated_row is None:
             updated_row = next((r for r in unfiltered_rows if r.public_id == str(item.public_id)), None)
         if updated_row is None:
             raise CampaignListNotFoundError("清单成员不存在")

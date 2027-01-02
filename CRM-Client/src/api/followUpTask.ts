@@ -131,6 +131,8 @@ export interface FollowUpTaskItem {
 export interface FollowUpTaskListResponse {
   items: FollowUpTaskItem[]
   total: number
+  overdue_count?: number | null
+  due_today_count?: number | null
   filters?: Record<string, unknown>
   customer_summary?: Record<string, unknown>[]
 }
@@ -164,6 +166,7 @@ export interface FollowUpTaskListParams {
 export interface FollowUpTaskListExportPayload extends ListExportPayload<FollowUpTaskExportTab> {
   task_kind?: FollowUpTaskKindFilter
   business_type?: FollowUpTaskBusinessType | string
+  due_window?: string
 }
 
 export interface CollaborationTodoCreatePayload {

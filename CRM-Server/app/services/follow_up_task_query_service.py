@@ -250,6 +250,41 @@ class FollowUpTaskQueryService:
                 semantic_task_public_ids=semantic_task_public_ids,
             )
 
+        overdue_count: int | None = None
+        due_today_count: int | None = None
+        if statuses == [FollowUpTaskStatus.OPEN]:
+            due_bucket_query = None
+            if resolved_journey_chain is not None:
+                due_bucket_query = follow_up_task_crud.build_for_journey_chain_query(
+                    db,
+                    team_id=team_id,
+                    journey_chain_ids=resolved_journey_chain,
+                    statuses=statuses,
+                    business_type=normalized_business_type,
+                    current_user_id=str(user_id),
+                    filters=filters,
+                    search=search,
+                )
+            elif (
+                owner_scope == "customer"
+                and customer is not None
+                and resolved_entity_id is None
+                and semantic_task_public_ids is None
+            ):
+                due_bucket_query = follow_up_task_crud.build_for_customer_query(
+                    db,
+                    team_id=team_id,
+                    customer_id=customer.id,
+                    statuses=statuses,
+                    due_window=due_window,
+                    task_kind=normalized_task_kind,
+                    business_type=normalized_business_type,
+                    filters=filters,
+                    search=search,
+                )
+            if due_bucket_query is not None:
+                overdue_count, due_today_count = follow_up_task_crud.count_due_buckets(db, due_bucket_query)
+
         items = self.build_task_payloads(
             db,
             rows,
@@ -260,6 +295,8 @@ class FollowUpTaskQueryService:
         return {
             "items": items,
             "total": total,
+            "overdue_count": overdue_count,
+            "due_today_count": due_today_count,
             "filters": {
                 "status": status,
                 "due_window": due_window,

@@ -93,3 +93,4 @@ class FollowUpTaskListSummaryRequest(BaseListSummaryRequest):
     task_kind: Literal["all", "follow_up", "collaboration"] = "all"
     business_type: str | None = Field(default=None, max_length=32)
     customer_id: str | None = Field(default=None, max_length=64)
+    due_window: str | None = Field(default=None, max_length=32)

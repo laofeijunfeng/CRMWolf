@@ -145,12 +145,6 @@
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-
-            <!-- 分隔线（当有页面操作时） -->
-            <div v-if="visibleHeaderActions.length > 0" class="header-divider"></div>
-
-            <!-- 审批中心（固定在最右，永不移动） -->
-            <ApprovalIcon class="header-approval" />
           </div>
         </div>
 
@@ -223,7 +217,6 @@ import {
   MoreHorizontal,
   Search,
 } from 'lucide-vue-next'
-import ApprovalIcon from '@/components/ApprovalIcon.vue'
 import PermissionStatusBanner from '@/components/PermissionStatusBanner.vue'
 import AppSidebar from '@/components/app-sidebar/AppSidebar.vue'
 import MobileBottomNav from '@/components/MobileBottomNav.vue'
@@ -753,17 +746,6 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   flex-shrink: 0;
 }
 
-.header-divider {
-  width: 1px;
-  height: 24px;
-  background: hsl(var(--border));
-  margin: 0 $space-2;  // 0 8px
-}
-
-.header-approval {
-  flex-shrink: 0;
-}
-
 // Title transition
 .title-fade-enter-active,
 .title-fade-leave-active {
@@ -906,8 +888,7 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
   }
 
   .sidebar-trigger,
-  .sidebar-trigger-separator,
-  .header-approval {
+  .sidebar-trigger-separator {
     display: none;
   }
 
@@ -1012,10 +993,6 @@ $z-index-modal: 1000;     // Dialog, AlertDialog 最高层级
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border: 0;
-  }
-
-  .header-divider {
-    display: none;
   }
 
   .top-bar-tabs-mobile-row {

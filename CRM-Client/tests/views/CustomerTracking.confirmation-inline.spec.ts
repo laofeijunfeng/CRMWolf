@@ -231,9 +231,6 @@ vi.mock('@/components/ui/detail-sheet', async (importOriginal) => {
 vi.mock('@/components/ui/scroll-area', () => ({
   ScrollArea: defineComponent({ name: 'ScrollArea', setup: (_, { slots }) => () => h('div', slots.default?.()) }),
 }))
-vi.mock('@/components/dialogs/FollowUpFormDialog.vue', () => ({
-  default: defineComponent({ name: 'FollowUpFormDialog', setup: () => () => null }),
-}))
 
 const taskFixture = (): FollowUpTaskItem => ({
   id: '10',

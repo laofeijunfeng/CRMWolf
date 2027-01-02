@@ -202,7 +202,7 @@ describe('ListViewStateSummary', () => {
     expect(overflowTrigger.text()).toContain('+3')
   })
 
-  it('renders the team shared view badge even when there are zero active filters', () => {
+  it('hides the team shared view strip when there are zero active filters and view is clean (CRM-338)', () => {
     const wrapper = mount(ListViewStateSummary, {
       props: {
         filters: [],
@@ -213,17 +213,13 @@ describe('ListViewStateSummary', () => {
       },
     })
 
-    expect(wrapper.find('.list-view-state-summary').exists()).toBe(true)
-    const badge = wrapper.get('[data-testid="list-summary-team-badge"]')
-    expect(badge.text()).toContain('团队共享视图')
+    expect(wrapper.find('.list-view-state-summary').exists()).toBe(false)
   })
 
-  it('shows update-team-view and save-view actions for managers and hides update-team-view for non-managers', async () => {
+  it('shows update-team-view and save-view actions for managers and hides update-team-view for non-managers when filtered', async () => {
     const manager = mount(ListViewStateSummary, {
       props: {
-        filters: [],
-        sorts: [],
-        hiddenColumnCount: 0,
+        ...baseProps,
         activeViewScope: 'team',
         activeViewName: '全队商机池',
         canManageTeamView: true,

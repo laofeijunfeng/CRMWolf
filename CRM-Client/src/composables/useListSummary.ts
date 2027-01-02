@@ -156,6 +156,8 @@ function buildSummaryQueryKey(requestPayload: ListSummaryRequest): string {
   const normalized = serializeListSummaryRequest(requestPayload)
   return JSON.stringify({
     tab: normalized.tab ?? null,
+    task_kind: normalized.task_kind ?? null,
+    due_window: normalized.due_window ?? null,
     search: normalized.search ?? null,
     customer_id: normalized.customer_id ?? null,
     filters: normalized.filters,

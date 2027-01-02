@@ -27,7 +27,6 @@ import type {
 } from '@/schemas/campaignList'
 import { handleApiError } from '@/utils/errorHandler'
 import {
-  CAMPAIGN_ENTITY_DESCRIPTIONS,
   CAMPAIGN_ENTITY_LABELS,
   CAMPAIGN_ENTITY_UNITS,
   formatCampaignBatchReceipt,
@@ -50,7 +49,6 @@ const emit = defineEmits<{
   added: [result: CampaignBatchAddResponse]
 }>()
 
-const ENTITY_CARDS: readonly CampaignEntityType[] = ['LEAD', 'CUSTOMER', 'DEAL_JOURNEY']
 const CREATE_NEW_OPTION = '__CREATE_NEW__'
 
 const loading = ref(false)
@@ -200,37 +198,15 @@ async function handleSubmit(): Promise<void> {
       <DialogHeader>
         <DialogTitle>加入专题清单</DialogTitle>
         <DialogDescription>
-          每张专题清单对应一种业务对象，已自动匹配当前所选类型。
+          已自动匹配「{{ entityLabel }}清单」，重复项将自动去重。
         </DialogDescription>
       </DialogHeader>
 
       <div class="space-y-4">
-        <!-- 3 种对象卡片，自动锁定匹配项 -->
-        <div class="grid grid-cols-1 gap-space-3 sm:grid-cols-3">
-          <div
-            v-for="et in ENTITY_CARDS"
-            :key="et"
-            class="rounded-xl border px-space-3 py-space-3 transition-colors"
-            :class="
-              et === entityType
-                ? 'border-brand bg-brand/5'
-                : 'border-hairline bg-muted/30 opacity-60'
-            "
-            :data-testid="`campaign-entity-card-${et}`"
-          >
-            <div class="text-control-sm font-semibold" :class="et === entityType ? 'text-brand' : 'text-foreground'">
-              {{ CAMPAIGN_ENTITY_LABELS[et] }}清单{{ et === entityType ? ' · 当前匹配' : '' }}
-            </div>
-            <div class="mt-space-1 text-caption text-muted-foreground">
-              {{ CAMPAIGN_ENTITY_DESCRIPTIONS[et] }}
-            </div>
-          </div>
-        </div>
-
         <!-- 进行中清单选择 -->
         <div class="space-y-2">
           <div class="text-control-sm font-medium text-foreground">
-            选择要加入的进行中「{{ entityLabel }}清单」（已选 {{ entityIds.length }} {{ unitLabel }}，重复项自动去重）
+            选择要加入的进行中「{{ entityLabel }}清单」
           </div>
 
           <div v-if="loading" class="flex items-center justify-center gap-space-2 rounded-xl border border-hairline py-space-8 text-caption text-muted-foreground">
@@ -345,10 +321,7 @@ async function handleSubmit(): Promise<void> {
 
       </div>
 
-      <DialogFooter class="flex flex-row items-center justify-between gap-space-3 border-t border-hairline pt-space-4">
-        <span class="text-caption text-muted-foreground">
-          已选 {{ entityIds.length }} {{ unitLabel }}{{ entityLabel }}
-        </span>
+      <DialogFooter class="flex flex-row items-center justify-end gap-space-2 border-t border-hairline pt-space-4">
         <div class="flex items-center gap-space-2">
           <Button variant="outline" type="button" @click="emit('update:open', false)">
             取消

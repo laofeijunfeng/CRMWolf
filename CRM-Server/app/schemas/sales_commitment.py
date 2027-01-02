@@ -1053,6 +1053,8 @@ class FollowUpTaskQueryUsagePolicyResponse(BaseModel):
 class FollowUpTaskListResponse(BaseModel):
     items: list[FollowUpTaskQueryItemResponse]
     total: int
+    overdue_count: int | None = None
+    due_today_count: int | None = None
     filters: FollowUpTaskQueryFiltersResponse
     customer_summary: list[FollowUpTaskCustomerSummaryResponse] = Field(default_factory=list)
     semantic_retrieval: dict[str, Any]

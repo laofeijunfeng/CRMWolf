@@ -42,7 +42,11 @@ const emit = defineEmits<{
       @back="emit('back')"
       @close="emit('close')"
       @navigate="emit('navigate', $event)"
-    />
+    >
+      <template v-if="$slots['mobile-right']" #mobile-right>
+        <slot name="mobile-right" />
+      </template>
+    </DetailContextHeader>
     <div class="detail-context-host__body">
       <template v-if="hasPanes">
         <slot name="directory" />

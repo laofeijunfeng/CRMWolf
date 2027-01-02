@@ -115,12 +115,15 @@ vi.mock('@/components/crmwolf', () => ({
     name: 'ContextTabs',
     props: { tabs: Array, activeTab: String },
     emits: ['update:activeTab'],
-    setup: (props, { emit }) => () => h('nav', (props.tabs as { key: string; label: string }[]).map(tab => h('button', {
-      type: 'button',
-      'data-testid': `tab-${tab.key}`,
-      'data-active': String(props.activeTab === tab.key),
-      onClick: () => emit('update:activeTab', tab.key),
-    }, tab.label))),
+    setup: (props, { emit, slots }) => () => h('nav', [
+      ...(props.tabs as { key: string; label: string }[]).map(tab => h('button', {
+        type: 'button',
+        'data-testid': `tab-${tab.key}`,
+        'data-active': String(props.activeTab === tab.key),
+        onClick: () => emit('update:activeTab', tab.key),
+      }, tab.label)),
+      slots.actions?.(),
+    ]),
   }),
   DataViewStatePanel: defineComponent({
     name: 'DataViewStatePanel',
@@ -262,7 +265,6 @@ vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
   }),
 }))
 
-vi.mock('@/components/dialogs/FollowUpFormDialog.vue', () => ({ default: defineComponent({ name: 'FollowUpFormDialog', setup: () => () => null }) }))
 vi.mock('@/components/dialogs/ContactFormDialog.vue', () => ({ default: defineComponent({ name: 'ContactFormDialog', setup: () => () => null }) }))
 vi.mock('@/components/dialogs/OpportunityFormDialog.vue', () => ({
   default: defineComponent({

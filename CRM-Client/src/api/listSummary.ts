@@ -46,6 +46,7 @@ export interface ListSummaryFilterPayload {
 export interface ListSummaryRequest {
   tab?: string | undefined
   task_kind?: string | undefined
+  due_window?: string | null | undefined
   search?: string | null | undefined
   customer_id?: string | null | undefined
   filters: readonly ListSummaryFilterInput[]
@@ -54,6 +55,7 @@ export interface ListSummaryRequest {
 export interface SerializedListSummaryRequest {
   tab?: string
   task_kind?: string
+  due_window?: string | null
   search?: string | null
   customer_id?: string | null | undefined
   filters: ListSummaryFilterPayload[]
@@ -136,6 +138,9 @@ export function serializeListSummaryRequest(
   }
   if (typeof payload.task_kind === 'string' && payload.task_kind.trim() !== '') {
     serialized.task_kind = payload.task_kind.trim()
+  }
+  if (typeof payload.due_window === 'string' && payload.due_window.trim() !== '') {
+    serialized.due_window = payload.due_window.trim()
   }
   if (payload.search !== undefined) {
     serialized.search = payload.search

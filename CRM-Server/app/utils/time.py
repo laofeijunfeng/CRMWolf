@@ -11,12 +11,14 @@ DUE_AT_GRANULARITY_WEEK = "WEEK"
 DUE_AT_GRANULARITY_MONTH = "MONTH"
 DUE_AT_GRANULARITY_UNKNOWN = "UNKNOWN"
 FOLLOW_UP_TASK_DUE_WINDOW_TODAY = "today"
+FOLLOW_UP_TASK_DUE_WINDOW_DUE_TODAY = "due_today"
 FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW = "tomorrow"
 FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK = "this_week"
 FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK = "next_week"
 FOLLOW_UP_TASK_DUE_WINDOW_OVERDUE = "overdue"
 FOLLOW_UP_TASK_DUE_WINDOWS = {
     FOLLOW_UP_TASK_DUE_WINDOW_TODAY,
+    FOLLOW_UP_TASK_DUE_WINDOW_DUE_TODAY,
     FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW,
     FOLLOW_UP_TASK_DUE_WINDOW_THIS_WEEK,
     FOLLOW_UP_TASK_DUE_WINDOW_NEXT_WEEK,
@@ -110,7 +112,7 @@ def calculate_follow_up_task_due_window(
     today_start = _start_of_day(anchor_now)
     this_week_start = _start_of_week(anchor_now)
 
-    if window == FOLLOW_UP_TASK_DUE_WINDOW_TODAY:
+    if window in {FOLLOW_UP_TASK_DUE_WINDOW_TODAY, FOLLOW_UP_TASK_DUE_WINDOW_DUE_TODAY}:
         starts_at = today_start
         ends_at = today_start + timedelta(days=1)
     elif window == FOLLOW_UP_TASK_DUE_WINDOW_TOMORROW:

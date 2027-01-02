@@ -69,7 +69,6 @@ describe('AppLayout user menu', () => {
       global: {
         plugins: [createPinia()],
         stubs: {
-          ApprovalIcon: true,
           TopBarTabs: true,
           'router-view': true,
         },
@@ -111,7 +110,6 @@ describe('AppLayout user menu', () => {
       global: {
         plugins: [createPinia()],
         stubs: {
-          ApprovalIcon: true,
           TopBarTabs: true,
           'router-view': true,
         },
@@ -128,7 +126,6 @@ describe('AppLayout user menu', () => {
       global: {
         plugins: [createPinia()],
         stubs: {
-          ApprovalIcon: true,
           TopBarTabs: true,
           'router-view': true,
         },
@@ -147,7 +144,6 @@ describe('AppLayout user menu', () => {
       global: {
         plugins: [createPinia()],
         stubs: {
-          ApprovalIcon: true,
           TopBarTabs: true,
           'router-view': true,
         },
@@ -162,7 +158,6 @@ describe('AppLayout user menu', () => {
       global: {
         plugins: [createPinia()],
         stubs: {
-          ApprovalIcon: true,
           TopBarTabs: true,
           'router-view': true,
         },

@@ -20,6 +20,7 @@ export interface TodoCompleteTaskInput {
   business_type?: string | null
   business_type_label?: string | null
   due_at?: string | null
+  due_at_granularity?: string | null
   status?: string
   customer?: { public_id: string; name?: string; account_name?: string } | null
   creator_info?: { id: string; name: string } | null
@@ -173,11 +174,22 @@ export function formatShortDueDateLabel(date: Date | null, timeSlot: string): st
   return `${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())} ${timeSlot}`
 }
 
+export interface TodoDueInput {
+  due_at?: string | null | undefined
+  due_at_granularity?: string | null | undefined
+  status?: string | undefined
+}
+
+/** 没有具体时刻的到期（按天 / 周 / 月）当天整天不算逾期，与后端急项计数同一口径；未返回粒度时按时刻判断。 */
+function isDayLevelDue(granularity: string | null | undefined): boolean {
+  return granularity !== null && granularity !== undefined && granularity !== '' && granularity !== 'DATETIME'
+}
+
 export function formatRelativeTodoDue(
-  dueAt: string | null | undefined,
-  status: string | undefined,
+  todo: TodoDueInput,
   now: Date = new Date(),
 ): { label: string; tone: TodoDueTone } {
+  const { due_at: dueAt, status } = todo
   if (dueAt === null || dueAt === undefined || dueAt === '') return { label: '未设置', tone: 'empty' }
   const due = new Date(dueAt)
   if (Number.isNaN(due.getTime())) return { label: dueAt, tone: 'empty' }
@@ -193,8 +205,11 @@ export function formatRelativeTodoDue(
   const dueDayStart = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime()
   const diffDays = Math.round((dueDayStart - todayStart) / 86_400_000)
 
-  if (due.getTime() < now.getTime()) {
-    const overdueDays = Math.max(1, Math.ceil((now.getTime() - due.getTime()) / 86_400_000))
+  const dayLevel = isDayLevelDue(todo.due_at_granularity)
+  if (dayLevel ? diffDays < 0 : due.getTime() < now.getTime()) {
+    const overdueDays = dayLevel
+      ? -diffDays
+      : Math.max(1, Math.ceil((now.getTime() - due.getTime()) / 86_400_000))
     return { label: `逾期 ${overdueDays} 天`, tone: 'overdue' }
   }
   if (diffDays === 0) {

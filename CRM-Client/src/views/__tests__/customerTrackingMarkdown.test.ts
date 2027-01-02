@@ -172,7 +172,6 @@ function mountView(): VueWrapper {
         TooltipContent: PassthroughStub,
         HoverInfo: PassthroughStub,
         Dialog: true,
-        FollowUpFormDialog: true,
         StatusBadge: true,
         MobileMonogram: true,
         MobileStatusDot: true,

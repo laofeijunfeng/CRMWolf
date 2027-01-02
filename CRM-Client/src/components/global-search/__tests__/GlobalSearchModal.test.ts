@@ -113,6 +113,8 @@ describe('GlobalSearchModal', () => {
     const approvalStore = useApprovalStore()
     approvalStore.pendingCount = 3
     const confirmationStore = useFollowUpConfirmationStore()
+    confirmationStore.urgentSummaryLoaded = true
+    confirmationStore.urgentSummary.urgent_count = 5
     confirmationStore.pendingCount = 5
 
     return mount(GlobalSearchModal, {

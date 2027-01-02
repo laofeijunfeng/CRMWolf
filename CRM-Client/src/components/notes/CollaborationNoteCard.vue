@@ -321,6 +321,27 @@ async function handleTriggerRefine(): Promise<void> {
     </template>
   </section>
 
+  <!-- Desktop split locator strip: version/history/refine/status live solely in right pane -->
+  <button
+    v-else-if="activeInSplit"
+    type="button"
+    class="flex w-full cursor-pointer items-center justify-between gap-space-2 rounded-xl border border-brand/25 bg-brand/5 px-space-4 py-space-3 text-left transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+    :data-testid="`collab-note-section-${scopeHint}`"
+    @click="handleOpen"
+  >
+    <span class="inline-flex min-w-0 items-center gap-space-2 text-body font-semibold text-foreground">
+      <FileText class="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+      <span class="truncate">客户长期笔记</span>
+    </span>
+    <span
+      class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption font-medium text-brand"
+      data-testid="collab-note-editing-badge"
+    >
+      <span>正在右栏查看</span>
+      <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+    </span>
+  </button>
+
   <!-- Desktop card -->
   <DetailGroup
     v-else
@@ -331,14 +352,6 @@ async function handleTriggerRefine(): Promise<void> {
   >
     <template #headerExtra>
       <span
-        v-if="activeInSplit"
-        class="inline-flex items-center whitespace-nowrap rounded-pill bg-brand/10 px-space-2 py-0.5 text-caption font-medium text-brand"
-        data-testid="collab-note-editing-badge"
-      >
-        正在右栏查看
-      </span>
-      <span
-        v-else
         class="inline-flex items-center whitespace-nowrap rounded-pill bg-surface-inset px-space-2 py-0.5 text-caption font-medium text-muted-foreground"
         data-testid="collab-note-scope-badge"
       >
@@ -346,7 +359,7 @@ async function handleTriggerRefine(): Promise<void> {
       </span>
     </template>
 
-    <template v-if="!activeInSplit && isAvailable && (error === null || error === '')" #action>
+    <template v-if="isAvailable && (error === null || error === '')" #action>
       <button
         type="button"
         class="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-space-1 py-0.5 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
@@ -392,12 +405,7 @@ async function handleTriggerRefine(): Promise<void> {
       <div
         role="button"
         tabindex="0"
-        class="flex w-full cursor-pointer flex-col gap-space-2 rounded-md px-space-3 py-space-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-        :class="
-          activeInSplit
-            ? 'bg-brand/10'
-            : 'bg-surface-inset hover:bg-wash-hover'
-        "
+        class="flex w-full cursor-pointer flex-col gap-space-2 rounded-md bg-surface-inset px-space-3 py-space-3 text-left transition-colors hover:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         data-testid="collab-note-card"
         @click="handleOpen"
         @keydown.enter.self="handleOpen"

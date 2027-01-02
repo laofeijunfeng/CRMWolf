@@ -97,11 +97,11 @@ function handleTabChange(value: string): void {
         <span class="inline-flex items-center gap-2">
           {{ tab.label }}
           <span
-            v-if="tab.count !== undefined"
+            v-if="tab.count !== undefined && tab.count > 0"
             class="context-tab-count"
           >{{ tab.count }}</span>
           <Badge
-            v-if="tab.badge"
+            v-if="tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0 && tab.badge !== '0'"
             variant="destructive"
             class="ml-1"
           >

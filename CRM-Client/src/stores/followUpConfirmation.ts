@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { logger } from '@/utils/logger'
+import { useTeamStore } from '@/stores/team'
 import {
   followUpConfirmationApi,
   followUpTaskApi,
@@ -26,18 +27,34 @@ export const useFollowUpConfirmationStore = defineStore('followUpConfirmation', 
   const urgentSummaryLoaded = ref(false)
   const resolvingCaseId = ref<string | null>(null)
   const postResolveRefreshError = ref<string | null>(null)
+  const teamStore = useTeamStore()
+
+  watch(
+    () => teamStore.switchRevision,
+    () => {
+      urgentSummary.value = { ...EMPTY_URGENT_SUMMARY }
+      urgentSummaryLoaded.value = false
+      pendingCount.value = 0
+    },
+  )
 
   const urgentCount = computed<number>(() =>
-    urgentSummaryLoaded.value ? urgentSummary.value.urgent_count : pendingCount.value,
+    urgentSummaryLoaded.value ? urgentSummary.value.urgent_count : 0,
   )
   const unhandledMentionCount = computed<number>(() => urgentSummary.value.unhandled_mention_count)
 
   const fetchPendingCount = async (): Promise<void> => {
-    pendingCount.value = await followUpConfirmationApi.getPendingCount()
+    const revision = teamStore.switchRevision
+    const count = await followUpConfirmationApi.getPendingCount()
+    if (revision !== teamStore.switchRevision) return
+    pendingCount.value = count
   }
 
   const fetchUrgentSummary = async (): Promise<TodoUrgentSummary> => {
+    const revision = teamStore.switchRevision
     const summary = await followUpTaskApi.getUrgentSummary()
+    // 请求期间换了团队：这份结果属于上一个团队，不能写进当前团队的角标
+    if (revision !== teamStore.switchRevision) return summary
     urgentSummary.value = summary
     urgentSummaryLoaded.value = true
     pendingCount.value = summary.pending_confirmation_count

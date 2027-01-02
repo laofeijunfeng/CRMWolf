@@ -584,6 +584,57 @@ def test_six_entity_bindings_and_dynamic_journey_chain_aggregation(env):
     assert "商机待办" in {i["title"] for i in chain_b_after.json()["items"]}
 
 
+def test_open_list_reports_full_due_buckets_for_customer_and_journey_timelines(env):
+    today = business_now().replace(hour=0, minute=0, second=0, microsecond=0)
+    for key, due_at, granularity in (
+        ("overdue", today - timedelta(days=2), DueAtGranularity.DATETIME),
+        ("today", today, DueAtGranularity.DATE),
+        ("later", today + timedelta(days=5), DueAtGranularity.DATETIME),
+    ):
+        follow_up_task_crud.create(
+            env.db,
+            FollowUpTaskInternalCreate(
+                team_id=1,
+                customer_id=env.seeded.customer.id,
+                task_kind=FollowUpTaskKind.COLLABORATION,
+                linked_entity_type=FollowUpTaskLinkedEntityType.DEAL_JOURNEY,
+                linked_entity_id=env.seeded.journey.id,
+                owner_id="101",
+                creator_id="101",
+                title=f"CRM-338 {key}",
+                status=FollowUpTaskStatus.OPEN,
+                due_at=due_at,
+                due_at_granularity=granularity,
+                source_type=FollowUpTaskSourceType.MANUAL,
+                source_key=f"crm338-{key}",
+                task_hash=f"crm338-{key}",
+            ),
+        )
+
+    def list_open(**params):
+        response = env.as_user(env.seeded.sales).get(
+            "/v1/follow-up-tasks", params={"status": "open", "limit": 1, **params}
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    customer_scope = {"owner_scope": "customer", "customer_id": env.seeded.customer.public_id}
+    for scope in (customer_scope, {"journey_chain_id": env.seeded.journey.public_id}):
+        payload = list_open(**scope)
+        assert len(payload["items"]) == 1
+        assert (payload["total"], payload["overdue_count"], payload["due_today_count"]) == (3, 1, 1)
+
+    # Lists without a pinned-todo header do not pay for the extra aggregate
+    for scope in (
+        {},
+        {"linked_entity_type": "DEAL_JOURNEY", "linked_entity_id": env.seeded.journey.public_id},
+        {**customer_scope, "status": "all"},
+    ):
+        payload = list_open(**scope)
+        assert payload["total"] == 3
+        assert (payload["overdue_count"], payload["due_today_count"]) == (None, None)
+
+
 def test_urgent_summary_deduplication_and_dual_track_isolation(env):
     now = business_now()
     # 1. Follow-up task that is BOTH overdue AND has a PENDING confirmation case -> urgent_count MUST count ONCE

@@ -136,7 +136,7 @@ const subtitleText = computed<string>(() => {
 
 const overduePillLabel = computed<string | null>(() => {
   if (props.task?.due_at === undefined || props.task.due_at === null || props.task.due_at === '') return null
-  const info = formatRelativeTodoDue(props.task.due_at, props.task.status ?? 'OPEN')
+  const info = formatRelativeTodoDue({ ...props.task, status: props.task.status ?? 'OPEN' })
   return info.tone === 'overdue' ? info.label : null
 })
 
@@ -406,7 +406,7 @@ async function handleSubmit(): Promise<void> {
               data-testid="todo-complete-mode-internal"
               @click="handleModeChange('internal_note')"
             >
-              {{ isMobile ? '仅标记完成' : '仅标记完成（内部轨迹 · 不刷触达）' }}
+              仅标记完成
             </button>
           </div>
           <p
@@ -439,9 +439,6 @@ async function handleSubmit(): Promise<void> {
                 {{ isMobile ? opt.mobileLabel : opt.label }}
               </button>
             </div>
-            <span v-if="!isMobile" class="text-caption text-muted-foreground">
-              无 60 分门槛
-            </span>
           </div>
 
           <TextareaField
@@ -468,9 +465,6 @@ async function handleSubmit(): Promise<void> {
                   {{ isMobile ? '顺手定下一棒待办（可选改派同事）' : '顺手定下一棒待办（选填 · 支持改派给销售/交付同事）' }}
                 </span>
               </label>
-              <span v-if="!isMobile" class="shrink-0 text-caption text-muted-foreground">
-                不填不扣分
-              </span>
             </div>
 
             <div v-if="attachNextTodo" class="flex flex-col gap-3">
@@ -550,7 +544,7 @@ async function handleSubmit(): Promise<void> {
           <TextareaField
             v-model="completionNote"
             label="完成备注（可选）"
-            placeholder="选填一句完成备注，将作为内部轨迹沉淀到客户动态（不刷新最近触达时间）"
+            placeholder="选填一句完成备注"
             :rows="3"
             control-class="min-h-24 max-md:text-body-strong"
             data-testid="todo-complete-note-input"
@@ -567,10 +561,14 @@ async function handleSubmit(): Promise<void> {
           v-if="!isMobile && mode === 'activity'"
           class="min-w-0 text-caption text-muted-foreground"
         >
-          切到「仅标记完成」→ 1 秒跳过或选填一句结果备注，仅留轻量单行轨迹
+          不想记正式跟进可切到「仅标记完成」
         </span>
-        <span v-else-if="!isMobile" class="min-w-0 text-caption text-muted-foreground">
-          仅写入轻量内部完成轨迹，不刷新客户最近触达时间
+        <span
+          v-else-if="mode === 'internal_note'"
+          class="min-w-0 text-caption text-muted-foreground"
+          data-testid="todo-complete-internal-hint"
+        >
+          仅写入内部完成轨迹，不刷新客户最近触达时间
         </span>
 
         <div class="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">

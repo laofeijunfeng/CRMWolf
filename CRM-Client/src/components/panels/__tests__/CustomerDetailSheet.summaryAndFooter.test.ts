@@ -238,7 +238,6 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
           TooltipContent: TooltipContentStub,
           ContextTabs: ContextTabsStub,
           ...(realTimelinePanel ? {} : { CustomerTimelinePanel: CustomerTimelinePanelStub }),
-          FollowUpFormDialog: true,
           ContactsPanel: defineComponent({
             name: 'ContactsPanel',
             setup(_, { slots }) {
@@ -373,13 +372,13 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(healthyWrapper.findAll('.customer-analysis-summary__risk-trigger')).toHaveLength(0)
   })
 
-  it('keeps 编辑 in the desktop footer on every tab, records desktop follow-ups inline in 客户动态, keeps mobile 记跟进', async () => {
+  it('keeps only 编辑 in footer across tabs and removes duplicate mobile 记跟进 / 新建商机 buttons (CRM-338)', async () => {
     vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
 
     const wrapper = mountSheet()
     await flushPromises()
 
-    // customer-info tab: only 编辑 + mobile-only 记跟进; no 新建联系人/新建抬头/新建部署; no tab-bar add action
+    // customer-info tab: only 编辑; no 新建联系人/新建抬头/新建部署; no tab-bar add action
     expect(wrapper.find('[data-testid="tab-followup"]').text()).toBe('客户动态 7')
     expect(wrapper.find('[data-testid="customer-detail-add-activity"]').exists()).toBe(false)
     const footer = wrapper.find('.customer-detail-sheet__footer')
@@ -390,7 +389,7 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     expect(footer.text()).not.toContain('新建抬头')
     expect(footer.text()).not.toContain('新建部署')
 
-    // followup tab: desktop records via the inline composer (no tab-bar button); v2 底栏三个页签都是「编辑」，手机保留 记跟进
+    // followup tab: desktop records via the inline composer; mobile uses topbar + button (no duplicate footer button)
     await wrapper.find('[data-testid="tab-followup"]').trigger('click')
     await flushPromises()
     // 仅保留 3 个正式页签：客户信息 / 客户动态 / 业务旅程（无内部协作）
@@ -403,15 +402,27 @@ describe('CustomerDetailSheet 4-dim summary risk tips and desktop/mobile footer'
     const followupFooter = wrapper.find('.customer-detail-sheet__footer')
     expect(followupFooter.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
     expect(followupFooter.text()).toContain('编辑')
-    expect(followupFooter.text()).toContain('记跟进')
+    expect(followupFooter.text()).not.toContain('记跟进')
 
-    // journeys tab: same 编辑 footer; mobile keeps 新建商机
+    // journeys tab: same 编辑 footer; no duplicate mobile footer 新建商机
     await wrapper.find('[data-testid="tab-journeys"]').trigger('click')
     await flushPromises()
     const journeysFooter = wrapper.find('.customer-detail-sheet__footer')
     expect(journeysFooter.classes()).not.toContain('customer-detail-sheet__footer--desktop-empty')
     expect(journeysFooter.text()).toContain('编辑')
-    expect(journeysFooter.text()).toContain('新建商机')
+    expect(journeysFooter.text()).not.toContain('新建商机')
+  })
+
+  it('puts a single number on the phone 客户动态 tab and leaves the 业务旅程 total to its card title (CRM-338)', async () => {
+    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue(makeCustomer())
+    vi.spyOn(dealJourneyApi, 'listByCustomer').mockResolvedValue([{ public_id: 'journey-1' }] as never)
+
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    const phoneTabs = wrapper.findAll('.customer-mobile-tabs [role="tab"]').map((tab) => tab.text())
+    expect(phoneTabs).toEqual(['客户信息', '客户动态7', '业务旅程'])
+    expect(wrapper.find('[data-testid="tab-journeys"]').text()).toBe('业务旅程 1')
   })
 
   it('asks before a tab switch drops an unsaved inline follow-up draft', async () => {

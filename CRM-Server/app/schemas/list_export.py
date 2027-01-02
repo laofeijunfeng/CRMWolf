@@ -59,6 +59,7 @@ class FollowUpTaskListExportRequest(BaseListExportRequest):
     tab: Literal["all", "open", "needs_confirm", "assigned_by_me", "completed", "cancelled"] = "open"
     task_kind: Literal["all", "follow_up", "collaboration"] = "all"
     business_type: str | None = Field(default=None, max_length=32)
+    due_window: str | None = Field(default=None, max_length=32)
 
 
 class ApprovalListExportRequest(BaseListExportRequest):

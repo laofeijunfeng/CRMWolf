@@ -6,6 +6,7 @@ import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailConte
 import DetailContextHost from '@/components/crmwolf/DetailContextHost.vue'
 import DetailSplitSheet from '@/components/ui/detail-sheet/DetailSplitSheet.vue'
 import { SPLIT_DRAWER_QUERY, type DetailSplitMode, type DetailSplitPathSegment } from '@/components/ui/detail-sheet/detailSplit'
+import { DetailSheetAddMenu, type DetailSheetAddMenuItem } from '@/components/ui/detail-sheet'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
 import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
@@ -115,6 +116,9 @@ interface JourneyContentExpose {
   syncDealNote?: (saved: CollaborationNoteResponse) => void
   refreshCampaignBacklinks?: () => Promise<void>
   guardClose?: () => Promise<boolean>
+  hasMobileAddTarget?: boolean
+  mobileAddItems?: DetailSheetAddMenuItem[]
+  handleMobileAddSelect?: (id: string) => void
 }
 
 interface SelectedPaymentRecord {
@@ -786,6 +790,15 @@ function handleCampaignAdded(): void {
     @navigate="handleContextNavigate"
     @close="handleContextClose"
   >
+    <template
+      v-if="!isSplitLayout && embedded && currentNode?.type === 'journey' && journeyContentRef?.hasMobileAddTarget"
+      #mobile-right
+    >
+      <DetailSheetAddMenu
+        :items="journeyContentRef?.mobileAddItems ?? []"
+        @select="journeyContentRef?.handleMobileAddSelect?.($event)"
+      />
+    </template>
     <template v-if="isSplitLayout && !embedded" #bar-extra>
       <DropdownMenu>
         <DropdownMenuTrigger as-child>

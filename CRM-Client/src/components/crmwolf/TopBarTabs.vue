@@ -192,9 +192,10 @@ function handleTabChange(key: string): void {
 }
 
 function hasBadge(tab: TabItem): boolean {
-  if (tab.badge === undefined || tab.badge === '') return false
-  if (tab.badgeTone === 'muted') return true
-  return tab.badge !== 0
+  if (tab.badge === undefined || tab.badge === '' || tab.badge === 0 || tab.badge === '0') {
+    return false
+  }
+  return true
 }
 
 function hasCustomMenu(tab: TabItem): boolean {

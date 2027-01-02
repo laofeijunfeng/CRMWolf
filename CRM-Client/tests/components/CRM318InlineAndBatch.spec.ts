@@ -442,8 +442,8 @@ describe('CRM-318 DataTableSelection, SummaryRow 4A, BatchActionBar & ResultView
       },
     })
 
-    // Selection subtotal badge & full-dataset comparison appear
-    expect(wrapper.get('[data-testid="data-table-selected-subtotal-badge"]').text()).toBe('已选 2 家小计')
+    // Selection subtotal badge & full-dataset comparison appear (no duplicate selected count)
+    expect(wrapper.get('[data-testid="data-table-selected-subtotal-badge"]').text()).toBe('已选小计')
     expect(wrapper.text()).toContain('全量 20 家')
 
     // Subtotal displays 2,000,000 for total_contract_amount, and hides secret_margin (hidden_columns)

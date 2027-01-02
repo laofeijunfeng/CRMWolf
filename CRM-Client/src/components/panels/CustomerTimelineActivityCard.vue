@@ -20,12 +20,9 @@ import {
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import ActivityMarkdownContent from '@/components/ActivityMarkdownContent.vue'
 import DiscussionComposer from '@/components/discussions/DiscussionComposer.vue'
 import {
-  avatarInitialForName,
-  avatarToneForUser,
   formatDiscussionTime,
   splitDiscussionContent,
   type DiscussionComposerSubmitPayload,
@@ -39,10 +36,7 @@ import type {
   CustomerTimelineActivityItem,
   CustomerTimelineDerivedTodo,
 } from '@/api/customerTimeline'
-import {
-  formatRelativeTodoDue,
-  getTodoBusinessTypeLabel,
-} from '@/components/todo/todoUtils'
+import { formatRelativeTodoDue } from '@/components/todo/todoUtils'
 import { useFollowUpConfirmationStore } from '@/stores/followUpConfirmation'
 import { useInternalDiscussionInboxStore } from '@/stores/internalDiscussionInbox'
 import {
@@ -87,7 +81,7 @@ const emit = defineEmits<{
   'comment-created': []
   'comment-mutated': []
   'collaborators-granted': [userIds: number[]]
-  'complete-todo': [todo: CustomerTimelineDerivedTodo]
+  'locate-todo': [todoPublicId: string]
   'convert-to-todo': [activity: CustomerTimelineActivity]
 }>()
 
@@ -226,14 +220,20 @@ async function handleDeleteComment(comment: DiscussionItem): Promise<void> {
   }
 }
 
-function handleDerivedTodoCheck(todo: CustomerTimelineDerivedTodo): void {
-  if (props.readonly || todo.status !== 'OPEN' || !todo.can_operate) return
-  emit('complete-todo', todo)
+function derivedTodoStatusDotClass(todo: CustomerTimelineDerivedTodo): string {
+  if (todo.status !== 'OPEN') return 'bg-muted-foreground/40'
+  const tone = formatRelativeTodoDue(todo).tone
+  if (tone === 'overdue') return 'bg-danger-indicator'
+  if (tone === 'today') return 'bg-warning-indicator'
+  return 'bg-brand'
 }
 
-function derivedTodoBusinessLabel(todo: CustomerTimelineDerivedTodo): string {
-  const raw = todo.business_type_label.trim()
-  return raw !== '' ? raw : getTodoBusinessTypeLabel(todo.business_type)
+function derivedTodoDueText(todo: CustomerTimelineDerivedTodo): string {
+  if (todo.status === 'COMPLETED') return '已完成'
+  if (todo.status === 'CANCELLED') return '已关闭'
+  if (todo.due_at === null || todo.due_at === undefined || todo.due_at === '') return ''
+  const due = formatRelativeTodoDue(todo)
+  return due.tone === 'today' ? '今日到期' : due.label
 }
 </script>
 
@@ -505,7 +505,7 @@ function derivedTodoBusinessLabel(todo: CustomerTimelineDerivedTodo): string {
         </div>
       </div>
 
-      <!-- 衍生待办挂载行 -->
+      <!-- 衍生待办轻量关联摘要（统一在顶部未完成待办区勾选处理） -->
       <div
         v-if="derivedTodos.length > 0"
         class="flex flex-col gap-1.5"
@@ -515,41 +515,39 @@ function derivedTodoBusinessLabel(todo: CustomerTimelineDerivedTodo): string {
         <div
           v-for="todo in derivedTodos"
           :key="todo.public_id"
-          class="flex flex-wrap items-center justify-between gap-2 text-caption"
+          class="flex items-center gap-1.5 text-caption max-md:flex-wrap"
           :data-testid="`timeline-activity-derived-todo-${todo.public_id}`"
         >
-          <div class="flex min-w-0 flex-1 items-center gap-2">
-            <Checkbox
-              :checked="todo.status === 'COMPLETED'"
-              :disabled="readonly || todo.status !== 'OPEN' || !todo.can_operate"
-              :aria-label="todo.status === 'OPEN' ? `完成待办：${todo.title}` : todo.title"
-              @update:checked="handleDerivedTodoCheck(todo)"
-            />
+          <div class="flex min-w-0 items-center gap-1.5 max-md:basis-full">
             <span
-              class="min-w-0 truncate text-body font-medium"
+              class="size-1.5 shrink-0 rounded-full"
+              :class="derivedTodoStatusDotClass(todo)"
+              aria-hidden="true"
+            />
+            <span class="shrink-0 text-muted-foreground">关联待办：</span>
+            <span
+              class="min-w-0 truncate font-medium"
               :class="todo.status !== 'OPEN' ? 'line-through text-muted-foreground' : 'text-foreground'"
             >
               {{ todo.title }}
             </span>
-            <span class="inline-flex shrink-0 items-center rounded-md border border-hairline bg-card px-1.5 py-0.5 text-caption font-medium text-muted-foreground">
-              {{ derivedTodoBusinessLabel(todo) }}
-            </span>
           </div>
+          <span
+            v-if="derivedTodoDueText(todo) !== ''"
+            class="shrink-0 tabular-nums text-muted-foreground max-md:pl-3"
+          >
+            <span class="max-md:hidden" aria-hidden="true">· </span>{{ derivedTodoDueText(todo) }}
+          </span>
 
-          <div class="flex shrink-0 items-center gap-2 text-caption text-muted-foreground">
-            <span v-if="todo.owner_name" class="inline-flex items-center gap-1">
-              <span
-                class="tone-surface inline-flex size-4 shrink-0 items-center justify-center rounded-full text-caption font-semibold"
-                :data-tone="avatarToneForUser(Number(todo.owner_id) || 0)"
-              >
-                {{ avatarInitialForName(todo.owner_name) }}
-              </span>
-              <span>{{ todo.owner_name }}</span>
-            </span>
-            <span v-if="todo.due_at" class="tabular-nums">
-              {{ formatRelativeTodoDue(todo.due_at, todo.status).label }}
-            </span>
-          </div>
+          <button
+            v-if="todo.status === 'OPEN'"
+            type="button"
+            class="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm border-0 bg-transparent px-1 py-0.5 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :data-testid="`timeline-activity-derived-todo-locate-${todo.public_id}`"
+            @click="emit('locate-todo', todo.public_id)"
+          >
+            去顶部处理 ↑
+          </button>
         </div>
       </div>
 

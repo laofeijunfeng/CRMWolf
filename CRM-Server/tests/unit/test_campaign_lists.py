@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -1485,3 +1486,129 @@ def test_migration_206_opportunity_campaign_lists_to_deal_journey_q1a_merge_and_
     assert down_stats["items_reverted"] == 3
     db.refresh(active_list)
     assert active_list.entity_type == "OPPORTUNITY"
+
+
+def test_campaign_status_chips_preserve_all_options_filter_stability_and_zero_highlight_tone():
+    db = _create_db_session()
+    env = _seed_env(db)
+    mgr_client = _make_client(db, user_id=env.manager.id, team_id=1)
+
+    created = mgr_client.post(
+        "/api/v1/campaign-lists",
+        json={
+            "name": "全选项状态芯片测试",
+            "entity_type": "CUSTOMER",
+            "scope": "TEAM",
+            "columns": [
+                {
+                    "name": "续费状态",
+                    "field_type": "SINGLE_SELECT",
+                    "options": [
+                        {"value": "opt1", "label": "待联系", "tone": "neutral"},
+                        {"value": "opt2", "label": "已触达", "tone": "info"},
+                        {"value": "opt3", "label": "有风险", "tone": "danger"},
+                        {"value": "opt4", "label": "谈判中", "tone": "warning"},
+                        {"value": "opt5", "label": "已锁定", "tone": "success"},
+                        {"value": "opt6", "label": "暂缓", "tone": "neutral"},
+                    ],
+                },
+                {
+                    "name": "区域分层",
+                    "field_type": "SINGLE_SELECT",
+                    "options": [
+                        {"value": "north", "label": "北区", "tone": "info"},
+                        {"value": "south", "label": "南区", "tone": "success"},
+                    ],
+                },
+            ],
+            "initial_entity_ids": [c.public_id for c in env.customers],
+        },
+    ).json()
+    list_id = created["public_id"]
+    primary_key = created["columns"][0]["column_key"]
+    secondary_key = created["columns"][1]["column_key"]
+
+    initial = mgr_client.get(f"/api/v1/campaign-lists/{list_id}/items").json()
+    # Zero values in SINGLE_SELECT column must use neutral highlight_tone (not success/info/danger)
+    col_summary = next(
+        s for s in initial["summary"]["columns"] if s["column_key"] == primary_key
+    )
+    assert col_summary["highlight_tone"] == "neutral"
+
+    # Populate 2 items with primary + secondary values
+    item0 = initial["items"][0]["public_id"]
+    item1 = initial["items"][1]["public_id"]
+    mgr_client.patch(
+        f"/api/v1/campaign-lists/{list_id}/items/{item0}/cells",
+        json={"column_key": primary_key, "value": "opt3"},
+    )
+    mgr_client.patch(
+        f"/api/v1/campaign-lists/{list_id}/items/{item0}/cells",
+        json={"column_key": secondary_key, "value": "north"},
+    )
+    mgr_client.patch(
+        f"/api/v1/campaign-lists/{list_id}/items/{item1}/cells",
+        json={"column_key": primary_key, "value": "opt6"},
+    )
+    mgr_client.patch(
+        f"/api/v1/campaign-lists/{list_id}/items/{item1}/cells",
+        json={"column_key": secondary_key, "value": "south"},
+    )
+
+    # All 6 configured options returned in configured order (no [:5] cutoff, 0-count preserved);
+    # rows without a status are offered as a trailing "未填写" chip
+    unfiltered = mgr_client.get(f"/api/v1/campaign-lists/{list_id}/items").json()
+    unfilled_count = unfiltered["total"] - 2
+    assert unfilled_count > 0
+    chips = unfiltered["summary"]["status_chips"]
+    assert [c["value"] for c in chips] == ["opt1", "opt2", "opt3", "opt4", "opt5", "opt6", "__EMPTY__"]
+    assert {c["value"]: c["count"] for c in chips} == {
+        "opt1": 0,
+        "opt2": 0,
+        "opt3": 1,
+        "opt4": 0,
+        "opt5": 0,
+        "opt6": 1,
+        "__EMPTY__": unfilled_count,
+    }
+    assert chips[-1]["label"] == "未填写"
+    assert chips[-1]["tone"] == "neutral"
+
+    # Clicking the "未填写" chip filters exactly the rows it counted
+    by_empty = mgr_client.get(
+        f"/api/v1/campaign-lists/{list_id}/items",
+        params={"column_filters": json.dumps({primary_key: "__EMPTY__"})},
+    ).json()
+    assert by_empty["total"] == unfilled_count
+
+    # Filtering by primary SINGLE_SELECT keeps status_chips counts stable for 1-click switching
+    by_primary = mgr_client.get(
+        f"/api/v1/campaign-lists/{list_id}/items",
+        params={"column_filters": json.dumps({primary_key: "opt3"})},
+    ).json()
+    assert by_primary["total"] == 1
+    assert {c["value"]: c["count"] for c in by_primary["summary"]["status_chips"]} == {
+        "opt1": 0,
+        "opt2": 0,
+        "opt3": 1,
+        "opt4": 0,
+        "opt5": 0,
+        "opt6": 1,
+        "__EMPTY__": unfilled_count,
+    }
+
+    # Filtering by secondary column narrows status_chips to that secondary scope,
+    # where every row has a status, so no "未填写" chip is offered
+    by_secondary = mgr_client.get(
+        f"/api/v1/campaign-lists/{list_id}/items",
+        params={"column_filters": json.dumps({secondary_key: "north"})},
+    ).json()
+    assert by_secondary["total"] == 1
+    assert {c["value"]: c["count"] for c in by_secondary["summary"]["status_chips"]} == {
+        "opt1": 0,
+        "opt2": 0,
+        "opt3": 1,
+        "opt4": 0,
+        "opt5": 0,
+        "opt6": 0,
+    }

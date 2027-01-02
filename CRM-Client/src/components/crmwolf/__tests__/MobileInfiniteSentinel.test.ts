@@ -122,4 +122,18 @@ describe('MobileInfiniteSentinel', () => {
     expect(wrapper.find('[data-testid="mobile-infinite-load-more"]').exists()).toBe(false)
     expect(wrapper.find('.mobile-infinite-caption--done').exists()).toBe(true)
   })
+
+  it('renders 已加载全部 without duplicating total when hideTotal is true (CRM-338)', () => {
+    const wrapper = mount(MobileInfiniteSentinel, {
+      props: {
+        loading: false,
+        hasMore: false,
+        total: 40,
+        hideTotal: true,
+      },
+    })
+    const done = wrapper.get('.mobile-infinite-caption--done')
+    expect(done.text()).toBe('已加载全部')
+    expect(done.text()).not.toContain('40')
+  })
 })

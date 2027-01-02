@@ -26,6 +26,7 @@ class CustomerTimelineDerivedTodo(BaseModel):
     business_type_label: str = Field(..., description="业务类型中文名")
     status: str = Field(..., description="OPEN / COMPLETED / CANCELLED")
     due_at: datetime | None = Field(None, description="截止时间")
+    due_at_granularity: str | None = Field(None, description="到期时间粒度, 非 DATETIME 时当天整天不算逾期")
     owner_id: str = Field(..., description="执行人ID")
     owner_name: str | None = Field(None, description="执行人姓名")
     is_overdue: bool = Field(False, description="是否已逾期")

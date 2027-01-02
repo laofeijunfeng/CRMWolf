@@ -535,6 +535,7 @@ def build_customer_timeline(
             business_type_label=FollowUpTaskBusinessType.LABELS.get(biz, "其他协作"),
             status=str(task_row.status),
             due_at=task_row.due_at,
+            due_at_granularity=str(task_row.due_at_granularity),
             owner_id=str(task_row.owner_id),
             owner_name=owner_entry["name"] if owner_entry else None,
             is_overdue=is_overdue,

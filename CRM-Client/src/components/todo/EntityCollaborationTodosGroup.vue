@@ -140,7 +140,7 @@ const closedItems = computed(() => items.value.filter((item) => item.status !== 
 const visibleItems = computed(() => (showCompleted.value ? items.value : openItems.value))
 
 const overdueCount = computed(() =>
-  openItems.value.filter((item) => formatRelativeTodoDue(item.due_at, item.status).tone === 'overdue').length,
+  openItems.value.filter((item) => formatRelativeTodoDue(item).tone === 'overdue').length,
 )
 
 const inlineDueSummary = computed(() => formatShortDueDateLabel(inlineDueDate.value, inlineDueTimeSlot.value))
@@ -409,9 +409,9 @@ defineExpose({
             <span aria-hidden="true">·</span>
             <span
               class="tabular-nums"
-              :class="dueToneClass(formatRelativeTodoDue(item.due_at, item.status).tone)"
+              :class="dueToneClass(formatRelativeTodoDue(item).tone)"
             >
-              {{ formatRelativeTodoDue(item.due_at, item.status).label }}
+              {{ formatRelativeTodoDue(item).label }}
             </span>
             <span
               v-if="item.linked_entity?.entity_status_warning"
@@ -617,9 +617,9 @@ defineExpose({
             <span aria-hidden="true">·</span>
             <span
               class="tabular-nums"
-              :class="dueToneClass(formatRelativeTodoDue(item.due_at, item.status).tone)"
+              :class="dueToneClass(formatRelativeTodoDue(item).tone)"
             >
-              {{ formatRelativeTodoDue(item.due_at, item.status).label }}
+              {{ formatRelativeTodoDue(item).label }}
             </span>
             <template v-if="chainLinkedMeta(item)">
               <span aria-hidden="true">·</span>

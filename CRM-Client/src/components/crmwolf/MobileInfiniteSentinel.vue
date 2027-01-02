@@ -31,7 +31,7 @@
 
     <template v-else-if="!hasMore && total > 0">
       <div class="mobile-infinite-caption mobile-infinite-caption--done">
-        已展示全部 {{ total }} 条
+        {{ hideTotal ? '已加载全部' : `已展示全部 ${total} 条` }}
       </div>
     </template>
   </div>
@@ -49,10 +49,12 @@ const props = withDefaults(
     total: number
     pageSize?: number
     disabled?: boolean
+    hideTotal?: boolean
   }>(),
   {
     pageSize: 20,
     disabled: false,
+    hideTotal: false,
   }
 )
 

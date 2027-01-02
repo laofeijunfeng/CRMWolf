@@ -91,7 +91,10 @@ const currentTitle = computed<string>(() => {
       </Button>
 
       <h2 class="detail-context-header__mobile-title">{{ currentTitle }}</h2>
-      <span class="detail-context-header__mobile-spacer" aria-hidden="true" />
+      <div v-if="$slots['mobile-right']" class="detail-context-header__mobile-right">
+        <slot name="mobile-right" />
+      </div>
+      <span v-else class="detail-context-header__mobile-spacer" aria-hidden="true" />
 
       <Breadcrumb class="detail-context-header__breadcrumb">
         <BreadcrumbList>
@@ -172,6 +175,7 @@ const currentTitle = computed<string>(() => {
 .detail-context-header__mobile-icon,
 .detail-context-header__mobile-back,
 .detail-context-header__mobile-title,
+.detail-context-header__mobile-right,
 .detail-context-header__mobile-spacer {
   display: none;
 }
@@ -252,6 +256,14 @@ const currentTitle = computed<string>(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .detail-context-header__mobile-right {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 38px;
+    flex-shrink: 0;
   }
 
   .detail-context-header__mobile-spacer {

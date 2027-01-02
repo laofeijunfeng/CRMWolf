@@ -27,6 +27,7 @@ export const CustomerTimelineDerivedTodoSchema = z.object({
   business_type_label: z.string(),
   status: z.string(),
   due_at: BusinessDateTimeStringSchema.nullable().optional().default(null),
+  due_at_granularity: NullableStringSchema.optional().default(null),
   owner_id: z.string(),
   owner_name: NullableStringSchema.optional().default(null),
   is_overdue: z.boolean().optional().default(false),

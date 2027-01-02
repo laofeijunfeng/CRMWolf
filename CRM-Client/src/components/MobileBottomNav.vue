@@ -17,6 +17,8 @@
           <span
             v-if="item.badge > 0"
             class="mobile-bottom-nav__badge"
+            :class="{ 'mobile-bottom-nav__badge--brand': item.badgeTone === 'brand' }"
+            :data-tone="item.badgeTone"
             :aria-label="`${item.badge} 条待处理`"
           >
             {{ item.badge > 99 ? '99+' : item.badge }}
@@ -49,6 +51,7 @@ interface MobileNavItem {
   to: string
   icon: Component
   badge: number
+  badgeTone?: 'brand' | 'danger'
   active: boolean
 }
 
@@ -86,6 +89,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     to: '/assistant',
     icon: BUSINESS_NAV_ICONS['/assistant'],
     badge: assistantPendingTotal.value,
+    badgeTone: 'brand',
     active: isPrimaryRoute(route.path, '/assistant'),
   },
   {
@@ -94,6 +98,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     to: '/customer-tracking',
     icon: BUSINESS_NAV_ICONS['/customer-tracking'],
     badge: urgentTodoCount.value,
+    badgeTone: 'danger',
     active: isPrimaryRoute(route.path, '/customer-tracking'),
   },
   {
@@ -110,6 +115,7 @@ const allNavItems = computed<MobileNavItem[]>(() => [
     to: '/approvals',
     icon: BUSINESS_NAV_ICONS['/approvals'],
     badge: approvalPendingCount.value,
+    badgeTone: 'danger',
     active: isPrimaryRoute(route.path, '/approvals'),
   },
   {
@@ -138,6 +144,7 @@ const handleNavigate = (to: string): void => {
 
 const refreshNavBadges = (): void => {
   void followUpStore.fetchUrgentSummary().catch(() => undefined)
+  void assistantPendingStore.fetchSummary()
   if (permissionStore.loadState === 'ready' || permissionStore.loadState === 'idle') {
     void approvalStore.fetchPendingCount()
   }
@@ -252,6 +259,13 @@ onUnmounted(() => {
     line-height: 16px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+
+  .mobile-bottom-nav__badge--brand {
+    background: color-mix(in srgb, hsl(var(--brand)) 16%, hsl(var(--card)));
+    color: hsl(var(--brand));
+    border: 1px solid color-mix(in srgb, hsl(var(--brand)) 28%, transparent);
+    line-height: 14px;
   }
 
   .mobile-bottom-nav__label {

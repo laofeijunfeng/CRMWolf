@@ -7,13 +7,14 @@
  * - 严格守住跨角色防泄密：linked_entity.can_view === false 时仅显示脱敏来源提示，绝不露合同编号/金额/条款。
  * - 业务类型标签严格中性灰，零左侧彩边。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { getActivePinia } from 'pinia'
 import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
   ListTodo,
+  Loader2,
   MoreHorizontal,
   Pencil,
   XCircle,
@@ -59,7 +60,6 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  'count-change': [payload: { openCount: number; overdueCount: number }]
   changed: []
   'request-complete': [task: FollowUpTaskItem]
 }>()
@@ -68,27 +68,45 @@ const isMobile = useMobileViewport()
 const hasPinia = getActivePinia() !== undefined
 const confirmationStore = hasPinia ? useFollowUpConfirmationStore() : null
 
+const PAGE_SIZE = 30
+const MAX_LOCATE_FETCH_PAGES = 4
+
 const loading = ref(false)
+const loadingMore = ref(false)
 const items = ref<FollowUpTaskItem[]>([])
+const totalCount = ref(0)
+const serverFetchedCount = ref(0)
+const serverOverdueCount = ref<number | null>(null)
+const serverTodayCount = ref<number | null>(null)
 const expanded = ref(false)
 const busyIds = ref<Set<string>>(new Set())
+const highlightedTodoId = ref<string | null>(null)
+const containerRef = ref<HTMLElement | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | null = null
 
 // Edit dialog state
 const editDialogOpen = ref(false)
 const editingTask = ref<FollowUpTaskItem | null>(null)
 
 const openItems = computed(() => items.value.filter((item) => item.status === 'OPEN'))
+const displayOpenCount = computed(() => Math.max(totalCount.value, openItems.value.length))
+const remainingCount = computed(() => Math.max(0, totalCount.value - serverFetchedCount.value))
+const hasMore = computed(() => remainingCount.value > 0)
 
-const overdueCount = computed(() =>
-  openItems.value.filter((item) => formatRelativeTodoDue(item.due_at, item.status).tone === 'overdue').length,
+const clientOverdueCount = computed(() =>
+  openItems.value.filter((item) => formatRelativeTodoDue(item).tone === 'overdue').length,
 )
 
-const todayCount = computed(() =>
-  openItems.value.filter((item) => formatRelativeTodoDue(item.due_at, item.status).tone === 'today').length,
+const clientTodayCount = computed(() =>
+  openItems.value.filter((item) => formatRelativeTodoDue(item).tone === 'today').length,
 )
+
+const overdueCount = computed(() => serverOverdueCount.value ?? clientOverdueCount.value)
+const todayCount = computed(() => serverTodayCount.value ?? clientTodayCount.value)
 
 const businessTypeBreakdownText = computed(() => {
-  if (openItems.value.length === 0) return ''
+  // 只统计得到已加载的行；没加载完就写分类构成，会和前面的全量总数对不上
+  if (openItems.value.length === 0 || hasMore.value) return ''
   const counts: Record<string, number> = {}
   const order: string[] = []
   for (const item of openItems.value) {
@@ -103,6 +121,8 @@ const businessTypeBreakdownText = computed(() => {
       counts[label] = prev + 1
     }
   }
+  // 只有一种类型时，分类数就是前面的总数，不再写第二遍
+  if (order.length < 2) return ''
   const top = order.slice(0, 3).map((label) => `${label} ${counts[label] ?? 0}`)
   const suffix = order.length > 3 ? ' 等' : ''
   return `含${top.join('、')}${suffix}`
@@ -118,48 +138,163 @@ const queryKey = computed(() => {
 })
 
 let fetchSeq = 0
+let activeLoadPromise: Promise<void> | null = null
+
+function buildListParams(skip: number): Parameters<typeof followUpTaskApi.list>[0] {
+  return props.mode === 'journey' && props.journeyId !== null && props.journeyId !== ''
+    ? {
+        journey_chain_id: props.journeyId,
+        status: 'open',
+        task_kind: 'all',
+        skip,
+        limit: PAGE_SIZE,
+      }
+    : {
+        status: 'open',
+        owner_scope: 'customer',
+        customer_id: props.customerId,
+        task_kind: 'all',
+        skip,
+        limit: PAGE_SIZE,
+      }
+}
+
+function applyDueBucketCounts(response: { overdue_count?: number | null; due_today_count?: number | null }): void {
+  serverOverdueCount.value = typeof response.overdue_count === 'number' ? response.overdue_count : null
+  serverTodayCount.value = typeof response.due_today_count === 'number' ? response.due_today_count : null
+}
 
 async function loadTodos(): Promise<void> {
   if (!queryKey.value) {
     items.value = []
-    emit('count-change', { openCount: 0, overdueCount: 0 })
+    totalCount.value = 0
+    serverFetchedCount.value = 0
+    serverOverdueCount.value = null
+    serverTodayCount.value = null
     return
   }
   const currentSeq = ++fetchSeq
   loading.value = true
-  try {
-    const response = await followUpTaskApi.list(
-      props.mode === 'journey' && props.journeyId !== null && props.journeyId !== ''
-        ? {
-            journey_chain_id: props.journeyId,
-            status: 'open',
-            task_kind: 'all',
-            limit: 30,
-          }
-        : {
-            status: 'open',
-            owner_scope: 'customer',
-            customer_id: props.customerId,
-            task_kind: 'all',
-            limit: 30,
-          },
-    )
-    if (currentSeq !== fetchSeq) return
-    items.value = response.items
-    emit('count-change', {
-      openCount: openItems.value.length,
-      overdueCount: overdueCount.value,
-    })
-  } catch {
-    if (currentSeq === fetchSeq) {
-      items.value = []
+  // 重新拉取会让未返回的「加载更多」作废，它的 finally 不再复位，这里先收掉
+  loadingMore.value = false
+  const task = (async (): Promise<void> => {
+    try {
+      const response = await followUpTaskApi.list(buildListParams(0))
+      if (currentSeq !== fetchSeq) return
+      items.value = response.items
+      serverFetchedCount.value = response.items.length
+      totalCount.value = typeof response.total === 'number' ? response.total : response.items.length
+      applyDueBucketCounts(response)
+    } catch {
+      if (currentSeq === fetchSeq) {
+        items.value = []
+        totalCount.value = 0
+        serverFetchedCount.value = 0
+        serverOverdueCount.value = null
+        serverTodayCount.value = null
+      }
+    } finally {
+      if (currentSeq === fetchSeq) {
+        loading.value = false
+      }
     }
+  })()
+  activeLoadPromise = task
+  try {
+    await task
   } finally {
-    if (currentSeq === fetchSeq) {
-      loading.value = false
+    if (activeLoadPromise === task) {
+      activeLoadPromise = null
     }
   }
 }
+
+async function loadMoreTodos(): Promise<boolean> {
+  if (!queryKey.value || loading.value || loadingMore.value || !hasMore.value) return false
+  const currentSeq = fetchSeq
+  loadingMore.value = true
+  try {
+    const response = await followUpTaskApi.list(buildListParams(serverFetchedCount.value))
+    if (currentSeq !== fetchSeq) return false
+    serverFetchedCount.value += response.items.length
+    const seen = new Set(items.value.map((item) => item.public_id))
+    const appended = response.items.filter((item) => !seen.has(item.public_id))
+    if (appended.length > 0) {
+      items.value = [...items.value, ...appended]
+    }
+    if (typeof response.total === 'number') {
+      totalCount.value = response.total
+    }
+    applyDueBucketCounts(response)
+    return response.items.length > 0
+  } catch {
+    return false
+  } finally {
+    if (currentSeq === fetchSeq) {
+      loadingMore.value = false
+    }
+  }
+}
+
+function triggerTodoHighlight(publicId: string): void {
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+  highlightedTodoId.value = publicId
+  highlightTimer = setTimeout(() => {
+    highlightedTodoId.value = null
+    highlightTimer = null
+  }, 2500)
+}
+
+async function locateTodo(publicId: string): Promise<void> {
+  if (publicId.trim() === '') return
+  expanded.value = true
+  if (activeLoadPromise !== null) {
+    await activeLoadPromise
+  }
+  if (!openItems.value.some((item) => item.public_id === publicId)) {
+    let fetchedPages = 0
+    while (
+      hasMore.value
+      && fetchedPages < MAX_LOCATE_FETCH_PAGES
+      && !openItems.value.some((item) => item.public_id === publicId)
+    ) {
+      const appended = await loadMoreTodos()
+      fetchedPages += 1
+      if (!appended) break
+    }
+    if (!openItems.value.some((item) => item.public_id === publicId)) {
+      try {
+        const detail = await followUpTaskApi.getDetail(publicId)
+        if (detail.status === 'OPEN' && !items.value.some((item) => item.public_id === detail.public_id)) {
+          items.value = [detail, ...items.value]
+        }
+      } catch {
+        // 查不到详情按「没找到」处理，由下方统一提示
+      }
+    }
+  }
+  await nextTick()
+  const targetEl = containerRef.value?.querySelector<HTMLElement>(
+    `[data-testid="timeline-pinned-todo-row-${publicId}"]`,
+  )
+  if (targetEl) {
+    targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    triggerTodoHighlight(publicId)
+  } else {
+    containerRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    toast.info('没有找到这条未完成待办，可能已处理，请刷新后查看')
+  }
+}
+
+onBeforeUnmount(() => {
+  if (highlightTimer !== null) {
+    clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+})
 
 watch(
   queryKey,
@@ -237,12 +372,14 @@ function dueDataTone(tone: string): 'danger' | 'warning' | undefined {
 
 defineExpose({
   refresh: loadTodos,
+  locateTodo,
 })
 </script>
 
 <template>
   <section
-    v-if="openItems.length > 0"
+    v-if="displayOpenCount > 0"
+    ref="containerRef"
     :aria-busy="loading"
     class="overflow-hidden rounded-xl border border-hairline bg-card max-md:rounded-[var(--mobile-card-radius)] max-md:border-0 max-md:shadow-1"
     data-testid="timeline-pinned-todos"
@@ -264,9 +401,8 @@ defineExpose({
           class="text-body font-semibold tabular-nums text-foreground"
           data-testid="timeline-pinned-todos-open-badge"
         >
-          {{ openItems.length }} 项未完成待办
+          {{ displayOpenCount }} 项未完成待办
         </span>
-
         <span
           v-if="overdueCount > 0"
           class="tone-surface inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-medium tabular-nums"
@@ -316,6 +452,7 @@ defineExpose({
           v-for="item in openItems"
           :key="item.public_id"
           class="group flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-muted/30"
+          :class="highlightedTodoId === item.public_id ? 'bg-brand/10 ring-1 ring-inset ring-brand/40' : ''"
           :data-testid="`timeline-pinned-todo-row-${item.public_id}`"
         >
           <label
@@ -375,10 +512,10 @@ defineExpose({
 
             <span
               class="whitespace-nowrap tabular-nums"
-              :class="dueToneClass(formatRelativeTodoDue(item.due_at, item.status).tone)"
-              :data-tone="dueDataTone(formatRelativeTodoDue(item.due_at, item.status).tone)"
+              :class="dueToneClass(formatRelativeTodoDue(item).tone)"
+              :data-tone="dueDataTone(formatRelativeTodoDue(item).tone)"
             >
-              {{ formatRelativeTodoDue(item.due_at, item.status).label }}
+              {{ formatRelativeTodoDue(item).label }}
             </span>
 
             <span
@@ -417,6 +554,23 @@ defineExpose({
           </div>
         </li>
       </ul>
+      <div
+        v-if="hasMore"
+        class="flex items-center justify-center border-t border-border/60 px-3.5 py-2"
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          class="h-control-xs gap-1 text-caption text-brand"
+          :disabled="loadingMore"
+          data-testid="timeline-pinned-todos-load-more"
+          @click="void loadMoreTodos()"
+        >
+          <Loader2 v-if="loadingMore" class="size-3.5 animate-spin" aria-hidden="true" />
+          <span>加载更多（剩余 {{ remainingCount }} 项）</span>
+        </Button>
+      </div>
     </div>
 
     <CollaborationTodoCreateDialog

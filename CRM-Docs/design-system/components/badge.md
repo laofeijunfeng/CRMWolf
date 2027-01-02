@@ -14,6 +14,11 @@
 - 需要表达好 / 需关注 / 坏时只用 `data-tone="success|warning|danger|info"`，浅底与文字色由[令牌数值](../foundations/token-values.md#状态语气)派生；不得使用 Tailwind 色阶类，不使用实心彩色徽标，阶段与分类不配色。
 - 徽标圆角、字号和间距遵循[圆角与层级](../foundations/radius-elevation.md)、[排版](../foundations/typography.md)和[间距与布局](../foundations/spacing-layout.md)。长文本必须截断或换行，不能撑开卡片或列宽。
 
+## 数量角标
+
+- 红色只用于待办急项（已逾期、今日到期、未回复 @我）和待我审批；销售助手用品牌蓝浅底；其余页签与分段的数量用轻灰小字。
+- 数量为 0 时不渲染数字和彩点，也不用提醒色。列表总数的写法见[列表页](../patterns/list-page.md#空状态与分页)。
+
 ## 使用约束
 
 - 同一卡片内徽标数量保持克制，只保留用户判断下一步所需的信息。

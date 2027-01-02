@@ -352,9 +352,6 @@ vi.mock('@/components/panels/CustomerTimelinePanel.vue', () => ({
     }),
   }),
 }))
-vi.mock('@/components/dialogs/FollowUpFormDialog.vue', () => ({
-  default: defineComponent({ name: 'FollowUpFormDialog', setup: () => () => null }),
-}))
 vi.mock('@/components/discussions/DiscussionCreateDialog.vue', () => ({
   default: defineComponent({ name: 'DiscussionCreateDialog', setup: () => () => null }),
 }))

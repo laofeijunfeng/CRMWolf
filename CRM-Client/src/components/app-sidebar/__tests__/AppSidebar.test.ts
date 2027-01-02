@@ -6,6 +6,7 @@ import { defineComponent, type Component, type PropType } from 'vue'
 import AppSidebar from '@/components/app-sidebar/AppSidebar.vue'
 import type { PermissionResponse } from '@/schemas/auth'
 import { usePermissionStore, type PermissionLoadState } from '@/stores/permissions'
+import { useTeamStore } from '@/stores/team'
 
 const route = vi.hoisted(() => ({ path: '/customers', meta: {} as { settingsContext?: boolean } }))
 const router = vi.hoisted(() => ({ push: vi.fn() }))
@@ -231,4 +232,15 @@ describe('AppSidebar business navigation', () => {
     expect(wrapper.find('settings-sidebar-stub').exists()).toBe(true)
   })
 
+  it('reloads the badges for the new team even while the previous refresh is still pending (CRM-338)', async () => {
+    followUpTaskApiMocks.getUrgentSummary.mockReturnValueOnce(new Promise(() => undefined))
+    const wrapper = mountSidebar('ready')
+    wrappers.push(wrapper)
+    expect(followUpTaskApiMocks.getUrgentSummary).toHaveBeenCalledTimes(1)
+
+    useTeamStore().switchRevision += 1
+    await wrapper.vm.$nextTick()
+
+    expect(followUpTaskApiMocks.getUrgentSummary).toHaveBeenCalledTimes(2)
+  })
 })

@@ -26,7 +26,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Progress } from '@/components/ui/progress'
@@ -93,6 +92,8 @@ import { handleApiError } from '@/utils/errorHandler'
 usePageTitle()
 
 const ARCHIVED_TAB_KEY = '__ARCHIVED__'
+/** 下拉选项不接受空值，用它表示「全部」（这一列不筛选） */
+const ALL_FILTER_OPTION = '__ALL__'
 
 const route = useRoute()
 const router = useRouter()
@@ -169,6 +170,15 @@ const canInlineEdit = computed(
   () => !isMobile.value && currentList.value !== null && currentList.value.can_edit_cells && !isArchivedList.value,
 )
 
+const primarySelectColumn = computed<CampaignColumn | null>(
+  () => currentList.value?.columns.find((col) => col.field_type === 'SINGLE_SELECT') ?? null,
+)
+
+const funnelFilterColumns = computed<CampaignColumn[]>(() => {
+  const primaryKey = primarySelectColumn.value?.column_key
+  return (currentList.value?.columns ?? []).filter((col) => col.column_key !== primaryKey)
+})
+
 const activeColumnFilterCount = computed(() => {
   let count = 0
   for (const val of Object.values(columnFilters.value)) {
@@ -177,16 +187,33 @@ const activeColumnFilterCount = computed(() => {
   return count
 })
 
+const activeFunnelFilterCount = computed(() => {
+  let count = 0
+  for (const col of funnelFilterColumns.value) {
+    const val = columnFilters.value[col.column_key]
+    if (val !== undefined && val.trim() !== '') count += 1
+  }
+  return count
+})
+
 const activeFilterCount = computed(
   () => activeColumnFilterCount.value + (searchKeyword.value.trim() !== '' ? 1 : 0),
 )
 
-const primarySelectColumn = computed<CampaignColumn | null>(
-  () => currentList.value?.columns.find((col) => col.field_type === 'SINGLE_SELECT') ?? null,
-)
-
 const showReplacementState = computed(
   () => listsError.value !== null || (!listsLoading.value && displayedSectionLists.value.length === 0),
+)
+
+const showStatusSummaryBar = computed(
+  () =>
+    currentList.value !== null
+    && summary.value !== null
+    && !showReplacementState.value
+    && (
+      isArchivedList.value
+      || (primarySelectColumn.value !== null && summary.value.status_chips.length > 0)
+      || activeFilterCount.value > 0
+    ),
 )
 
 const showSummaryDock = computed(
@@ -237,15 +264,11 @@ const topBarTabs = computed<TabItem[]>(() => {
   const items: TabItem[] = activeLists.value.map((item) => ({
     key: item.public_id,
     label: item.name,
-    badge: item.visible_item_count,
-    badgeTone: 'muted',
     testId: `campaign-tab-${item.public_id}`,
   }))
   items.push({
     key: ARCHIVED_TAB_KEY,
     label: '已归档',
-    badge: archivedLists.value.length,
-    badgeTone: 'muted',
     dividerBefore: activeLists.value.length > 0,
     testId: 'campaign-archived-tab',
   })
@@ -726,7 +749,13 @@ function applyColumnFilters(): void {
 }
 
 function resetColumnFilters(): void {
-  columnFilters.value = {}
+  const primaryKey = primarySelectColumn.value?.column_key
+  const primaryVal = primaryKey !== undefined ? columnFilters.value[primaryKey] : undefined
+  if (primaryKey !== undefined && primaryVal !== undefined && primaryVal !== '') {
+    columnFilters.value = { [primaryKey]: primaryVal }
+  } else {
+    columnFilters.value = {}
+  }
   filterOpen.value = false
   void loadItems({ resetPage: true })
 }
@@ -809,27 +838,27 @@ function mapLeadStatusBadge(status: number | null | undefined): string {
 function filterOptionsForColumn(col: CampaignColumn): { value: string; label: string }[] {
   if (col.field_type === 'SINGLE_SELECT') {
     return [
-      { value: '', label: '全部' },
+      { value: ALL_FILTER_OPTION, label: '全部' },
       ...col.options.map((opt) => ({ value: opt.value, label: opt.label })),
       { value: '__EMPTY__', label: '未填写' },
     ]
   }
   if (col.field_type === 'TEAM_MEMBER') {
     return [
-      { value: '', label: '全部' },
+      { value: ALL_FILTER_OPTION, label: '全部' },
       ...teamMembers.value.map((m) => ({ value: m.id, label: m.name })),
       { value: '__EMPTY__', label: '未指派' },
     ]
   }
   return [
-    { value: '', label: '全部' },
+    { value: ALL_FILTER_OPTION, label: '全部' },
     { value: '__EMPTY__', label: '仅看未填' },
   ]
 }
 
 function handleColumnFilterChange(columnKey: string, val: unknown): void {
   const strVal = String(val ?? '')
-  if (strVal === '') {
+  if (strVal === '' || strVal === ALL_FILTER_OPTION) {
     columnFilters.value = Object.fromEntries(
       Object.entries(columnFilters.value).filter(([k]) => k !== columnKey),
     )
@@ -933,13 +962,13 @@ watch(
 
       <!-- 右侧图标工具栏（对齐全站图标按钮体系） -->
       <template v-if="currentList && !showReplacementState" #tableToolsIcons>
-        <!-- 专属列筛选 -->
-        <Popover v-if="currentList.columns.length > 0" v-model:open="filterOpen">
+        <!-- 专属列筛选（剔除已在次级胶囊条承载的主单选状态列） -->
+        <Popover v-if="funnelFilterColumns.length > 0" v-model:open="filterOpen">
           <PopoverTrigger as-child>
             <TableToolbarButton
               icon-only
-              :active="activeColumnFilterCount > 0"
-              :count="activeColumnFilterCount"
+              :active="activeFunnelFilterCount > 0"
+              :count="activeFunnelFilterCount"
               tooltip="筛选专属列"
               aria-label="筛选专属列"
               data-testid="campaign-filter-btn"
@@ -949,10 +978,10 @@ watch(
           </PopoverTrigger>
           <PopoverContent align="end" class="w-popover-md space-y-3 p-space-4">
             <div class="text-control-sm font-semibold text-foreground">筛选当前专题清单</div>
-            <div v-for="col in currentList.columns" :key="col.column_key">
+            <div v-for="col in funnelFilterColumns" :key="col.column_key">
               <SelectField
                 :id="`campaign-filter-col-${col.column_key}`"
-                :model-value="columnFilters[col.column_key] ?? ''"
+                :model-value="columnFilters[col.column_key] ?? ALL_FILTER_OPTION"
                 :label="col.name"
                 :options="filterOptionsForColumn(col)"
                 @update:model-value="(val) => handleColumnFilterChange(col.column_key, val)"
@@ -1003,20 +1032,14 @@ watch(
             </TableToolbarButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" class="min-w-menu">
-            <template v-if="!isArchivedList">
-              <DropdownMenuItem @select="openColumnSettingsDialog">
-                <Settings2 class="size-4 text-muted-foreground" aria-hidden="true" />
-                <span>专属列设置</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                data-testid="campaign-archive-btn"
-                @select="void handleArchiveCurrent()"
-              >
-                <Archive class="size-4 text-muted-foreground" aria-hidden="true" />
-                <span>归档清单</span>
-              </DropdownMenuItem>
-            </template>
+            <DropdownMenuItem
+              v-if="!isArchivedList"
+              data-testid="campaign-archive-btn"
+              @select="void handleArchiveCurrent()"
+            >
+              <Archive class="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>归档清单</span>
+            </DropdownMenuItem>
             <DropdownMenuItem
               v-else
               data-testid="campaign-restore-btn"
@@ -1042,8 +1065,8 @@ watch(
         </Button>
       </template>
 
-      <!-- 轻量状态快筛条 + 已归档清单切换（零横幅） -->
-      <template v-if="(viewSection === 'ARCHIVED' && archivedLists.length > 0) || (currentList && summary && !showReplacementState)" #subToolbar>
+      <!-- 轻量状态快筛条 + 已归档清单切换（仅含主单选状态列、已归档或筛选态时显示） -->
+      <template v-if="(viewSection === 'ARCHIVED' && archivedLists.length > 0) || showStatusSummaryBar" #subToolbar>
         <div class="flex flex-col gap-space-2">
           <!-- 已归档子切换 -->
           <div
@@ -1066,19 +1089,15 @@ watch(
               @click="selectList(item)"
             >
               <span class="max-w-44 truncate">{{ item.name }}</span>
-              <span class="tabular-nums opacity-70">{{ item.visible_item_count }}</span>
             </button>
           </div>
 
-          <!-- 清单元信息 + 状态快筛胶囊 -->
+          <!-- 状态快筛胶囊（无主单选列时自动隐藏，不占行） -->
           <div
-            v-if="currentList && summary && !showReplacementState"
+            v-if="showStatusSummaryBar && currentList && summary"
             class="flex flex-wrap items-center gap-space-2 text-caption"
             data-testid="campaign-status-summary-bar"
           >
-            <span class="text-muted-foreground">
-              {{ currentList.entity_type_label }}清单 · {{ currentList.scope_label }}
-            </span>
             <span
               v-if="isArchivedList"
               class="tone-surface rounded-pill px-space-2 py-0.5 font-medium"
@@ -1088,6 +1107,7 @@ watch(
               已归档 · 只读
             </span>
             <template v-if="primarySelectColumn && summary.status_chips.length > 0">
+              <span class="text-muted-foreground">{{ primarySelectColumn.name }}</span>
               <button
                 v-for="chip in summary.status_chips"
                 :key="chip.value"
@@ -1096,14 +1116,21 @@ watch(
                 :class="
                   columnFilters[primarySelectColumn.column_key] === chip.value
                     ? 'border-brand bg-brand/10 text-brand'
-                    : 'border-hairline bg-card text-foreground hover:border-border'
+                    : chip.count > 0
+                      ? 'border-hairline bg-card text-foreground hover:border-border'
+                      : 'border-hairline bg-card text-muted-foreground hover:border-border hover:text-foreground'
                 "
                 :data-testid="`campaign-status-chip-${chip.value}`"
                 @click="toggleStatusChipFilter(chip.value)"
               >
-                <span class="size-1.5 shrink-0 rounded-full" :class="campaignIndicatorBgClass(chip.tone)" aria-hidden="true" />
+                <span
+                  v-if="chip.count > 0"
+                  class="size-1.5 shrink-0 rounded-full"
+                  :class="campaignIndicatorBgClass(chip.tone)"
+                  aria-hidden="true"
+                />
                 <span>{{ chip.label }}</span>
-                <span class="tabular-nums text-muted-foreground">{{ chip.count }}</span>
+                <span v-if="chip.count > 0" class="tabular-nums text-muted-foreground">{{ chip.count }}</span>
               </button>
             </template>
             <button
@@ -1368,7 +1395,11 @@ watch(
             </div>
 
             <template v-if="currentList.entity_type === 'CUSTOMER'">
-              <span class="text-caption font-semibold tabular-nums text-tone-warning" data-testid="campaign-summary-expiring">
+              <span
+                class="text-caption font-semibold tabular-nums"
+                :class="(summary.expiring_30d_count ?? 0) > 0 ? 'text-tone-warning' : 'text-foreground'"
+                data-testid="campaign-summary-expiring"
+              >
                 30天内到期 {{ summary.expiring_30d_count ?? 0 }} 家
               </span>
               <span
@@ -1388,7 +1419,11 @@ watch(
             </template>
 
             <template v-else-if="currentList.entity_type === 'LEAD'">
-              <span class="text-caption font-semibold tabular-nums text-tone-success" data-testid="campaign-summary-converted">
+              <span
+                class="text-caption font-semibold tabular-nums"
+                :class="(summary.converted_count ?? 0) > 0 ? 'text-tone-success' : 'text-foreground'"
+                data-testid="campaign-summary-converted"
+              >
                 已转化 {{ summary.converted_count ?? 0 }} 条
               </span>
               <span class="text-caption font-medium tabular-nums text-muted-foreground">
@@ -1397,7 +1432,11 @@ watch(
             </template>
 
             <template v-else>
-              <span class="text-caption font-semibold tabular-nums text-brand" data-testid="campaign-summary-active-journeys">
+              <span
+                class="text-caption font-semibold tabular-nums"
+                :class="(summary.active_journey_count ?? 0) > 0 ? 'text-brand' : 'text-foreground'"
+                data-testid="campaign-summary-active-journeys"
+              >
                 进行中 {{ summary.active_journey_count ?? 0 }} 个
               </span>
               <span class="text-caption font-medium tabular-nums text-muted-foreground" data-testid="campaign-summary-owner-count">
@@ -1456,7 +1495,7 @@ watch(
             </div>
             <div class="flex flex-wrap items-center gap-space-3 text-caption font-semibold tabular-nums">
               <template v-if="currentList.entity_type === 'CUSTOMER'">
-                <span class="text-tone-warning">30天内 {{ summary.expiring_30d_count ?? 0 }} 家</span>
+                <span :class="(summary.expiring_30d_count ?? 0) > 0 ? 'text-tone-warning' : 'text-foreground'">30天内 {{ summary.expiring_30d_count ?? 0 }} 家</span>
                 <span v-if="summary.open_opportunity_amount_masked" class="font-normal text-muted-foreground">
                   无商机权限
                 </span>
@@ -1465,11 +1504,11 @@ watch(
                 </span>
               </template>
               <template v-else-if="currentList.entity_type === 'LEAD'">
-                <span class="text-tone-success">已转化 {{ summary.converted_count ?? 0 }} 条</span>
+                <span :class="(summary.converted_count ?? 0) > 0 ? 'text-tone-success' : 'text-foreground'">已转化 {{ summary.converted_count ?? 0 }} 条</span>
                 <span class="font-medium text-muted-foreground">待推进 {{ summary.active_lead_count ?? 0 }} 条</span>
               </template>
               <template v-else>
-                <span class="text-brand">进行中 {{ summary.active_journey_count ?? 0 }} 个</span>
+                <span :class="(summary.active_journey_count ?? 0) > 0 ? 'text-brand' : 'text-foreground'">进行中 {{ summary.active_journey_count ?? 0 }} 个</span>
                 <span class="text-muted-foreground">平均 {{ summary.average_progress_percent !== null && summary.average_progress_percent !== undefined ? `${summary.average_progress_percent}%` : '—' }}</span>
                 <span class="text-foreground">商机 {{ formatCampaignCurrency(summary.total_opportunity_amount) }}</span>
                 <span

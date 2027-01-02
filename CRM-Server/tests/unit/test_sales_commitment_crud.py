@@ -2092,3 +2092,96 @@ def test_sales_commitment_revision_is_monotonic_and_ignores_noop_updates(db_sess
         {"content": "确认客户预算"},
     )
     assert commitment.post_commit_revision == 3
+
+
+def test_due_today_window_matches_urgent_summary_and_full_scope_counts(db_session):
+    _seed_customer_and_activity(db_session)
+    anchor = datetime(2026, 8, 6, 15, 30, 0)
+    # 1. Expired earlier today (DATETIME < anchor) -> overdue, NOT due_today
+    follow_up_task_crud.create(
+        db_session,
+        _task_create(
+            task_hash="crm338-expired-today",
+            due_at=datetime(2026, 8, 6, 9, 0, 0),
+            due_at_granularity=DueAtGranularity.DATETIME,
+        ),
+    )
+    # 2. Yesterday DATE -> overdue, NOT due_today
+    follow_up_task_crud.create(
+        db_session,
+        _task_create(
+            task_hash="crm338-yesterday-date",
+            due_at=datetime(2026, 8, 5, 0, 0, 0),
+            due_at_granularity=DueAtGranularity.DATE,
+        ),
+    )
+    # 3. Today DATE -> due_today, NOT overdue
+    today_date = follow_up_task_crud.create(
+        db_session,
+        _task_create(
+            task_hash="crm338-today-date",
+            due_at=datetime(2026, 8, 6, 0, 0, 0),
+            due_at_granularity=DueAtGranularity.DATE,
+        ),
+    )
+    # 4. Later today DATETIME (>= anchor, < tomorrow) -> due_today, NOT overdue
+    later_today = follow_up_task_crud.create(
+        db_session,
+        _task_create(
+            task_hash="crm338-later-today",
+            due_at=datetime(2026, 8, 6, 18, 0, 0),
+            due_at_granularity=DueAtGranularity.DATETIME,
+        ),
+    )
+    # 5. Tomorrow -> neither overdue nor due_today
+    follow_up_task_crud.create(
+        db_session,
+        _task_create(
+            task_hash="crm338-tomorrow",
+            due_at=datetime(2026, 8, 7, 10, 0, 0),
+            due_at_granularity=DueAtGranularity.DATETIME,
+        ),
+    )
+
+    summary = follow_up_task_crud.get_urgent_summary(
+        db_session,
+        team_id=1,
+        owner_id="2",
+        now=anchor,
+    )
+    assert summary["overdue_count"] == 2
+    assert summary["due_today_count"] == 2
+    assert summary["urgent_count"] == 4
+
+    due_today_rows, due_today_total = follow_up_task_crud.list_for_owner(
+        db_session,
+        team_id=1,
+        owner_id="2",
+        statuses=[FollowUpTaskStatus.OPEN],
+        due_window="due_today",
+        due_window_now=anchor,
+    )
+    assert due_today_total == summary["due_today_count"] == 2
+    assert {row.id for row in due_today_rows} == {today_date.id, later_today.id}
+
+    overdue_rows, overdue_total = follow_up_task_crud.list_for_owner(
+        db_session,
+        team_id=1,
+        owner_id="2",
+        statuses=[FollowUpTaskStatus.OPEN],
+        due_window="overdue",
+        due_window_now=anchor,
+    )
+    assert overdue_total == summary["overdue_count"] == 2
+    assert len(overdue_rows) == 2
+
+    # Full-scope overdue/due_today counts remain accurate even when page limit=1
+    query = follow_up_task_crud.build_for_customer_query(
+        db_session,
+        team_id=1,
+        customer_id=1,
+        statuses=[FollowUpTaskStatus.OPEN],
+    )
+    scoped_overdue, scoped_due_today = follow_up_task_crud.count_due_buckets(db_session, query, now=anchor)
+    assert scoped_overdue == 2
+    assert scoped_due_today == 2

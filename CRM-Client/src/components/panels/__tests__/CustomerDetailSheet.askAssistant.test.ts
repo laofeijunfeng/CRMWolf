@@ -96,7 +96,6 @@ const mountSheet = async (): Promise<VueWrapper> => {
         TooltipContent: true,
         ContextTabs: true,
         CustomerTimelinePanel: true,
-        FollowUpFormDialog: true,
         ContactsPanel: true,
         CustomerRelationsPanel: true,
         DealJourneysPanel: true,

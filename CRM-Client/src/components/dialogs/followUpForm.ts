@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { CustomerActivityCreate } from '@/api/customerActivity'
 
-/** Validation shared by `FollowUpFormDialog` and the 客户动态 inline composer. */
+/** Validation for the 客户动态 inline composer. */
 export const FollowUpFormSchema = z.object({
   method: z.string().min(1, '请选择活动类型'),
   content: z.string().min(1, '请输入活动内容').max(20000, '内容不能超过20000字'),

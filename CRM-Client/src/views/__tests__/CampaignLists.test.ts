@@ -322,8 +322,8 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
       expect(avatars.some((a) => a.props('avatarUrl') === expectedAvatar)).toBe(true)
       expect(avatars.some((a) => a.props('avatarUrl') === 'https://cdn.example.com/zhou.png')).toBe(true)
 
-      // 3. Standard DataTable pagination (total, prev/next, page size selector) + docked summary bar
-      expect(wrapper.find('.data-table-footer').text()).toContain('共 24 条')
+      // 3. Standard DataTable pagination (no duplicate total-text when summary dock visible) + docked summary bar
+      expect(wrapper.find('.data-table-footer').text()).not.toContain('共 24 条')
       expect(wrapper.find('.page-size-field').exists()).toBe(true)
       expect(wrapper.find('[data-testid="campaign-summary-bar"]').text()).toContain('全部 24')
 
@@ -342,6 +342,31 @@ describe('CampaignLists unified workbench (CRM-328)', () => {
       expect(text).not.toContain('系统实时数据')
     },
   )
+
+  it('lists the other columns in the funnel and keeps the status chips working after it was opened (CRM-338)', async () => {
+    const list = buildList('cml_customer', 'Q4 续费专题', 'CUSTOMER')
+    listMock.mockResolvedValue({
+      items: [list],
+      active_count: 1,
+      archived_count: 0,
+      can_manage_team_lists: true,
+      allowed_entity_types: ['CUSTOMER'],
+    } satisfies CampaignListCollection)
+    listItemsMock.mockResolvedValue(buildItemsResponse(list, 'https://cdn.example.com/owner.png'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="campaign-filter-btn"]').trigger('click')
+    await flushPromises()
+    const fields = wrapper.findAllComponents({ name: 'SelectField' })
+      .filter((field) => String(field.props('id')).startsWith('campaign-filter-col-'))
+    expect(fields.map((field) => String(field.props('label')))).toEqual(['协同支持', '本周卡点'])
+    expect(fields.every((field) => field.text().includes('全部'))).toBe(true)
+
+    await wrapper.get('[data-testid="campaign-status-chip-risk"]').trigger('click')
+    await flushPromises()
+    expect(listItemsMock.mock.lastCall?.[1]).toMatchObject({ column_filters: { renewal_intent: 'risk' } })
+  })
 
   it('triggers page-size reload and renders archived list as readonly', async () => {
     const activeList = buildList('cml_active', 'Q4 续费攻坚', 'CUSTOMER', 'ACTIVE')

@@ -10,7 +10,6 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
-  ChevronDown,
   CircleDot,
   Clock3,
   ExternalLink,
@@ -35,12 +34,6 @@ import { projectListFieldCatalog, type ListFieldDefinition } from '@/components/
 import type { ListSortCondition } from '@/components/crmwolf/listSortTypes'
 import type { SummaryMetric, ViewPreferenceConfig } from '@/api/viewPreference'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -85,13 +78,13 @@ import {
 } from '@/utils/activityMarkdown'
 import {
   followUpTaskApi,
-  type FollowUpTaskBusinessType,
   type FollowUpTaskExportTab,
   type FollowUpTaskItem,
   type FollowUpTaskListExportPayload,
   type FollowUpTaskStatusFilter,
   type FollowUpTaskTransitionResponse,
 } from '@/api/followUpTask'
+import type { ListSummaryResponse } from '@/api/listSummary'
 import {
   internalDiscussionApi,
   type DiscussionInboxItem,
@@ -130,7 +123,7 @@ usePageTitle()
 
 type TrackingDueTone = 'overdue' | 'today' | 'soon' | 'future' | 'closed' | 'empty'
 type PendingFeedFilter = 'all' | 'tasks' | 'mentions'
-type BusinessTypeFilterValue = 'all' | FollowUpTaskBusinessType
+type UrgentQuickFilter = 'overdue' | 'due_today'
 
 type TrackingTaskRow = FollowUpTaskItem & {
   row_kind: 'task'
@@ -239,11 +232,12 @@ const focusedDetailTrigger = ref<HTMLElement | null>(null)
 
 const activeTab = ref<string>('open')
 const pendingFeedFilter = ref<PendingFeedFilter>('all')
-const businessTypeFilter = ref<BusinessTypeFilterValue>('all')
+const urgentQuickFilter = ref<UrgentQuickFilter | null>(null)
 const search = ref('')
 
 watch(activeTab, () => {
   search.value = ''
+  urgentQuickFilter.value = null
   if (activeTab.value !== 'open') {
     pendingFeedFilter.value = 'all'
   }
@@ -296,15 +290,21 @@ const openCombinedCount = computed<number>(() =>
   urgentSummary.value.open_total + effectiveUnhandledMentionCount.value,
 )
 
+const hasUrgentPills = computed<boolean>(
+  () => urgentSummary.value.overdue_count > 0 || urgentSummary.value.due_today_count > 0,
+)
+
 const tabs = computed<TabItem[]>(() => [
   {
     key: 'open',
     label: '待处理',
+    badgeTone: 'muted',
     ...(openCombinedCount.value > 0 ? { badge: openCombinedCount.value } : {}),
   },
   {
     key: 'assigned_by_me',
     label: '我派出的',
+    badgeTone: 'muted',
     ...(urgentSummary.value.assigned_by_me_open_count > 0
       ? { badge: urgentSummary.value.assigned_by_me_open_count }
       : {}),
@@ -312,11 +312,6 @@ const tabs = computed<TabItem[]>(() => [
   { key: 'completed', label: '已完成' },
   { key: 'cancelled', label: '已关闭' },
 ])
-
-const activeBusinessTypeLabel = computed<string>(() => {
-  if (businessTypeFilter.value === 'all') return '业务类型'
-  return getTodoBusinessTypeLabel(businessTypeFilter.value)
-})
 
 const fields: ListFieldDefinition[] = [
   {
@@ -469,11 +464,10 @@ const listSummary = useListSummary({
   resource: 'follow_up_tasks',
   getRequest: () => ({
     tab: taskStatusForTab(activeTab.value),
+    ...(activeTab.value === 'open' && urgentQuickFilter.value !== null ? { due_window: urgentQuickFilter.value } : {}),
     search: search.value.trim() || null,
     customer_id: routeCustomerId.value ?? undefined,
-    filters: businessTypeFilter.value !== 'all'
-      ? [...effectiveFilters.value, { field: 'business_type', op: 'eq', value: businessTypeFilter.value }]
-      : effectiveFilters.value,
+    filters: effectiveFilters.value,
   }),
 })
 
@@ -481,7 +475,7 @@ const canExportFollowUpTasks = computed(() => permissionStore.hasPermission('fol
 
 interface FollowUpTaskListExportContext {
   tab: FollowUpTaskExportTab
-  business_type: FollowUpTaskBusinessType | undefined
+  due_window: UrgentQuickFilter | undefined
   search: string | undefined
   filters: ListFilterCondition[]
   sorts: ListSortCondition[]
@@ -489,7 +483,7 @@ interface FollowUpTaskListExportContext {
 
 const currentFollowUpTaskListContext = (): FollowUpTaskListExportContext => ({
   tab: taskStatusForTab(activeTab.value),
-  business_type: businessTypeFilter.value !== 'all' ? businessTypeFilter.value : undefined,
+  due_window: activeTab.value === 'open' && urgentQuickFilter.value !== null ? urgentQuickFilter.value : undefined,
   search: search.value.trim() || undefined,
   filters: [...activeFilters.value],
   sorts: [...activeSorts.value],
@@ -497,10 +491,10 @@ const currentFollowUpTaskListContext = (): FollowUpTaskListExportContext => ({
 
 const { exportFields: exportFollowUpTaskFields } = useDataTableExport({
   request: (exportColumns) => {
-    const { tab, business_type, search: searchQuery, filters, sorts } = currentFollowUpTaskListContext()
+    const { tab, due_window, search: searchQuery, filters, sorts } = currentFollowUpTaskListContext()
     const payload: FollowUpTaskListExportPayload = { fields: exportColumns, tab, filters, sorts }
-    if (business_type !== undefined) {
-      payload.business_type = business_type
+    if (due_window !== undefined) {
+      payload.due_window = due_window
     }
     if (searchQuery !== undefined) {
       payload.search = searchQuery
@@ -685,8 +679,7 @@ const mentionRows = computed<TrackingMentionRow[]>(() => {
 const unifiedRows = computed<UnifiedTrackingRow[]>(() => {
   if (activeTab.value !== 'open') return taskRows.value
   if (pendingFeedFilter.value === 'mentions') return mentionRows.value
-  if (pendingFeedFilter.value === 'tasks') return taskRows.value
-  if (businessTypeFilter.value !== 'all') return taskRows.value
+  if (pendingFeedFilter.value === 'tasks' || urgentQuickFilter.value !== null) return taskRows.value
   if (page.value > 1) return taskRows.value
   return [...mentionRows.value, ...taskRows.value]
 })
@@ -694,16 +687,24 @@ const unifiedRows = computed<UnifiedTrackingRow[]>(() => {
 const effectiveTotal = computed<number>(() => {
   if (activeTab.value !== 'open') return total.value
   if (pendingFeedFilter.value === 'mentions') return mentionRows.value.length
-  if (pendingFeedFilter.value === 'tasks' || businessTypeFilter.value !== 'all') return total.value
+  if (pendingFeedFilter.value === 'tasks' || urgentQuickFilter.value !== null) return total.value
   return total.value + mentionRows.value.length
 })
 
-const effectiveLoading = computed<boolean>(() => {
-  if (activeTab.value === 'open' && pendingFeedFilter.value === 'mentions') {
-    return mentionsLoading.value
-  }
-  return loading.value
+const isMentionFeed = computed<boolean>(() =>
+  activeTab.value === 'open' && pendingFeedFilter.value === 'mentions',
+)
+
+// 汇总接口只统计待办，不含 @我；总数改用列表口径，手机端汇总卡才和页签、列表对得上
+const hubSummaryData = computed<ListSummaryResponse | null>(() => {
+  const data = listSummary.data.value
+  if (data === null || activeTab.value !== 'open') return data
+  return { ...data, total: effectiveTotal.value }
 })
+
+const effectiveLoading = computed<boolean>(() =>
+  isMentionFeed.value ? mentionsLoading.value : loading.value,
+)
 
 const selectedLinkedEntity = computed(() => selectedTask.value?.linked_entity ?? null)
 const selectedIsMaskedTodo = computed(
@@ -879,7 +880,7 @@ async function fetchTasks(options?: { append?: boolean }): Promise<boolean> {
       owner_scope: 'mine',
       skip: (page.value - 1) * pageSize.value,
       limit: pageSize.value,
-      ...(businessTypeFilter.value !== 'all' ? { business_type: businessTypeFilter.value } : {}),
+      ...(activeTab.value === 'open' && urgentQuickFilter.value !== null ? { due_window: urgentQuickFilter.value } : {}),
       ...(search.value.trim() !== '' ? { search: search.value.trim() } : {}),
       ...(routeCustomerId.value !== null ? { customer_id: routeCustomerId.value } : {}),
       ...serializeListQuery({ filters: effectiveFilterList, sorts: activeSorts.value }),
@@ -1531,6 +1532,7 @@ function handleSortApply(sorts: ListSortCondition[]): void {
 
 function handleFilterReset(): void {
   activeFilters.value = []
+  urgentQuickFilter.value = null
   page.value = 1
   void listSummary.refresh()
   void fetchTasks()
@@ -1582,14 +1584,18 @@ function handleSummaryChange(summaries: Record<string, SummaryMetric>): void {
   }
 }
 
-function selectBusinessTypeFilter(value: BusinessTypeFilterValue): void {
-  businessTypeFilter.value = value
-  if (value !== 'all' && pendingFeedFilter.value === 'mentions') {
+function toggleUrgentQuickFilter(kind: UrgentQuickFilter): void {
+  if (urgentQuickFilter.value === kind) {
+    urgentQuickFilter.value = null
+    return
+  }
+  if (pendingFeedFilter.value === 'mentions') {
     pendingFeedFilter.value = 'tasks'
   }
+  urgentQuickFilter.value = kind
 }
 
-watch(businessTypeFilter, () => {
+watch(urgentQuickFilter, () => {
   page.value = 1
   void listSummary.refresh()
   void fetchTasks()
@@ -1597,10 +1603,27 @@ watch(businessTypeFilter, () => {
 
 watch(pendingFeedFilter, (mode) => {
   if (mode === 'mentions') {
-    businessTypeFilter.value = 'all'
+    urgentQuickFilter.value = null
     void fetchMentions()
   }
 })
+
+// 当正在快筛的急项桶被清空归零时自动复位，避免快筛条收起后列表停留在空筛选态
+watch(
+  (): [boolean, number, number] => [
+    confirmationStore.urgentSummaryLoaded,
+    urgentSummary.value.overdue_count,
+    urgentSummary.value.due_today_count,
+  ],
+  ([loaded, overdueCount, dueTodayCount]) => {
+    if (!loaded || urgentQuickFilter.value === null) return
+    if (urgentQuickFilter.value === 'overdue' && overdueCount <= 0) {
+      urgentQuickFilter.value = null
+    } else if (urgentQuickFilter.value === 'due_today' && dueTodayCount <= 0) {
+      urgentQuickFilter.value = null
+    }
+  },
+)
 
 // 当独立脱敏回复浮层或全局客户详情抽屉关闭后，同步刷新 @我 列表与合并角标
 watch(redactedDialogOpen, (isOpen, wasOpen) => {
@@ -1701,7 +1724,7 @@ watchEffect(() => {
       <Button variant="ghost" size="sm" @click="clearRouteCustomer">查看全部</Button>
     </div>
 
-    <!-- 移动端分段切换（全部 / 待办 / @我）+ 急项摘要胶囊（对齐设计稿图 4） -->
+    <!-- 移动端分段切换（全部 / 待办事项 / @我）+ 急项快筛胶囊 -->
     <div
       v-if="isMobile && activeTab === 'open'"
       class="flex flex-col gap-space-2"
@@ -1720,13 +1743,13 @@ watchEffect(() => {
             value="all"
             class="min-h-[44px] rounded-pill border border-transparent bg-transparent px-2 py-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
           >
-            全部 {{ openCombinedCount }}
+            全部
           </TabsTrigger>
           <TabsTrigger
             value="tasks"
             class="min-h-[44px] rounded-pill border border-transparent bg-transparent px-2 py-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-hairline data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-1"
           >
-            待办 {{ urgentSummary.open_total }}
+            待办事项
           </TabsTrigger>
           <TabsTrigger
             value="mentions"
@@ -1737,63 +1760,52 @@ watchEffect(() => {
               class="size-1.5 rounded-full bg-brand"
               aria-hidden="true"
             />
-            @我 {{ effectiveUnhandledMentionCount }}
+            <span>@我</span>
+            <span v-if="effectiveUnhandledMentionCount > 0" class="tabular-nums">
+              {{ effectiveUnhandledMentionCount }}
+            </span>
           </TabsTrigger>
         </TabsList>
       </Tabs>
 
-      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div class="flex flex-wrap items-center gap-1.5">
-          <span
-            v-if="urgentSummary.overdue_count > 0"
-            class="inline-flex items-center gap-1 rounded-full bg-danger/10 px-2.5 py-1 font-medium text-tone-danger tabular-nums"
-          >
-            <span class="size-1.5 rounded-full bg-danger-indicator" aria-hidden="true" />
-            逾期 {{ urgentSummary.overdue_count }}
-          </span>
-          <span
-            v-if="urgentSummary.due_today_count > 0"
-            class="inline-flex items-center gap-1 rounded-full bg-warning/10 px-2.5 py-1 font-medium text-tone-warning tabular-nums"
-          >
-            <span class="size-1.5 rounded-full bg-warning-indicator" aria-hidden="true" />
-            今日 {{ urgentSummary.due_today_count }}
-          </span>
-          <button
-            v-if="effectiveUnhandledMentionCount > 0"
-            type="button"
-            class="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2.5 py-1 font-medium text-brand tabular-nums"
-            @click="pendingFeedFilter = pendingFeedFilter === 'mentions' ? 'all' : 'mentions'"
-          >
-            <span class="size-1.5 rounded-full bg-brand" aria-hidden="true" />
-            @我 {{ effectiveUnhandledMentionCount }}
-          </button>
-        </div>
-
-        <DropdownMenu v-if="pendingFeedFilter !== 'mentions'">
-          <DropdownMenuTrigger as-child>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              class="h-control-sm gap-1 rounded-pill px-2.5 text-caption"
-            >
-              <span>{{ activeBusinessTypeLabel }}</span>
-              <ChevronDown class="size-3.5 opacity-60" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem @select="selectBusinessTypeFilter('all')">
-              全部业务类型
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              v-for="opt in TODO_BUSINESS_TYPE_OPTIONS"
-              :key="opt.value"
-              @select="selectBusinessTypeFilter(opt.value)"
-            >
-              {{ opt.label }}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+      <div
+        v-if="hasUrgentPills"
+        class="flex flex-wrap items-center gap-1.5 text-xs"
+        data-testid="todo-hub-mobile-urgent-strip"
+      >
+        <span class="text-muted-foreground">急项快筛</span>
+        <button
+          v-if="urgentSummary.overdue_count > 0"
+          type="button"
+          :aria-pressed="urgentQuickFilter === 'overdue'"
+          class="relative inline-flex min-h-[32px] items-center gap-1 rounded-full border px-2.5 py-1 font-medium tabular-nums transition-colors after:absolute after:inset-x-0 after:top-1/2 after:min-h-touch-target after:-translate-y-1/2 after:content-['']"
+          :class="
+            urgentQuickFilter === 'overdue'
+              ? 'border-danger/40 bg-danger/15 text-tone-danger'
+              : 'border-transparent bg-danger/10 text-tone-danger'
+          "
+          data-testid="todo-mobile-urgent-overdue"
+          @click="toggleUrgentQuickFilter('overdue')"
+        >
+          <span class="size-1.5 rounded-full bg-danger-indicator" aria-hidden="true" />
+          已逾期 {{ urgentSummary.overdue_count }}
+        </button>
+        <button
+          v-if="urgentSummary.due_today_count > 0"
+          type="button"
+          :aria-pressed="urgentQuickFilter === 'due_today'"
+          class="relative inline-flex min-h-[32px] items-center gap-1 rounded-full border px-2.5 py-1 font-medium tabular-nums transition-colors after:absolute after:inset-x-0 after:top-1/2 after:min-h-touch-target after:-translate-y-1/2 after:content-['']"
+          :class="
+            urgentQuickFilter === 'due_today'
+              ? 'border-warning/40 bg-warning/15 text-tone-warning'
+              : 'border-transparent bg-warning/10 text-tone-warning'
+          "
+          data-testid="todo-mobile-urgent-due-today"
+          @click="toggleUrgentQuickFilter('due_today')"
+        >
+          <span class="size-1.5 rounded-full bg-warning-indicator" aria-hidden="true" />
+          今日到期 {{ urgentSummary.due_today_count }}
+        </button>
       </div>
     </div>
 
@@ -1818,7 +1830,7 @@ watchEffect(() => {
       :get-row-label="(row) => `${row.business_type_display} ${row.tracking_content || row.public_id}`"
       :get-row-actions="getRowActions"
       :empty-title="pendingFeedFilter === 'mentions' ? '暂无待回复 @我' : '暂无待办事项'"
-      :empty-reason="search.trim() !== '' || effectiveFilters.length > 0 || businessTypeFilter !== 'all' || pendingFeedFilter !== 'all' || routeCustomerId !== null ? 'filtered' : 'no-data'"
+      :empty-reason="search.trim() !== '' || effectiveFilters.length > 0 || urgentQuickFilter !== null || pendingFeedFilter !== 'all' || routeCustomerId !== null ? 'filtered' : 'no-data'"
       mobile-title-key="tracking_content"
       mobile-subtitle-key="linked_entity_label"
       mobile-status-key="status_label"
@@ -1865,8 +1877,8 @@ watchEffect(() => {
       @update-team-view="void customFilterViews.updateActiveTeamViewConfig()"
       @restore-team-view="void customFilterViews.restoreTeamViewOriginal()"
       @save-personal-view="void customFilterViews.saveTeamViewAsPersonal()"
-      summary-enabled
-      :summary-data="listSummary.data.value"
+      :summary-enabled="!isMentionFeed"
+      :summary-data="hubSummaryData"
       :summary-loading="listSummary.loading.value"
       :summary-error="listSummary.error.value"
       :summary-preferences="isCustomFilterViewTab(activeTab) ? activeSummaries : undefined"
@@ -1928,39 +1940,6 @@ watchEffect(() => {
               </TabsTrigger>
             </TabsList>
           </Tabs>
-
-          <!-- 业务类型中性筛选下拉 -->
-          <DropdownMenu v-if="pendingFeedFilter !== 'mentions'">
-            <DropdownMenuTrigger as-child>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                class="h-control gap-1 rounded-pill px-3 text-caption font-medium"
-                :class="businessTypeFilter !== 'all' ? 'border-foreground/30 bg-muted text-foreground' : 'text-foreground'"
-                data-testid="todo-business-type-filter"
-              >
-                <span>{{ activeBusinessTypeLabel }}</span>
-                <ChevronDown class="size-3.5 opacity-60" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" class="min-w-menu">
-              <DropdownMenuItem
-                :class="businessTypeFilter === 'all' ? 'font-semibold text-foreground' : ''"
-                @select="selectBusinessTypeFilter('all')"
-              >
-                全部业务类型
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                v-for="opt in TODO_BUSINESS_TYPE_OPTIONS"
-                :key="opt.value"
-                :class="businessTypeFilter === opt.value ? 'font-semibold text-foreground' : ''"
-                @select="selectBusinessTypeFilter(opt.value)"
-              >
-                {{ opt.label }}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
         </div>
       </template>
 
@@ -1977,43 +1956,46 @@ watchEffect(() => {
         </Button>
       </template>
 
-      <!-- 桌面端单行急项汇总条（对齐设计稿图 2） -->
-      <template v-if="!isMobile && activeTab === 'open'" #subToolbar>
+      <!-- 桌面端单行急项快筛条（无急项时整条自动收起） -->
+      <template v-if="!isMobile && activeTab === 'open' && hasUrgentPills" #subToolbar>
         <div
-          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-card px-3.5 py-2 text-caption"
+          class="flex flex-wrap items-center gap-2 rounded-xl border border-hairline bg-card px-3.5 py-2 text-caption"
           data-testid="todo-hub-summary-strip"
         >
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-semibold text-foreground tabular-nums">
-              待处理 {{ openCombinedCount }} 项
-            </span>
-            <span class="text-muted-foreground tabular-nums">
-              （待办 {{ urgentSummary.open_total }} · @我 {{ effectiveUnhandledMentionCount }}）
-            </span>
+          <span class="font-medium text-muted-foreground">急项快筛</span>
+          <button
+            v-if="urgentSummary.overdue_count > 0"
+            type="button"
+            :aria-pressed="urgentQuickFilter === 'overdue'"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-pill border px-2.5 py-0.5 font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :class="
+              urgentQuickFilter === 'overdue'
+                ? 'border-danger/40 bg-danger/15 text-tone-danger'
+                : 'border-transparent bg-danger/10 text-tone-danger hover:bg-danger/15'
+            "
+            data-testid="todo-urgent-filter-overdue"
+            @click="toggleUrgentQuickFilter('overdue')"
+          >
+            <span class="size-1.5 rounded-full bg-danger-indicator" aria-hidden="true" />
+            已逾期 {{ urgentSummary.overdue_count }}
+          </button>
 
-            <span
-              class="inline-flex items-center gap-1 rounded-pill bg-danger/10 px-2.5 py-0.5 font-medium text-tone-danger tabular-nums"
-            >
-              <span class="size-1.5 rounded-full bg-danger-indicator" aria-hidden="true" />
-              已逾期 {{ urgentSummary.overdue_count }}
-            </span>
-
-            <span
-              class="inline-flex items-center gap-1 rounded-pill bg-warning/10 px-2.5 py-0.5 font-medium text-tone-warning tabular-nums"
-            >
-              <span class="size-1.5 rounded-full bg-warning-indicator" aria-hidden="true" />
-              今日到期 {{ urgentSummary.due_today_count }}
-            </span>
-
-            <button
-              type="button"
-              class="inline-flex items-center gap-1 rounded-pill bg-brand/10 px-2.5 py-0.5 font-medium text-brand tabular-nums transition-colors hover:bg-brand/15"
-              @click="pendingFeedFilter = pendingFeedFilter === 'mentions' ? 'all' : 'mentions'"
-            >
-              <span class="size-1.5 rounded-full bg-brand" aria-hidden="true" />
-              待回复 @我 {{ effectiveUnhandledMentionCount }}
-            </button>
-          </div>
+          <button
+            v-if="urgentSummary.due_today_count > 0"
+            type="button"
+            :aria-pressed="urgentQuickFilter === 'due_today'"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-pill border px-2.5 py-0.5 font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :class="
+              urgentQuickFilter === 'due_today'
+                ? 'border-warning/40 bg-warning/15 text-tone-warning'
+                : 'border-transparent bg-warning/10 text-tone-warning hover:bg-warning/15'
+            "
+            data-testid="todo-urgent-filter-due-today"
+            @click="toggleUrgentQuickFilter('due_today')"
+          >
+            <span class="size-1.5 rounded-full bg-warning-indicator" aria-hidden="true" />
+            今日到期 {{ urgentSummary.due_today_count }}
+          </button>
         </div>
       </template>
 
