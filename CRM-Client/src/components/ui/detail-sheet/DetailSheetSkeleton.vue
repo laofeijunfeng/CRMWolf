@@ -36,7 +36,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="visible" :class="cn('flex flex-col gap-space-6', props.class)" role="status" aria-label="加载中">
+  <div v-if="visible" :class="cn('flex flex-col gap-space-6 sm:gap-space-3', props.class)" role="status" aria-label="加载中">
     <div
       v-for="cardIndex in cards"
       :key="cardIndex"

@@ -24,6 +24,16 @@ describe('DetailFieldTable', () => {
     expect(wrapper.findAll('.fields__row')[3]!.classes()).toContain('fields__row--wide')
   })
 
+  it('gives a lone item the whole row so no half row is left blank', () => {
+    const rowIsFull = (list: typeof items): boolean[] =>
+      mount(DetailFieldTable, { props: { items: list } }).findAll('.fields__row').map(row => row.classes().includes('fields__row--wide'))
+
+    // 最后一项落单
+    expect(rowIsFull([items[0]!, items[1]!, items[2]!])).toEqual([false, false, true])
+    // 右边要配对的那项标了独占：左边这项也占满
+    expect(rowIsFull([items[2]!, items[3]!, items[0]!, items[1]!])).toEqual([true, true, false, false])
+  })
+
   it('a per-key slot replaces the value (avatars, copyable numbers) and does not count as empty', () => {
     const wrapper = mount(DetailFieldTable, {
       props: { items },

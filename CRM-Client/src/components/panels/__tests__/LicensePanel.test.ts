@@ -101,7 +101,7 @@ describe('LicensePanel license application actions', () => {
       licenseApplications: [licenseApplication('DRAFT')]
     })
 
-    const deleteButton = wrapper.get('[aria-label="删除许可证申请 LIC-20260820-0001"]')
+    const deleteButton = wrapper.get('[aria-label="删除授权申请 LIC-20260820-0001"]')
     await deleteButton.trigger('click')
 
     expect(wrapper.emitted('delete-application')).toEqual([[7]])
@@ -113,7 +113,7 @@ describe('LicensePanel license application actions', () => {
       licenseApplications: [licenseApplication('PENDING')]
     })
 
-    expect(wrapper.find('[aria-label="删除许可证申请 LIC-20260820-0001"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="删除授权申请 LIC-20260820-0001"]').exists()).toBe(false)
   })
 
   it('hides deletion when application deletion is not allowed', () => {
@@ -122,7 +122,7 @@ describe('LicensePanel license application actions', () => {
       licenseApplications: [licenseApplication('DRAFT')]
     })
 
-    expect(wrapper.find('[aria-label="删除许可证申请 LIC-20260820-0001"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="删除授权申请 LIC-20260820-0001"]').exists()).toBe(false)
   })
 })
 
@@ -144,7 +144,7 @@ describe('LicensePanel license download naming', () => {
       licenseApplications: [licenseApplication('ISSUED')]
     })
 
-    await wrapper.get('[aria-label="下载申请 LIC-20260820-0001 License 文件"]').trigger('click')
+    await wrapper.get('[aria-label="下载授权 LIC-20260820-0001"]').trigger('click')
     await flushPromises()
     expect(downloadBlob).toHaveBeenCalledWith(blob, '私有化部署License-星云制造科技有限公司_20261229.docx')
 
@@ -155,7 +155,7 @@ describe('LicensePanel license download naming', () => {
       licenseApplications: [{ ...licenseApplication('ISSUED'), customer_name: '/***' }]
     })
 
-    await fallbackWrapper.get('[aria-label="下载申请 LIC-20260820-0001 License 文件"]').trigger('click')
+    await fallbackWrapper.get('[aria-label="下载授权 LIC-20260820-0001"]').trigger('click')
     await flushPromises()
     expect(downloadBlob).toHaveBeenCalledWith(blob, expect.stringMatching(/^私有化部署License-客户_\d{8}\.docx$/))
   })
@@ -184,7 +184,7 @@ describe('LicensePanel empty state', () => {
   it('shows the opportunity-scoped sentence when the opportunity has no application', () => {
     const wrapper = mountPanel({ licenseApplications: [] })
 
-    expect(wrapper.get('[role="status"]').text()).toBe('还没有许可证申请')
+    expect(wrapper.get('[role="status"]').text()).toBe('还没有授权')
     expect(wrapper.findAll('[role="status"]')).toHaveLength(1)
   })
 })

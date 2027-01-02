@@ -1176,7 +1176,7 @@ function handleCancel(): void { closeGuard.requestClose() }
                 @update:model-value="licenseAuthorizedUsersValue = String($event ?? '')"
               />
             </div>
-            <p class="text-xs leading-relaxed text-muted-foreground">手填的授权记在这个产品名下，不创建 License 申请、不发起审批，也不修改正式 License 记录。</p>
+            <p class="text-xs leading-relaxed text-muted-foreground">手填的授权记在这个产品名下，不创建授权申请、不发起审批，也不修改正式授权记录。</p>
             <p class="customer-license-status text-sm"><span class="font-medium">授权状态：</span><StatusBadge type="licenseStatus" :status="licenseDisplayStatus({ license_type: licenseTypeValue, license_expiry_date: licenseExpiryDateValue, license_is_permanent: licenseIsPermanentValue })" /></p>
           </div>
         </FormCollapsibleSection>

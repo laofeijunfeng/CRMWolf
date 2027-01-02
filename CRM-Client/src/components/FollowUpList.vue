@@ -433,7 +433,7 @@ const formatShortDate = (dateStr: string): string => {
 // 宿主给清单左右各向外伸 8px（.lead-follow-ups），正文和分组内容同一条左边线
 .follow-up-item {
   display: grid;
-  grid-template-columns: var(--entry-record-icon) minmax(0, 1fr);
+  grid-template-columns: 20px minmax(0, 1fr);
   column-gap: 8px;
   align-items: start;
   min-height: var(--touch-target);
@@ -450,8 +450,8 @@ const formatShortDate = (dateStr: string): string => {
 }
 
 .follow-up-method {
-  width: var(--entry-record-icon);
-  height: var(--entry-record-icon);
+  width: 20px;
+  height: 20px;
   margin-top: 2px;
   border-radius: var(--radius-sm);
   background: hsl(var(--muted));

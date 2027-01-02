@@ -1,10 +1,10 @@
 # 列表卡片
 
 - **用途：**展示紧凑、可操作的同类型列表项，用于完整列表页、侧栏等受限空间。
-- **抽屉内不适用：**详情抽屉内的实体列表一律使用[纸面骨架与行型库](detail-sheet-rows.md)的 `DetailRowList` 与行型；本组件仅服务非抽屉页面。
+- **抽屉内不适用：**详情抽屉内的实体列表一律使用[抽屉骨架与记录行](detail-sheet-rows.md)的 `DetailRowList` + `DetailRecordRow`；本组件仅服务非抽屉页面。
 - **适用范围：**components 领域。
 - **权威性：**本主题是列表卡片的布局、交互与与其他组件选择的唯一事实来源。
-- **相关规范：**[组件索引](README.md) · [纸面骨架与行型库](detail-sheet-rows.md) · [表格](table.md) · [卡片](card.md) · [间距与布局](../foundations/spacing-layout.md) · [颜色令牌](../foundations/color-tokens.md) · [动效与性能](../foundations/motion-performance.md) · [无障碍](../foundations/accessibility.md)
+- **相关规范：**[组件索引](README.md) · [抽屉骨架与记录行](detail-sheet-rows.md) · [表格](table.md) · [卡片](card.md) · [间距与布局](../foundations/spacing-layout.md) · [颜色令牌](../foundations/color-tokens.md) · [动效与性能](../foundations/motion-performance.md) · [无障碍](../foundations/accessibility.md)
 
 ## 结构与内容
 
@@ -24,7 +24,7 @@
 | **比较** | 不需要跨行比较 | 需要跨行比较数据 |
 
 **选择原则：**
-- 详情抽屉内的实体列表（联系人、商机、合同等）使用纸面骨架的行型库，不使用本组件
+- 详情抽屉内的实体列表（联系人、商机、合同等）使用抽屉的记录行，不使用本组件
 - 完整列表页、需要复杂查询筛选的场景使用表格
 - 当数据量超过 50 条时，评估是否需要切换为表格或增加分页
 

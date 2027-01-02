@@ -451,6 +451,41 @@ describe('PaymentRecordDetailSheet', () => {
 
       expect(wrapper.text()).not.toContain('备注')
     })
+
+    it('shows only its own facts on desktop, voucher first, and never the plan or the contract', async () => {
+      const record = {
+        ...paymentRecordFixture({
+          record_number: 'REC-2026-001',
+          proof_attachment: 'https://example.com/voucher.pdf',
+          actual_payer_name: '星河科技有限公司',
+          composition: { renewal: { headcount: 20, amount: 40000 }, expansion: { headcount: 0, amount: 0 } },
+          notes: '首期到账',
+        }),
+        contract_name: '星河年度合同',
+        payment_plan: {
+          id: 9,
+          plan_number: 'PLAN-009',
+          stage_name: '首期款',
+          planned_amount: 80000,
+          paid_amount: 60000,
+          remaining_amount: 20000,
+          due_date: '2026-07-31',
+          status: 'PARTIAL',
+        },
+      }
+      paymentApi.getPaymentRecordDetail.mockResolvedValue(record)
+      const wrapper = mount(PaymentRecordDetailSheet, {
+        props: { visible: true, recordId: record.id, record },
+      })
+      await flushPromises()
+
+      const titles = wrapper.findAll('.grp__title').map((title) => title.text())
+      expect(titles.slice(0, 2)).toEqual(['凭证', '回款信息'])
+      expect(wrapper.text()).toContain('续购 20 人 ¥40,000.00')
+      for (const foreign of ['所属计划', '所属回款计划', 'PLAN-009', '星河年度合同', '付款方式', '¥80,000.00']) {
+        expect(wrapper.text(), foreign).not.toContain(foreign)
+      }
+    })
   })
 
   describe('Approval display with full ApprovalInfo', () => {
@@ -627,7 +662,28 @@ describe('PaymentRecordDetailSheet', () => {
       expect(img.exists()).toBe(true)
       expect(img.attributes('src')).toBe('https://example.com/voucher.jpg')
       expect(img.attributes('loading')).toBe('lazy')
-      expect(img.attributes('alt')).toBe('凭证附件预览')
+      // 缩略图套在有名字的按钮里，图本身不再重复念一遍
+      expect(img.attributes('alt')).toBe('')
+      expect(img.element.closest('button')?.getAttribute('aria-label')).toBe('放大预览凭证附件')
+    })
+
+    it('falls back to the file icon when the voucher image cannot be loaded', async () => {
+      const record = paymentRecordFixture({ proof_attachment: 'https://example.com/voucher.jpg' })
+      paymentApi.getPaymentRecordDetail.mockResolvedValue(record)
+      const wrapper = mount(PaymentRecordDetailSheet, {
+        props: {
+          visible: true,
+          recordId: record.id,
+          record,
+        },
+      })
+      await flushPromises()
+
+      // `window` is stubbed in this suite, so dispatch the native event.
+      wrapper.get('img.voucher-image').element.dispatchEvent(new Event('error'))
+      await flushPromises()
+      expect(wrapper.find('img.voucher-image').exists()).toBe(false)
+      expect(wrapper.find('button[aria-label="预览凭证附件"]').exists()).toBe(true)
     })
 
     it('opens the shared preview from the voucher thumbnail', async () => {

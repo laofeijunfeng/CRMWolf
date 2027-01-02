@@ -1,19 +1,23 @@
 <script setup lang="ts">
 /**
- * DetailHero - 纸面抽屉顶栏主行
+ * DetailHero - 详情抽屉顶栏主行
  *
- * 结构：头像（默认 56px 首字圆形）+ 名称/徽标/编号 + 事实行；右侧可放头像栈与至多一个 KPI。
- * 头像、徽标、编号、事实、KPI 均走插槽透传，保持 ui 层不依赖 crmwolf。
+ * 左：44px 圆角头像片（业务对象一个字，`tone` 给语气）；
+ * 中：名称 + 徽标，下面一行「编号胶囊 · 客户 · … · 所属旅程 ›」；右：至多一个 KPI。
+ * 头像、徽标、编号、旅程链接、KPI 均走插槽透传，保持 ui 层不依赖 crmwolf。
  */
 import { computed } from 'vue'
 
 import type { DetailHeroFact } from './detailHero'
+import type { DetailTone } from './detailTone'
 
 export type { DetailHeroFact }
 
 interface Props {
   title?: string | undefined
   initial?: string | undefined
+  /** 头像片语气；和这类单据在列表里的图标片同一个颜色 */
+  tone?: DetailTone | undefined
   /** 编号等可复制值；未提供 #number 插槽时按纯文本渲染 */
   number?: string | null | undefined
   facts?: (string | DetailHeroFact | null | undefined)[] | undefined
@@ -23,6 +27,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   title: undefined,
   initial: undefined,
+  tone: 'brand',
   number: undefined,
   facts: undefined,
   class: undefined,
@@ -37,39 +42,39 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
     })
     .filter((fact): fact is DetailHeroFact => fact !== null),
 )
+const hasNumber = computed<boolean>(() => props.number !== undefined && props.number !== null && props.number !== '')
 </script>
 
 <template>
   <div :class="['hero', props.class]">
     <div class="hero__row">
-    <slot name="avatar">
-      <span v-if="initial" class="hero__mav" aria-hidden="true">{{ initial }}</span>
-    </slot>
-    <div class="hero__text">
-      <div v-if="title !== undefined || $slots['title'] || $slots['badge'] || $slots['number'] || number" class="hero__name">
-        <slot name="title">
-          <h2 class="hero__title-text">{{ title }}</h2>
-        </slot>
-        <slot name="badge" />
-        <span v-if="$slots['number'] || (number !== undefined && number !== null && number !== '')" class="hero__num">
-          <slot name="number">{{ number }}</slot>
-        </span>
-      </div>
-      <div v-if="$slots['facts'] || visibleFacts.length > 0" class="hero__facts">
-        <slot name="facts">
+      <slot name="avatar">
+        <span v-if="initial" class="hero__mav" :data-tone="tone" aria-hidden="true">{{ initial }}</span>
+      </slot>
+      <div class="hero__text">
+        <div v-if="title !== undefined || $slots['title'] || $slots['badge']" class="hero__name">
+          <slot name="title">
+            <h2 class="hero__title-text">{{ title }}</h2>
+          </slot>
+          <slot name="badge" />
+        </div>
+        <div v-if="$slots['number'] || hasNumber || visibleFacts.length > 0 || $slots['journey']" class="hero__facts">
+          <span v-if="$slots['number'] || hasNumber" class="hero__num">
+            <slot name="number">{{ number }}</slot>
+          </span>
           <span
             v-for="(fact, index) in visibleFacts"
             :key="index"
+            class="hero__fact"
             :data-tone="fact.tone"
-            :class="fact.mono ? 'hero__fact--mono' : undefined"
+            :class="{ 'hero__fact--mono': fact.mono }"
           >{{ fact.text }}</span>
-        </slot>
+          <span v-if="$slots['journey']" class="hero__fact">
+            <slot name="journey" />
+          </span>
+        </div>
       </div>
-    </div>
-    <div v-if="$slots['journey']" class="hero__journey">
-      <slot name="journey" />
-    </div>
-    <slot name="kpi" />
+      <slot name="kpi" />
     </div>
   </div>
 </template>
@@ -85,7 +90,7 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
 .hero__row {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -93,15 +98,19 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   flex: none;
-  border-radius: 50%;
-  background: var(--wash-hover);
-  color: hsl(var(--brand));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, hsl(var(--tone)) var(--status-bg-mix), transparent);
   font-size: var(--font-size-title);
-  line-height: var(--line-height-title);
+  line-height: 1;
   font-weight: 600;
+
+  &[data-tone='neutral'] {
+    background: hsl(var(--muted));
+    color: hsl(var(--muted-foreground));
+  }
 }
 
 .hero__text {
@@ -113,11 +122,11 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
 }
 
 .hero__name {
-  // 徽标与编号在窄容器里换到标题下一行，而不是把标题挤成几个字宽。
+  // 徽标在窄容器里换到标题下一行，而不是把标题挤成几个字宽。
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -130,47 +139,33 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
   overflow-wrap: anywhere;
 }
 
-.hero__num {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  font-size: var(--font-size-caption);
-  line-height: var(--line-height-caption);
-  color: hsl(var(--muted-foreground));
-
-  :slotted(.copyable-text) {
-    font-size: var(--font-size-caption);
-    line-height: var(--line-height-caption);
-    color: hsl(var(--muted-foreground));
-    text-decoration-line: none;
-  }
-
-  :slotted(.copyable-text:hover) {
-    color: hsl(var(--brand));
-  }
-}
-
 .hero__facts {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 8px;
+  align-items: center;
+  gap: 4px 8px;
   min-width: 0;
   font-size: var(--font-size-body);
   line-height: var(--line-height-body);
   color: hsl(var(--muted-foreground));
+}
 
-  span {
-    white-space: nowrap;
-  }
+.hero__num {
+  display: inline-flex;
+  min-width: 0;
+}
 
-  span + span::before {
+.hero__fact {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  // 事实之间的「·」；编号胶囊自带边框，它后面不用点
+  & + &::before {
     content: '·';
     margin-right: 8px;
-  }
-
-  :slotted(span) {
-    white-space: nowrap;
+    color: hsl(var(--muted-foreground));
   }
 }
 
@@ -178,19 +173,7 @@ const visibleFacts = computed<DetailHeroFact[]>(() =>
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 
-.hero__journey {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  align-self: flex-start;
-  margin-top: 4px;
-  max-width: 40%;
-  font-size: var(--font-size-body);
-  line-height: var(--line-height-body);
-}
-
-// 容器很窄（审批中心下钻面等）：文字列保住最小宽度，头像栈 / KPI 换到下一行。
+// 容器很窄（审批中心下钻面等）：文字列保住最小宽度，KPI 换到下一行。
 @container (max-width: 519px) {
   .hero__row {
     flex-wrap: wrap;

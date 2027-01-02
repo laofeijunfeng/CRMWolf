@@ -48,7 +48,7 @@ const mountPanel = (journeys: BusinessJourneyListItem[]): VueWrapper => mount(Tr
 })
 
 describe('TradePartyDealJourneysPanel', () => {
-  it('标题旁有问号说明，每行入口写明阶段、金额和所属客户，第二行小字说明签约关系', () => {
+  it('标题旁有问号说明，每行写明旅程、金额、阶段，并说明替哪个客户签约', () => {
     const lost = makeJourney({
       id: 'djy_2',
       public_id: 'djy_2',
@@ -70,12 +70,11 @@ describe('TradePartyDealJourneysPanel', () => {
     const rows = wrapper.findAll('[role="list"] [role="button"]')
     expect(rows).toHaveLength(2)
     expect(rows[0]?.text()).toContain('蓝湖科技-120人-订阅3年')
-    expect(rows[0]?.text()).toContain('签约中 · ¥486,000.00 · 蓝湖科技')
-    expect(rows[0]?.text()).toContain('替蓝湖科技签约，款由它付')
-    expect(rows[0]?.attributes('aria-label')).toBe('蓝湖科技-120人-订阅3年，签约中 · ¥486,000.00 · 蓝湖科技')
+    expect(rows[0]?.text()).toContain('签约中 · 替蓝湖科技签约，款由它付')
+    expect(rows[0]?.text()).toContain('¥486,000.00')
     expect(rows[1]?.text()).toContain('星河零售-80人-订阅1年')
-    expect(rows[1]?.text()).toContain('已输单 · ¥96,000.00 · 星河零售')
-    expect(rows[1]?.text()).toContain('替星河零售签约，款由它付')
+    expect(rows[1]?.text()).toContain('已输单 · 替星河零售签约，款由它付')
+    expect(rows[1]?.text()).toContain('¥96,000.00')
   })
 
   it('只读：除问号外没有任何按钮，也没有新建商机和复制', () => {
@@ -107,7 +106,7 @@ describe('TradePartyDealJourneysPanel', () => {
     expect(wrapper.text()).not.toContain('暂无数据')
   })
 
-  it('shows the three journey metrics from the server row, dashes without permission, nothing without data', () => {
+  it('shows the three journey metrics from the server row, dashes without permission, nothing without data', async () => {
     const priced = makeJourney({
       contract_amount: 548000,
       payment_remaining_amount: 192000,
@@ -121,6 +120,8 @@ describe('TradePartyDealJourneysPanel', () => {
       payment_summary: { plan_count: 2, record_count: 0, planned_amount: 100000, paid_amount: 0, remaining_amount: 100000 }
     })
     const wrapper = mountPanel([priced, hidden, makeJourney()])
+    await wrapper.get('[data-testid="detail-more-bar"]').trigger('click')
+    expect(wrapper.findAll('[role="list"] [role="button"]')).toHaveLength(3)
     const lines = wrapper.findAll('[data-testid="trade-journey-metrics"]').map((node) => node.text().replace(/\s+/g, ' '))
 
     expect(lines[0]).toBe('合同 ¥548,000.00 · 待回款 ¥192,000.00 · 回款进度 65%')

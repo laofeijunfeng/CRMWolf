@@ -10,11 +10,15 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  CheckSquare,
   CircleDot,
   Clock3,
   ExternalLink,
+  FolderOpen,
+  Link2,
   ListPlus,
   Lock,
+  MessageSquare,
   MessageSquareReply,
   Package,
   Pencil,
@@ -42,6 +46,7 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailSheetBar,
+  DetailSheetCanvas,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetSkeleton,
@@ -52,7 +57,6 @@ import {
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import CollaborationTodoCreateDialog from '@/components/todo/CollaborationTodoCreateDialog.vue'
 import TodoCompleteDialog from '@/components/todo/TodoCompleteDialog.vue'
 import {
@@ -173,7 +177,7 @@ type LinkedEntitySheetState =
   | { type: 'lead'; leadId: string }
   | { type: 'opportunity'; opportunityId: string }
   | { type: 'contract'; contractId: number }
-  | { type: 'payment_plan'; planId: number }
+  | { type: 'payment_plan'; planId: number; planNumber: string | null }
   | { type: 'invoice'; invoiceId: number }
   | { type: 'deal_journey'; customerId: string; journeyId: string; journeyName: string }
 
@@ -1044,7 +1048,7 @@ function openLinkedEntitySheet(task: FollowUpTaskItem): boolean {
   if (linked.entity_type === 'PAYMENT_PLAN') {
     const id = Number(linked.entity_id)
     if (!Number.isFinite(id) || id <= 0) return false
-    activeLinkedSheet.value = { type: 'payment_plan', planId: id }
+    activeLinkedSheet.value = { type: 'payment_plan', planId: id, planNumber: linked.number ?? null }
     return true
   }
   if (linked.entity_type === 'INVOICE') {
@@ -2355,10 +2359,26 @@ watchEffect(() => {
             </span>
           </template>
         </DetailHero>
+        <DetailInfoStrip v-if="!isMobile && selectedTask" :items="trackingInfoItems">
+          <template #value-status>
+            <StatusBadge
+              type="generic"
+              :status="trackingStatusKey(selectedTask.status)"
+              :label="statusLabel(selectedTask.status)"
+            />
+          </template>
+          <template #value-owner>
+            <PersonAvatar
+              :name="selectedTask.owner_info?.name"
+              :avatar-url="selectedTask.owner_info?.avatar_url"
+              :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
+            />
+          </template>
+        </DetailInfoStrip>
       </DetailSheetHead>
 
-      <ScrollArea class="min-w-0 flex-1 [&_[data-reka-scroll-area-viewport]>div]:!block">
-        <div class="mobile-detail-sheet-body relative flex h-full flex-col gap-space-4 p-space-6">
+      <DetailSheetCanvas class="min-w-0 max-sm:[&_[data-reka-scroll-area-viewport]>div]:!block">
+        <div class="mobile-detail-sheet-body sheet-canvas__body relative flex h-full flex-col max-sm:gap-space-4 max-sm:p-space-6">
           <DetailSheetSkeleton v-if="detailLoading" :cards="2" />
           <div v-else-if="detailError && !selectedTask" class="flex items-center justify-center overflow-hidden rounded-lg border border-hairline bg-card py-space-8 shadow-1">
             <ErrorState
@@ -2375,29 +2395,13 @@ watchEffect(() => {
             </ErrorState>
           </div>
           <template v-else-if="selectedTask">
-            <DetailInfoStrip v-if="!isMobile" :items="trackingInfoItems">
-              <template #value-status>
-                <StatusBadge
-                  type="generic"
-                  :status="trackingStatusKey(selectedTask.status)"
-                  :label="statusLabel(selectedTask.status)"
-                />
-              </template>
-              <template #value-owner>
-                <PersonAvatar
-                  :name="selectedTask.owner_info?.name"
-                  :avatar-url="selectedTask.owner_info?.avatar_url"
-                  :seed="selectedTask.owner_info?.id ?? selectedTask.owner_id"
-                />
-              </template>
-            </DetailInfoStrip>
-
-            <div :class="isMobile ? 'mobile-detail-sections flex min-w-0 flex-col gap-space-6' : 'flex min-w-0 flex-col'">
+            <!-- 桌面四张白卡直接落在画布上；< 768px 沿用移动分节容器 -->
+            <div :class="isMobile ? 'mobile-detail-sections flex min-w-0 flex-col gap-space-6' : 'contents'">
               <!-- 关联对象卡 -->
               <component
                 :is="isMobile ? 'section' : DetailGroup"
                 v-if="selectedLinkedEntity"
-                v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '关联对象' }"
+                v-bind="isMobile ? { class: 'mobile-detail-card overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '关联对象', icon: Link2, tone: 'brand' }"
                 data-testid="todo-detail-linked-entity"
               >
                 <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
@@ -2421,10 +2425,10 @@ watchEffect(() => {
                       type="button"
                       variant="outline"
                       size="sm"
-                      class="h-control-sm gap-1 text-caption"
+                      :class="isMobile ? 'h-control-sm gap-1 text-caption' : 'bg-card'"
                       @click="selectedTask && openLinkedEntitySheet(selectedTask)"
                     >
-                      <ExternalLink class="size-3.5" aria-hidden="true" />
+                      <ExternalLink aria-hidden="true" />
                       查看原单据
                     </Button>
                   </div>
@@ -2456,12 +2460,12 @@ watchEffect(() => {
               <!-- 待办内容 -->
               <component
                 :is="isMobile ? 'section' : DetailGroup"
-                v-bind="isMobile ? { class: 'mobile-detail-card min-w-0 overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '待办内容' }"
+                v-bind="isMobile ? { class: 'mobile-detail-card min-w-0 overflow-hidden rounded-lg border border-hairline bg-card shadow-1' } : { title: '待办内容', icon: CheckSquare, tone: 'info' }"
               >
                 <header v-if="isMobile" class="flex items-center justify-between gap-space-3 border-b border-hairline px-space-4 py-space-3">
                   <h3 class="m-0 text-body font-semibold text-foreground">待办内容</h3>
                 </header>
-                <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'contents'">
+                <div :class="isMobile ? 'flex flex-col gap-space-4 p-space-4' : 'flex min-w-0 flex-col'">
                   <p class="whitespace-pre-wrap text-body font-medium text-foreground [overflow-wrap:anywhere]">{{ selectedTask.title || '-' }}</p>
                   <ActivityMarkdownContent
                     v-if="showSelectedTaskDescription && selectedTask.description"
@@ -2499,10 +2503,10 @@ watchEffect(() => {
                 :is="isMobile ? MobileAttributeCard : DetailGroup"
                 v-if="selectedSourceBody"
                 title="来源跟进"
-                v-bind="isMobile ? { items: selectedSourceMobileItems, hideProgress: true, disableCollapse: true } : {}"
+                v-bind="isMobile ? { items: selectedSourceMobileItems, hideProgress: true, disableCollapse: true } : { icon: MessageSquare, tone: 'neutral' }"
               >
                 <template #[sourceBodySlot]>
-                  <div class="tracking-mobile-source-summary" data-testid="tracking-detail-source-body">
+                  <div class="tracking-mobile-source-summary" :class="{ 'border-b border-hairline px-space-4 py-space-3': !isMobile }" data-testid="tracking-detail-source-body">
                     <ActivityMarkdownContent :content="selectedSourceBody" :collapsible="false" />
                   </div>
                   <DetailFieldTable v-if="!isMobile" :items="selectedSourceSpecItems" />
@@ -2510,7 +2514,7 @@ watchEffect(() => {
               </component>
 
               <!-- 档案：仅桌面 -->
-              <DetailGroup v-if="!isMobile" title="档案">
+              <DetailGroup v-if="!isMobile" title="档案" :icon="FolderOpen" tone="neutral">
                 <DetailFieldTable :items="trackingArchiveItems">
                   <template #value-owner>
                     <PersonAvatar
@@ -2524,7 +2528,7 @@ watchEffect(() => {
             </div>
           </template>
         </div>
-      </ScrollArea>
+      </DetailSheetCanvas>
 
       <DetailSheetFooter
         v-if="selectedTask && isTaskEditable(selectedTask)"
@@ -2592,6 +2596,7 @@ watchEffect(() => {
       v-else-if="activeLinkedSheet?.type === 'payment_plan'"
       :visible="true"
       :plan-id="activeLinkedSheet.planId"
+      :plan-number="activeLinkedSheet.planNumber"
       @update:visible="!$event && closeLinkedEntitySheet()"
       @refresh="void refreshActiveView()"
     />

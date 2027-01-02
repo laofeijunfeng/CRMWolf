@@ -1,6 +1,6 @@
 /**
- * 独立旅程抽屉（layout="split"）：旅程是一级，留作左栏目录；记录是二级，开在右栏（路径 旅程 › 记录名）；
- * 在记录里再点（回款计划 → 回款记录）才是三级下钻（路径多一段、行首 ‹）。
+ * 独立旅程抽屉（layout="split"）：旅程是一级，留作左栏目录；六类单据都是二级，开在右栏（路径 旅程 › 记录名），
+ * 回款记录也直接从旅程里打开，不先经过它的回款计划。
  * 并排右栏里的旅程宿主见 DealJourneyDetailHost.pane.spec.ts；手机 5 层栈见 DealJourneyDetailHost.spec.ts。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +18,8 @@ const confirmDelete = vi.hoisted(() => vi.fn())
 const handleApiError = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn() }))
 const journeyRefresh = vi.hoisted(() => vi.fn())
+const planRefresh = vi.hoisted(() => vi.fn())
+const askOpportunity = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/contract', () => ({ default: contractApi }))
 vi.mock('@/api/approvalGeneric', () => ({ default: approvalGenericApi }))
@@ -39,7 +41,7 @@ vi.mock('@/components/panels/DealJourneyDetailContent.vue', () => ({
       hideFooter: Boolean,
       activeRecord: { type: Object as PropType<{ kind: string; id: string | number } | null>, default: null },
     },
-    emits: ['close', 'refresh', 'view-contract', 'view-payment-plan', 'view-invoice', 'view-license', 'view-opportunity'],
+    emits: ['close', 'refresh', 'view-contract', 'view-payment-plan', 'view-payment-record', 'view-invoice', 'view-license', 'view-opportunity', 'record-deleted'],
     setup(props, { expose }) {
       expose({ refresh: journeyRefresh, canDeleteLicenseApplication: true })
       return () => h('div', {
@@ -74,7 +76,10 @@ vi.mock('@/components/panels/OpportunityDetailContent.vue', () => ({
     name: 'OpportunityDetailContent',
     props: { opportunityId: { type: String, default: null }, embedded: Boolean, showBreadcrumb: Boolean, hideJourneyLink: Boolean },
     emits: ['back', 'close', 'refresh', 'edit', 'view-journey'],
-    setup: props => () => h('div', { 'data-testid': 'opportunity-content', 'data-opportunity-id': props.opportunityId ?? '' }),
+    setup(props, { expose }) {
+      expose({ canAskAssistant: true, askAssistant: askOpportunity })
+      return () => h('div', { 'data-testid': 'opportunity-content', 'data-opportunity-id': props.opportunityId ?? '' })
+    },
   }),
 }))
 
@@ -90,13 +95,12 @@ vi.mock('@/components/panels/ContractDetailContent.vue', () => ({
 vi.mock('@/components/panels/PaymentPlanDetailContent.vue', () => ({
   default: defineComponent({
     name: 'PaymentPlanDetailContent',
-    props: { planId: { type: Number, default: null }, visible: Boolean, embedded: Boolean, hideJourneyLink: Boolean, recordsInteractive: Boolean },
-    emits: ['update:visible', 'close', 'refresh', 'record-click', 'view-approval', 'view-customer', 'view-contract', 'view-journey'],
-    setup: props => () => h('div', {
-      'data-testid': 'plan-content',
-      'data-plan-id': String(props.planId ?? ''),
-      'data-records-interactive': String(props.recordsInteractive),
-    }),
+    props: { planId: { type: Number, default: null }, visible: Boolean, embedded: Boolean, hideJourneyLink: Boolean },
+    emits: ['update:visible', 'close', 'refresh', 'deleted', 'record-click', 'view-approval', 'view-customer', 'view-contract', 'view-journey'],
+    setup(props, { expose }) {
+      expose({ refresh: planRefresh })
+      return () => h('div', { 'data-testid': 'plan-content', 'data-plan-id': String(props.planId ?? '') })
+    },
   }),
 }))
 
@@ -105,7 +109,11 @@ vi.mock('@/components/panels/PaymentRecordDetailContent.vue', () => ({
     name: 'PaymentRecordDetailContent',
     props: { recordId: { type: Number, default: null }, visible: Boolean, embedded: Boolean, record: Object, stageName: String, approval: Object },
     emits: ['update:visible', 'close', 'refresh', 'edit', 'resubmit', 'view-journey'],
-    setup: props => () => h('div', { 'data-testid': 'record-content', 'data-record-id': String(props.recordId ?? '') }),
+    setup: props => () => h('div', {
+      'data-testid': 'record-content',
+      'data-record-id': String(props.recordId ?? ''),
+      'data-stage-name': props.stageName,
+    }),
   }),
 }))
 
@@ -120,7 +128,6 @@ import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDeta
 import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailContent.vue'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
-import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
 
 const contract = {
   id: 31,
@@ -183,6 +190,7 @@ const mountStandalone = () => mount(DealJourneyDetailHost, {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.clearAllMocks()
 })
 
 describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () => {
@@ -217,7 +225,7 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
   })
 
-  it('on a narrow desktop the record replaces the sheet in place: level 2 is a bare ‹, drilled shows the path', async () => {
+  it('on a narrow desktop the record replaces the sheet in place, and ‹ goes back to the journey', async () => {
     stubViewport((query) => query === '(max-width: 767px)')
     const wrapper = mountStandalone()
     wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-contract', contract)
@@ -229,37 +237,94 @@ describe('DealJourneyDetailHost as a standalone split (journey is level 1)', () 
     expect(pathText(wrapper)).toEqual([])
     expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
 
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
+    await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
     await flushPromises()
-    wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('record-click', record)
-    await flushPromises()
-    expect(pathText(wrapper)).toEqual(['华东续约旅程', '首款', '回款记录 #51'])
+    expect(host(wrapper).splitMode).toBe('single')
   })
 
-  it('回款计划 hangs directly under the journey, and its 回款记录 is the level-3 drill (path 3 segments, leading ‹)', async () => {
+  it('回款计划 and 回款记录 both open straight from the journey, one replacing the other (CRM-340)', async () => {
     stubViewport((query) => query === '(min-width: 1280px)')
     const wrapper = mountStandalone()
-    wrapper.getComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
+    const journey = wrapper.getComponent(DealJourneyDetailContent)
+    journey.vm.$emit('view-payment-plan', plan.id, plan)
     await flushPromises()
-
-    // 不像旧 5 层面包屑那样在计划前插入合同节点：旅程 › 首款 只有两段
+    // 不像手机的 5 层面包屑那样在计划前插入合同节点
     expect(labels(wrapper)).toEqual(['华东续约旅程', '首款'])
-    expect(wrapper.get('[data-testid="plan-content"]').attributes('data-records-interactive')).toBe('true')
 
-    wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('record-click', record)
+    journey.vm.$emit('view-payment-record', record, plan)
     await flushPromises()
-
-    expect(labels(wrapper)).toEqual(['华东续约旅程', '首款', '回款记录 #51'])
-    expect(wrapper.get('[data-testid="record-content"]').attributes('data-record-id')).toBe('51')
-    expect(pathText(wrapper)).toEqual(['华东续约旅程', '首款', '回款记录 #51'])
-    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('返回上一级')
-
-    // ‹ 退一级回到计划；点路径里的「旅程」回到单抽屉
+    expect(labels(wrapper)).toEqual(['华东续约旅程', '回款记录 #51'])
+    expect(wrapper.find('[data-testid="plan-content"]').exists()).toBe(false)
+    const content = wrapper.get('[data-testid="record-content"]')
+    expect(content.attributes('data-record-id')).toBe('51')
+    expect(content.attributes('data-stage-name')).toBe('首款')
+    expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('payment-record:51')
+    // 仍是二级：行首是 ×，关掉就回到单抽屉
+    expect(wrapper.get('[data-testid="split-pane-back"]').attributes('aria-label')).toBe('关闭右栏')
     await host(wrapper).back()
-    expect(labels(wrapper)).toEqual(['华东续约旅程', '首款'])
-    await host(wrapper).navigate(0)
     expect(host(wrapper).splitMode).toBe('single')
-    expect(wrapper.find('[data-testid="split-focus"]').exists()).toBe(false)
+  })
+
+  it('deleting the plan open on the right returns to the journey; deleting another one leaves the right pane alone', async () => {
+    stubViewport((query) => query === '(min-width: 1280px)')
+    const wrapper = mountStandalone()
+    const journey = wrapper.getComponent(DealJourneyDetailContent)
+    const openPlan = async () => {
+      journey.vm.$emit('view-payment-plan', plan.id, plan)
+      await flushPromises()
+    }
+
+    // 在左栏行尾删
+    await openPlan()
+    journey.vm.$emit('record-deleted', 'payment-plan', 99)
+    await flushPromises()
+    expect(host(wrapper).splitMode).toBe('split')
+    journey.vm.$emit('record-deleted', 'payment-plan', plan.id)
+    await flushPromises()
+    expect(host(wrapper).splitMode).toBe('single')
+    expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('')
+    // 左栏删的，旅程自己会重读，宿主不再催一次
+    expect(journeyRefresh).not.toHaveBeenCalled()
+
+    // 在右栏底栏删：旅程还不知道，要重读
+    await openPlan()
+    wrapper.getComponent(PaymentPlanDetailContent).vm.$emit('deleted')
+    await flushPromises()
+    expect(host(wrapper).splitMode).toBe('single')
+    expect(journeyRefresh).toHaveBeenCalledOnce()
+  })
+
+  it('an action taken on a journey row reloads the document open on the right, without reloading the journey again', async () => {
+    stubViewport((query) => query === '(min-width: 1280px)')
+    const wrapper = mountStandalone()
+    const journey = wrapper.getComponent(DealJourneyDetailContent)
+    journey.vm.$emit('refresh')
+    await flushPromises()
+    expect(planRefresh).not.toHaveBeenCalled()
+
+    journey.vm.$emit('view-payment-plan', plan.id, plan)
+    await flushPromises()
+    journey.vm.$emit('refresh')
+    await flushPromises()
+    expect(planRefresh).toHaveBeenCalledOnce()
+    expect(journeyRefresh).not.toHaveBeenCalled()
+    expect(wrapper.emitted('refresh')).toHaveLength(2)
+  })
+
+  it('offers 问助手 in the right pane header only for a document that can be handed to the assistant', async () => {
+    stubViewport((query) => query === '(min-width: 1280px)')
+    const wrapper = mountStandalone()
+    const journey = wrapper.getComponent(DealJourneyDetailContent)
+    const askButton = () => wrapper.get('[data-testid="split-focus"]').find('[data-ask-assistant]')
+
+    journey.vm.$emit('view-payment-plan', plan.id, plan)
+    await flushPromises()
+    expect(askButton().exists()).toBe(false)
+
+    journey.vm.$emit('view-opportunity', { id: 'opp_test_88', opportunity_name: 'CRM 升级项目' })
+    await flushPromises()
+    await askButton().trigger('click')
+    expect(askOpportunity).toHaveBeenCalledOnce()
   })
 
   it('× on the right pane root closes it and the journey keeps the last record marked', async () => {

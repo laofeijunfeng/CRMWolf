@@ -26,8 +26,11 @@ import {
   StepperSeparator
 } from '@/components/ui/stepper'
 import { Card, CardContent } from '@/components/ui/card'
-import { ProgressDots } from '@/components/ui/detail-sheet'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ProgressDots, StageSegments, type StageSegment } from '@/components/ui/detail-sheet'
 import type { ProgressDotStep } from '@/components/ui/detail-sheet/progressDots'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { confirmDialog } from '@/utils/confirmDialog'
 import procurementApi, {
   type OpportunityProcurementStageInfo
@@ -51,7 +54,9 @@ const emit = defineEmits<{
   }]
 }>()
 
+const isMobile = useMobileViewport()
 const loading = ref(false)
+const loadFailed = ref(false)
 const allStages = ref<OpportunityProcurementStageInfo[]>([])
 
 // 当前阶段索引（用于 Stepper 的 modelValue）
@@ -89,11 +94,13 @@ const emitStageStatus = (): void => {
 // 获取采购阶段数据
 const fetchStages = async (): Promise<void> => {
   loading.value = true
+  loadFailed.value = false
   try {
     const data = await procurementApi.getOpportunityProcurementStages(props.opportunityId)
     allStages.value = data
     emitStageStatus()
   } catch (error) {
+    loadFailed.value = true
     handleApiError(error, '获取采购阶段')
     emit('stage-status-change', {
       currentWinProbability: 0,
@@ -163,6 +170,14 @@ const railSteps = computed<ProgressDotStep[]>(() => allStages.value.map((stage, 
   clickable: canClickStage(index),
 })))
 
+const segments = computed<StageSegment[]>(() => allStages.value.map((stage, index) => ({
+  key: stage.id,
+  label: stage.stage_name,
+  percent: `${stage.win_probability}%`,
+  state: stateOf(index),
+  clickable: canClickStage(index),
+})))
+
 const handleStageSelect = (index: number): void => {
   const stage = allStages.value[index]
   if (stage === undefined) return
@@ -171,9 +186,19 @@ const handleStageSelect = (index: number): void => {
 </script>
 
 <template>
-  <!-- 嵌入纸面抽屉（v2 图 72 / 77）：流程轨 ProgressDots——全系统的流程都是它；下一步可点（整步是按钮） -->
+  <!-- 电脑端抽屉：阶段色块条，下一段可点；推进请求进行中色块留在原地，只是暂时不可点 -->
+  <template v-if="embedded && !isMobile">
+    <StageSegments v-if="segments.length > 0" label="采购阶段进度" :steps="segments" @select="handleStageSelect" />
+    <Skeleton v-else-if="loading" class="h-control w-full rounded-md" aria-label="采购阶段加载中" />
+    <div v-else class="flex min-h-control items-center justify-between gap-space-3 text-control-sm text-muted-foreground" role="status">
+      <span>{{ loadFailed ? '采购阶段加载失败' : '还没有采购阶段' }}</span>
+      <Button v-if="loadFailed" type="button" variant="outline" size="sm" class="bg-card" aria-label="重试加载采购阶段" @click="fetchStages">重试</Button>
+    </div>
+  </template>
+
+  <!-- 手机：沿用流程轨 ProgressDots；下一步可点（整步是按钮） -->
   <ProgressDots
-    v-if="embedded && !loading && allStages.length > 0"
+    v-else-if="embedded && !loading && allStages.length > 0"
     class="px-2"
     label="采购阶段进度"
     :steps="railSteps"

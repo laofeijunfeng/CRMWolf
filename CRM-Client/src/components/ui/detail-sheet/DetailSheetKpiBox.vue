@@ -2,7 +2,7 @@
 /**
  * DetailSheetKpiBox - 纸面抽屉顶栏 KPI（无盒子）
  *
- * 值 32/36 650 tabular、负字距；标签 12/16 muted；顶部对齐、右缘留 40px 给关闭按钮区。
+ * 值 32/36 650 tabular、负字距；标签 12/16 muted；顶部对齐，右缘与信息条对齐。
  */
 import { cn } from '@/lib/utils'
 

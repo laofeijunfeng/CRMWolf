@@ -8,6 +8,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DetailSheetSurface, DetailSplitSheet } from '@/components/ui/detail-sheet'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
@@ -140,6 +141,7 @@ async function handleFocusRefresh(): Promise<void> {
   >
     <DetailSplitSheet
       :mode="splitMode"
+      :hide-bar="embedded"
       :path="splitPath"
       :drilled="splitDrilled"
       close-label="关闭回款记录详情"
@@ -147,6 +149,9 @@ async function handleFocusRefresh(): Promise<void> {
       @navigate="handleNavigate"
       @close="closeSheet"
     >
+      <template v-if="hostRef?.canAskAssistant" #focus-extra>
+        <AskAssistantButton @click="hostRef?.askAssistant?.()" />
+      </template>
       <template #directory>
         <ApprovalSourceHeader
           v-if="sourceApproval"

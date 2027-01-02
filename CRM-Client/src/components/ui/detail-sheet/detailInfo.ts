@@ -1,4 +1,7 @@
-export type DetailInfoTone = 'brand' | 'success' | 'warning' | 'danger' | 'info'
+import type { DetailTone } from './detailTone'
+
+/** 与状态徽标同一套语气，可以直接传状态的 tone；neutral 就是默认字色 */
+export type DetailInfoTone = DetailTone
 
 export interface DetailInfoItem {
   key: string
@@ -9,8 +12,6 @@ export interface DetailInfoItem {
   tone?: DetailInfoTone | undefined
   /** 次行语气 */
   subTone?: DetailInfoTone | undefined
-  /** 0–100，渲染在次行前的进度条 */
-  progress?: number | undefined
   /** 值悬停提示 */
   tooltip?: string | undefined
   cellTestId?: string | undefined

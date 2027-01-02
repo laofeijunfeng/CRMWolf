@@ -92,6 +92,11 @@ const props = defineProps({
     type: Object as PropType<HTMLElement | null>,
     default: null
   },
+  /** 状态徽标已经写在卡片标题旁（ApprovalProgressCard）时，正文不再重复 */
+  hideStatus: {
+    type: Boolean,
+    default: false
+  },
 })
 
 const emit = defineEmits<{
@@ -358,6 +363,8 @@ const handleResubmitAction = (): void => {
   handleResubmit()
 }
 
+defineExpose({ status })
+
 // ===== 生命周期 =====
 watch(
   [(): EntityType => props.entityType, (): ApprovalEntityId => props.entityId],
@@ -425,7 +432,7 @@ watch(
     <!-- 详情态：PENDING / APPROVED / REJECTED / CANCELLED -->
     <div v-else-if="detail" class="approval-process-generic__body">
       <!-- 状态徽标 -->
-      <div class="approval-process-generic__header">
+      <div v-if="!hideStatus" class="approval-process-generic__header">
         <ApprovalStatusBadge v-if="status" :status="status" size="small" />
       </div>
 
@@ -471,23 +478,25 @@ watch(
           >
             {{ isCancelled ? '重新提交审批' : '修改并重新提交' }}
           </Button>
+          <!-- 桌面主动作在最右：驳回、同意；手机底栏保持原来的先同意后驳回 -->
           <Button
             v-if="showApproveBtns"
-                        data-testid="approve-btn"
+            :variant="isMobile ? 'destructive' : 'outline-danger'"
+            class="approval-process-generic__reject"
+            data-testid="reject-btn"
+            :disabled="actionPending || isLocked"
+            @click="openRejectDialog"
+          >
+            驳回
+          </Button>
+          <Button
+            v-if="showApproveBtns"
+            data-testid="approve-btn"
             :disabled="actionPending || isLocked"
             :loading="actionPending"
             @click="handleApprove"
           >
             同意
-          </Button>
-          <Button
-            v-if="showApproveBtns"
-            variant="destructive"
-                        data-testid="reject-btn"
-            :disabled="actionPending || isLocked"
-            @click="openRejectDialog"
-          >
-            驳回
           </Button>
         </div>
       </Teleport>
@@ -625,6 +634,10 @@ watch(
       flex: 1 1 0;
       min-height: var(--touch-target);
     }
+  }
+
+  .approval-process-generic__reject {
+    order: 1;
   }
 
   .approval-process-generic__actions--teleported {

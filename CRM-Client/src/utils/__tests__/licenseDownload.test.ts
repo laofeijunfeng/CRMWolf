@@ -127,7 +127,7 @@ describe('downloadLicenseApplication', () => {
   it('refuses non-ISSUED applications without calling the export API', async () => {
     await expect(
       downloadLicenseApplication({ id: 43, status: 'DRAFT', customer_name: '星云制造科技有限公司' }),
-    ).rejects.toThrow('仅已签发状态的 License 申请可以下载')
+    ).rejects.toThrow('仅已签发状态的授权申请可以下载')
 
     expect(exportDocument).not.toHaveBeenCalled()
     expect(downloadBlob).not.toHaveBeenCalled()

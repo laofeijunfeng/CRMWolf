@@ -1516,7 +1516,7 @@ describe('CustomerFormDialog recovery and close guards', () => {
     await flushPromises()
     await wrapper.get('#customer-more-info-trigger').trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain('手填的授权记在这个产品名下，不创建 License 申请、不发起审批，也不修改正式 License 记录。')
+    expect(wrapper.text()).toContain('手填的授权记在这个产品名下，不创建授权申请、不发起审批，也不修改正式授权记录。')
     wrapper.unmount()
   })
 

@@ -134,8 +134,11 @@ describe('CustomerDetailSheet 替其他客户签约的业务旅程', () => {
           DetailSheetSurface: passthroughStub('DetailSheetSurface'),
           DetailSplitSheet: splitSheetStub,
           SheetHeader: passthroughStub('SheetHeader'),
-          DetailSheetHead: passthroughStub('DetailSheetHead'),
-          ScrollArea: passthroughStub('ScrollArea'),
+          DetailSheetHead: defineComponent({
+            name: 'DetailSheetHead',
+            setup: (_, { slots }) => (): VNode => h('div', [slots['default']?.(), slots['tabs']?.()]),
+          }),
+          DetailSheetCanvas: passthroughStub('DetailSheetCanvas'),
         },
       },
     })

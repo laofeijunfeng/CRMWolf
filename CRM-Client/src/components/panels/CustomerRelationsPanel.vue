@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /**
- * CustomerRelationsPanel.vue - 客户「关联客户」面板
+ * CustomerRelationsPanel.vue - 客户「关联客户」卡片
  *
- * 桌面：纸面抽屉骨架 DetailGroup（标题 · 计数 + 添加入口）+ DetailRowList + RelationRow。
+ * 桌面：一行一个关联客户——名称点开对方、关系与客户状态徽标，第二行授权情况与备注；编辑备注、解除常显在行尾。
  * 移动端（< 768px）：沿用原有子面板皮肤与「···」行菜单，保持不变。
  */
-import { ArrowUpRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { ArrowUpRight, Link2, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -16,7 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Card } from '@/components/ui/card'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { DetailGroup, DetailRowList, RelationRow } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailIconButton, DetailRecordRow, DetailRowList, type DetailGroupState } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import FieldHelpTip from '@/components/crmwolf/FieldHelpTip.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -29,7 +30,7 @@ import { licenseDisplayStatus, relatedCustomerLicenseMeta } from '@/utils/licens
 
 interface Props {
   relations: CustomerRelationResponse[]
-  loading?: boolean
+  state?: DetailGroupState
   showAdd?: boolean
   canEdit?: boolean
   canDelete?: boolean
@@ -37,7 +38,7 @@ interface Props {
 }
 
 withDefaults(defineProps<Props>(), {
-  loading: false,
+  state: 'ready',
   showAdd: true,
   canEdit: true,
   canDelete: true,
@@ -49,102 +50,72 @@ const emit = defineEmits<{
   'edit': [relation: CustomerRelationResponse]
   'delete': [relation: CustomerRelationResponse]
   'view-customer': [customerId: string]
+  'retry': []
 }>()
 
 const isMobile = useMobileViewport()
 
+/** 桌面行次行：授权情况 · 到期日 · 城市，再接备注 */
+const relationMeta = (item: CustomerRelationResponse): string => {
+  const remark = item.remark?.trim() ?? ''
+  const license = relatedCustomerLicenseMeta(item.related_customer)
+  return remark === '' ? license : `${license} · 备注：${remark}`
+}
 </script>
 
 <template>
-  <!-- 桌面：纸面抽屉骨架 -->
   <DetailGroup
     v-if="!isMobile"
     title="关联客户"
     :count="relations.length"
     count-test-id="customer-relations-count"
-    :action-label="showAdd ? '添加关联' : undefined"
+    :icon="Link2"
+    :state="state"
+    empty-text="还没有关联客户"
+    :action-label="showAdd ? '添加关联客户' : undefined"
+    :action-icon="Plus"
     @action="emit('add')"
+    @retry="emit('retry')"
   >
     <template #titleHelp>
       <FieldHelpTip label="关联客户说明">可记录集团子公司、兄弟公司、客户推荐、主体变更或其他关联</FieldHelpTip>
     </template>
 
-    <DetailRowList
-      :items="relations"
-      :loading="Boolean(loading)"
-      empty-text="还没有关联客户"
-      plain-rows
-    >
+    <DetailRowList :items="relations" empty-text="还没有关联客户" unit="个关联客户">
       <template #itemMain="{ item }">
-        <RelationRow>
-          <template #direction>
-            {{ CUSTOMER_RELATION_DIRECTION_META[item.direction].label }}
+        <DetailRecordRow :name="item.related_customer.account_name" :icon="Link2" :sub="relationMeta(item)">
+          <template v-if="canNavigate" #name>
+            <Button variant="link" class="h-auto min-w-0 whitespace-normal p-0 text-left font-semibold" @click="emit('view-customer', item.related_customer.id)">
+              {{ item.related_customer.account_name }}
+            </Button>
           </template>
-          <template #name>
-            <div class="flex min-w-0 flex-col gap-0.5">
-              <div class="flex min-w-0 items-center gap-space-2">
-                <button
-                  v-if="canNavigate"
-                  type="button"
-                  class="customer-relation-name-link"
-                  @click="emit('view-customer', item.related_customer.id)"
-                >
-                  <span class="truncate">{{ item.related_customer.account_name }}</span>
-                  <ArrowUpRight class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                </button>
-                <span v-else class="font-medium text-foreground truncate">
-                  {{ item.related_customer.account_name }}
-                </span>
-                <StatusBadge
-                  v-if="item.related_customer.derived_status"
-                  type="customerDerived"
-                  :status="item.related_customer.derived_status"
-                />
-              </div>
-              <span v-if="item.remark" class="truncate text-caption text-muted-foreground">
-                备注：{{ item.remark }}
-              </span>
-            </div>
-          </template>
-          <template #meta>
-            <span class="ml-auto inline-flex flex-none items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground">
-              <span
-                class="customer-relation-license-dot"
-                :class="`is-${licenseDisplayStatus(item.related_customer)}`"
-                aria-hidden="true"
-              />
-              {{ relatedCustomerLicenseMeta(item.related_customer) }}
-            </span>
+          <template #badges>
+            <Badge variant="status" data-tone="neutral">{{ CUSTOMER_RELATION_DIRECTION_META[item.direction].label }}</Badge>
+            <StatusBadge v-if="item.related_customer.derived_status" type="customerDerived" :status="item.related_customer.derived_status" />
           </template>
           <template v-if="canEdit || canDelete" #actions>
-            <Button
+            <DetailIconButton
               v-if="canEdit"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              :aria-label="`编辑与 ${item.related_customer.account_name} 的关联备注`"
+              :icon="Pencil"
+              :label="`编辑与 ${item.related_customer.account_name} 的关联备注`"
+              tip="编辑备注"
               @click="emit('edit', item)"
-            >
-              <Pencil class="w-3.5 h-3.5" aria-hidden="true" />
-            </Button>
-            <Button
+            />
+            <DetailIconButton
               v-if="canDelete"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              :aria-label="`解除与 ${item.related_customer.account_name} 的关联`"
+              :icon="Trash2"
+              :label="`解除与 ${item.related_customer.account_name} 的关联`"
+              tip="解除关联"
               @click="emit('delete', item)"
-            >
-              <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
-            </Button>
+            />
           </template>
-        </RelationRow>
+        </DetailRecordRow>
       </template>
     </DetailRowList>
   </DetailGroup>
 
   <!-- 移动端：沿用子面板皮肤（创建入口由详情抽屉顶栏「+」承担） -->
-  <Card v-else class="customer-relations-card" :aria-busy="Boolean(loading)">
+  <Card v-else class="customer-relations-card" :aria-busy="state === 'loading'">
     <div class="customer-relations-card__header">
       <div class="customer-relations-card__title-group">
         <h3 class="customer-relations-card__title">关联客户</h3>
@@ -166,7 +137,7 @@ const isMobile = useMobileViewport()
     </div>
 
     <div class="customer-relations-card__content">
-      <div v-if="loading" class="customer-relations-card__loading" aria-label="加载中">
+      <div v-if="state === 'loading'" class="customer-relations-card__loading" aria-label="加载中">
         <div v-for="i in 2" :key="i" class="customer-relations-card__skeleton" />
       </div>
 

@@ -47,7 +47,7 @@ const initial = computed<string>(() => (props.license.product_name ?? '').trim()
 const countdown = computed<string>(() => licenseCountdownText(props.license, 'card', props.today))
 const expiryNote = computed<string>(() => (licensed.value ? licenseExpiryNote(props.license) : ''))
 const meta = computed<string>(() => {
-  if (!licensed.value) return '从商机签约后申请 License，签发后显示在这里'
+  if (!licensed.value) return '从商机签约后申请授权，签发后显示在这里'
   if (unspecified.value) return '手工登记的授权，没有填产品'
   return licenseMetaText(props.license)
 })

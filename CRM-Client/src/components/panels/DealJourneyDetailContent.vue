@@ -1,40 +1,43 @@
 <script setup lang="ts">
 /**
- * DealJourneyDetailContent.vue - 业务旅程履约工作台（纸面抽屉）
+ * DealJourneyDetailContent.vue - 业务旅程详情（全站唯一把一笔交易的单据放在一起的地方）
  *
  * 唯一内容契约：仅 DealJourneyDetailHost 可渲染并编排本组件；Sheet 与客户详情都复用该 Host。
- * 桌面骨架（v2 单栏）：DetailSheetHead + DetailHero（旅程名 / 阶段徽标 / 客户 / 预计金额）→ 摘要四格
- * （阶段 / 赢率 / 合同 / 回款）→ 阶段进度 → 入口行（商机 / 合同 / 回款计划 / 发票 / 授权）→ 基本信息 → 审批进度。
- * 流转与编辑在底栏：推进阶段（黑）/ 赢单 / 输单 / 编辑；复制常驻在商机入口行。
+ * 桌面：白色顶栏（旅程名 / 阶段徽标 / 客户 / 预计金额 + 摘要四格）→ 灰画布上单列白卡：
+ * 采购阶段 → 商机 → 合同 → 回款计划 → 回款记录 → 发票 → 授权 → 档案 → 客户长期笔记 → 审批进度。
+ * 高频动作在各自行尾（复制商机、编辑 / 删除合同、登记回款、预览凭证、下载发票、下载授权），点行在右栏打开那张单据；
+ * 流转与编辑在底栏：推进阶段（黑）/ 赢单 / 输单 / 编辑。
  * 移动端（< 768px）沿用移动 hero、属性卡与卡片皮肤，商机行内「···」菜单与底栏「复制」不变。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, Copy, KeyRound, Layers, ListChecks, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trash2, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
+import { AlertCircle, Box, FileText, FolderOpen, ReceiptText, Building2, Calendar, CalendarCheck, CalendarClock, CircleCheck, Copy, KeyRound, Layers, Pencil, RefreshCw, ShieldCheck, ShoppingBag, Target, Trophy, User, Users, Wallet, XCircle } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { handleApiError, handleOutcomeUnknown, isOutcomeUnknown } from '@/utils/errorHandler'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
+import { isPaymentPlanDeletable, isPaymentPlanEditable } from '@/utils/paymentPlanActions'
 import { confirmDelete } from '@/utils/confirmDialog'
 import { formatOpportunityProductSummary } from '@/utils/opportunityProduct'
-import { getStatusPresentation, type StatusPresentation, type StatusTone } from '@/utils/statusPresentation'
+import { getStatusPresentation, type StatusTone } from '@/utils/statusPresentation'
 import { AmountText, PersonAvatar } from '@/components/crmwolf'
 import { Progress } from '@/components/ui/progress'
 import {
   DetailFieldTable,
   DetailGroup,
   DetailHero,
+  DetailIconButton,
   DetailInfoStrip,
+  DetailRecordMeta,
+  DetailRecordRow,
   DetailRowList,
   DetailSheetAddMenu,
-  DetailRecordMeta,
+  DetailSheetCanvas,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
-  EntryRow,
-  EntryRecordRow,
   MobileDetailBar,
+  type DetailGroupState,
   type DetailInfoItem,
-  type DetailInfoTone,
   type DetailSheetAddMenuItem,
   type SpecTableItem,
 } from '@/components/ui/detail-sheet'
@@ -50,8 +53,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Skeleton } from '@/components/ui/skeleton'
 import OpportunityStageStepper from '@/components/OpportunityStageStepper.vue'
 import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vue'
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
@@ -62,8 +63,10 @@ import EntityCampaignBacklinkBar from '@/components/campaigns/EntityCampaignBack
 import InvoiceApplicationFormDialog from '@/components/dialogs/InvoiceApplicationFormDialog.vue'
 import LicenseApplicationFormDialog from '@/components/dialogs/LicenseApplicationFormDialog.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalProgressCard from '@/components/ApprovalProgressCard.vue'
 import ContractsPanel from '@/components/panels/ContractsPanel.vue'
 import PaymentsPanel from '@/components/panels/PaymentsPanel.vue'
+import JourneyPaymentRecordsPanel from '@/components/panels/JourneyPaymentRecordsPanel.vue'
 import InvoicesPanel from '@/components/panels/InvoicesPanel.vue'
 import LicensePanel from '@/components/panels/LicensePanel.vue'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
@@ -99,6 +102,7 @@ import {
 import paymentApi, {
   type PaymentPlanResponse,
   type PaymentRecordCreate,
+  type PaymentRecordInfo,
   type PaymentRecordResponse,
 } from '@/api/payment'
 import invoiceApi, { type InvoiceApplicationResponse } from '@/api/invoice'
@@ -114,8 +118,8 @@ interface CustomerContext {
   customerName?: string | undefined
 }
 
-/** 入口行能原地展开的四类记录 */
-type JourneyRecordKind = 'contract' | 'payment-plan' | 'invoice' | 'license'
+/** 点行能在右栏打开的六类单据 */
+type JourneyRecordKind = 'opportunity' | 'contract' | 'payment-plan' | 'payment-record' | 'invoice' | 'license'
 
 interface JourneyActiveRecord {
   kind: JourneyRecordKind
@@ -136,7 +140,7 @@ interface Props {
    * 不传 = 宿主不知道，组件在请求合同之前自己拉成员列表。
    */
   customerMemberLevel?: CustomerMemberAccessLevel | null | undefined
-  /** 右栏正打开的那条记录（宿主从路径推出来）：它的入口行与记录行高亮，展开块保持展开 */
+  /** 右栏正打开的那条记录（宿主从路径推出来）：它那一行高亮，被折叠住时列表自动展开 */
   activeRecord?: JourneyActiveRecord | null
   /** 作为并排左栏的目录时不带底栏（整屏只留右栏那一条） */
   hideFooter?: boolean
@@ -166,9 +170,12 @@ const emit = defineEmits<{
   'delete-contract': [contract: ContractListResponse]
   'view-contract': [contract: ContractListResponse]
   'view-payment-plan': [planId: number, plan: PaymentPlanResponse]
+  'view-payment-record': [record: PaymentRecordInfo, plan: PaymentPlanResponse]
   'view-invoice': [application: InvoiceApplicationResponse]
   'view-license': [application: LicenseApplicationResponse]
   'view-opportunity': [opportunity: Opportunity]
+  /** 在行尾删掉了一条：它若正开在右栏，宿主要退回旅程 */
+  'record-deleted': [kind: JourneyRecordKind, id: number]
   'open-note': [note: CollaborationNoteResponse | null]
   'open-note-history': [note: CollaborationNoteResponse | null]
   'create-contract': [{
@@ -485,10 +492,7 @@ const isPaymentPlanAmountComplete = computed(() =>
 )
 
 // ==================== 纸面抽屉（桌面）====================
-// 信息条只接受 brand / success / warning / danger / info，neutral 走默认色
-const toInfoTone = (tone: StatusTone): DetailInfoTone | undefined => (tone === 'neutral' ? undefined : tone)
-
-// 抬头事实行只写客户；产品、负责人在「基本信息」
+// 抬头事实行只写客户；产品、负责人在「档案」
 const journeyFacts = computed<string[]>(() => [displayCustomerName.value])
 
 /** 已回款金额取旅程接口按登记口径给的汇总（已确认入账），不再把各计划的已审批金额相加。 */
@@ -499,10 +503,16 @@ const pendingStageSub = computed(() => {
   return phase === undefined ? undefined : getStatusPresentation('approvalPhase', phase).label
 })
 
-// 合同格与合同入口行共用的状态文案
 const contractStatusLabel = computed<string | null>(() => {
   const contract = relatedContract.value
   return contract === null ? null : getStatusPresentation('contract', mapContractStatus(contract.status)).label
+})
+
+/** 商机当前阶段名：和商机抽屉同一口径，先看阶段快照，快照里没有再看商机上的阶段名 */
+const opportunityStageName = computed<string>(() => {
+  const data = opportunity.value
+  const names = [data?.current_stage_snapshot?.stage_name, data?.stage_name].map(name => name?.trim() ?? '')
+  return names.find(name => name !== '') ?? ''
 })
 
 // 摘要四格：阶段 / 赢率 / 合同 / 回款。赢率格与 stageProgressText 的切换逻辑一致：驳回旅程强制 0%，只有审批通过后才展示赢率
@@ -513,26 +523,24 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
   const items: DetailInfoItem[] = []
   if (journey !== null) {
     items.push(rejected
-      ? { key: 'stage', label: '阶段', value: journey.current_board_stage_label, tone: toInfoTone(rejectedStageTone), sub: '暂停销售推进' }
+      ? { key: 'stage', label: '阶段', value: journey.current_board_stage_label, tone: rejectedStageTone, sub: '暂停销售推进' }
       : {
           key: 'stage',
           label: '阶段',
           value: journey.current_board_stage_label,
           sub: `进度 ${journey.cumulative_progress_percent}%`,
-          progress: journey.cumulative_progress_percent,
         })
   }
   if (rejected) {
-    items.push({ key: 'win_rate', label: '赢率', value: '0%', tone: toInfoTone(rejectedStageTone) })
+    items.push({ key: 'win_rate', label: '赢率', value: '0%', tone: rejectedStageTone })
   } else if (data !== null && isApprovalApproved.value) {
-    const stageName = data.stage_name?.trim()
     items.push({
       key: 'win_rate',
       label: '赢率',
       value: stageProgressText.value,
       // v2 调色板没有 info：未完成时中性，完成才是好色
       tone: isStageComplete.value ? 'success' : undefined,
-      sub: stageName !== undefined && stageName !== '' ? stageName : undefined,
+      sub: opportunityStageName.value !== '' ? opportunityStageName.value : undefined,
     })
   } else {
     items.push({ key: 'win_rate', label: '赢率', value: '-', sub: pendingStageSub.value })
@@ -545,7 +553,7 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
   items.push(journeyContractAmountText.value === null
     ? { key: 'contract', label: '合同', value: '-', sub: contractSub, subClass: 'truncate' }
     : { key: 'contract', label: '合同', value: journeyContractAmountText.value, sub: contractSub, subClass: 'truncate' })
-  // 回款：已回款金额 + 回款进度条（CRM-301），次行待回款金额与百分比
+  // 回款：已回款金额，次行待回款金额与百分比（CRM-301）
   const paymentProgress = journeyMetrics.value.paymentProgress
   const paymentSub = [
     journeyRemainingAmountText.value === null ? null : `待回款 ${journeyRemainingAmountText.value}`,
@@ -557,201 +565,57 @@ const journeyInfoItems = computed<DetailInfoItem[]>(() => {
     value: isRelatedContractApproved.value && canViewPayments.value && paymentPlans.value.length > 0
       ? formatCurrency(paymentSummary.value?.paid_amount ?? 0)
       : '-',
-    progress: paymentProgress === null ? undefined : paymentProgress,
     sub: paymentSub === '' ? undefined : paymentSub,
   })
   return items
 })
 
+// 产品模块、实际成交日期在商机详情里看，这里不重复
 const journeySpecItems = computed<SpecTableItem[]>(() => {
   const data = opportunity.value
-  if (data === null) {
-    const purchaseType = displayPurchaseType.value
-    return [
-      { key: 'customer', label: '客户名称', value: displayCustomerName.value },
-      {
-        key: 'purchase_type',
-        label: '采购类型',
-        value: purchaseType === null || purchaseType === undefined ? '-' : getStatusPresentation('procurementType', purchaseType).label,
-      },
-      { key: 'amount', label: '预计金额', value: formatCurrency(displayJourneyAmount.value) },
-      { key: 'started_at', label: '开始时间', value: formatDate(journeyDetail.value?.started_at) },
-    ]
-  }
-  const modules = data.product_modules ?? []
+  if (data === null) return []
   return [
     { key: 'customer', label: '客户名称', value: displayCustomerName.value },
     { key: 'product', label: '产品', value: formatOpportunityProductSummary(data) },
-    { key: 'modules', label: '产品模块', value: modules.length > 0 ? modules.map(module => module.name).join('、') : '-' },
-    { key: 'approval_phase', label: '审批状态' },
     { key: 'owner', label: '负责人' },
     { key: 'user_count', label: '采购用户数', value: `${data.user_count || '-'} 人` },
-    { key: 'unit_price', label: '标准单价' },
+    { key: 'unit_price', label: '标准单价', value: formatCurrency(data.unit_price) },
     { key: 'procurement', label: '采购方式' },
-    { key: 'expected_closing_date', label: '预计成交日期', value: formatDate(data.expected_closing_date) },
     { key: 'license_type', label: '授权模式', value: getLicenseTypeText(data.license_type) },
     { key: 'subscription_years', label: '订阅年限', value: (data.subscription_years ?? 0) > 0 ? `${data.subscription_years} 年` : '-' },
-    { key: 'actual_closing_date', label: '实际成交日期', value: formatDate(data.actual_closing_date) },
+    { key: 'expected_closing_date', label: '预计成交日期', value: formatDate(data.expected_closing_date) },
+    { key: 'approval_phase', label: '审批状态' },
     ...(data.status === 2 ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(data.loss_reason), wide: true }] : []),
   ]
 })
 
-// ==================== 入口行（桌面单栏）====================
-// 合同 / 回款计划 / 发票 / 授权（v3 方案 A，图 86–92）：≥ 2 份点行原地向下展开记录行（不是下拉浮层），
-// 展开块里点一份换右栏；只有 1 份点行直接换右栏；还没有则整行可点 = 添加。
-// 同一时间只展开一个入口行（档案同一组）；展开状态放在这里，随宿主 v-show 保留，‹ 回旅程时还在。
-type JourneyEntryKind = JourneyRecordKind | 'archive'
+// ==================== 单据卡片（桌面单列）====================
+/** 右栏正打开的那条记录的 id；路径里的 id 是字符串，这四类单据的 id 是数字 */
+const activeRecordId = (kind: Exclude<JourneyRecordKind, 'opportunity'>): number | null =>
+  props.activeRecord?.kind === kind ? Number(props.activeRecord.id) : null
+const activeOpportunityId = computed<string | null>(() =>
+  props.activeRecord?.kind === 'opportunity' ? String(props.activeRecord.id) : null)
 
-const expandedEntry = ref<JourneyEntryKind | null>(null)
-const toggleEntry = (kind: JourneyEntryKind): void => {
-  expandedEntry.value = expandedEntry.value === kind ? null : kind
-}
-const isEntryExpanded = (kind: JourneyEntryKind): boolean => expandedEntry.value === kind
-const isRecordActive = (kind: JourneyRecordKind, id: number | string): boolean =>
-  props.activeRecord?.kind === kind && String(props.activeRecord.id) === String(id)
-/** 入口行自己就是那条开着的记录时才高亮（只有 1 份、点行直接换右栏）；带记录块的入口行不铺选中底色——展开 ≠ 选中，选中的只有记录行 */
-const isEntryActive = (kind: JourneyRecordKind): boolean => props.activeRecord?.kind === kind
-
-// 右栏打开了某条记录 → 它所在的入口行保持展开（‹ 回旅程时展开块还在、那行高亮）
-watch(() => props.activeRecord, (active) => {
-  if (active !== null && active !== undefined) expandedEntry.value = active.kind
-}, { immediate: true })
-
-// 换到别的旅程：全部收起（首次挂载不算）
-watch(() => [props.customerId, props.journeyId] as const, () => {
-  expandedEntry.value = null
+/** 商机行的徽标：审批通过前写审批状态，通过后写赢率，驳回固定 0%（与摘要的赢率格同口径） */
+const opportunityWinRate = computed<{ text: string; tone: StatusTone | 'brand' } | null>(() => {
+  if (isJourneyApprovalRejected.value) return { text: '赢率 0%', tone: rejectedStageTone }
+  if (!isApprovalApproved.value) return null
+  return { text: `赢率 ${stageProgressText.value}`, tone: isStageComplete.value ? 'success' : 'brand' }
 })
+const opportunityMeta = (data: Opportunity): string => [
+  opportunityStageName.value,
+  formatOpportunityProductSummary(data),
+  `预计成交 ${formatDate(data.expected_closing_date)}`,
+].filter(part => part !== '' && part !== '-').join(' · ')
 
-// 展开块里的记录随旅程一起加载；刷新超过 300ms 才出两行骨架
-const recordsLoading = computed<boolean>(() => contractLoading.value || relationLoading.value)
-const recordsSkeletonVisible = ref(false)
-let recordsSkeletonTimer: ReturnType<typeof setTimeout> | undefined
-watch(recordsLoading, (isLoading) => {
-  clearTimeout(recordsSkeletonTimer)
-  recordsSkeletonVisible.value = false
-  if (isLoading) {
-    recordsSkeletonTimer = setTimeout(() => { recordsSkeletonVisible.value = true }, 300)
-  }
+const paymentPlanSummary = computed<string | undefined>(() => (paymentPlans.value.length === 0
+  ? undefined
+  : `已回 ${formatCurrency(paidPaymentAmount.value)} · 待回 ${journeyRemainingAmountText.value ?? '-'}`))
+
+const licenseState = computed<DetailGroupState>(() => {
+  if (licenseApplicationsLoadError.value) return 'error'
+  return (loading.value || relationLoading.value) && licenseApplications.value.length === 0 ? 'loading' : 'ready'
 })
-
-// 档案 = 入口行 + 原地展开的字段网格（图 72，默认收起）
-const toggleArchive = (): void => toggleEntry('archive')
-const isArchiveExpanded = computed<boolean>(() => isEntryExpanded('archive'))
-
-const opportunityEntrySummary = computed<string>(() => {
-  const data = opportunity.value
-  if (data === null) return NO_PRIMARY_OPPORTUNITY_COPY
-  // 图 72：「商机名 · 赢率 80%」；与信息条赢率格同口径（驳回强制 0%，审批通过前显示阶段）
-  if (isJourneyApprovalRejected.value) return `${data.opportunity_name} · 赢率 0%`
-  if (!isApprovalApproved.value) {
-    const stageName = data.stage_name?.trim()
-    return stageName !== undefined && stageName !== '' ? `${data.opportunity_name} · ${stageName}` : data.opportunity_name
-  }
-  return `${data.opportunity_name} · 赢率 ${stageProgressText.value}`
-})
-
-const contractEntrySummary = computed<string>(() => {
-  const contract = relatedContract.value
-  if (contract === null) return '还没有合同'
-  return `${firstNonEmpty(contract.contract_name)} · ${formatCurrency(contract.total_amount)} · ${contractStatusLabel.value ?? '-'}`
-})
-
-const paymentPlanEntrySummary = computed<string>(() => {
-  const plans = paymentPlans.value
-  if (plans.length === 0) return '还没有回款计划'
-  return `${plans.length} 期 · 已回 ${formatCurrency(paidPaymentAmount.value)} · 待回 ${journeyRemainingAmountText.value ?? '-'}`
-})
-
-/** 摘要「已开票 1 · 待审批 1」：按状态分组计数，顺序取首次出现 */
-function summarizeByStatus<T>(items: T[], emptyText: string, labelOf: (item: T) => string): string {
-  if (items.length === 0) return emptyText
-  const counts = new Map<string, number>()
-  for (const item of items) {
-    const label = labelOf(item)
-    counts.set(label, (counts.get(label) ?? 0) + 1)
-  }
-  return [...counts].map(([label, count]) => `${label} ${count}`).join(' · ')
-}
-
-const invoiceEntrySummary = computed<string>(() => summarizeByStatus(
-  invoiceApplications.value,
-  '还没有发票申请',
-  application => getStatusPresentation('invoiceApplication', application.status).label,
-))
-
-const licenseEntrySummary = computed<string>(() => (licenseApplicationsLoadError.value
-  ? '加载失败'
-  : summarizeByStatus(
-      licenseApplications.value,
-      '还没有授权',
-      application => getStatusPresentation('licenseApplication', application.status).label,
-    )))
-
-// 入口行可点：有记录（带箭头）或可添加（整行 = 添加，没有箭头）；无权限也不可添加时不可点、没有「＋」
-const contractRecords = computed<boolean>(() => relatedContracts.value.length > 0)
-const paymentPlanRecords = computed<boolean>(() => paymentPlans.value.length > 0)
-const invoiceRecords = computed<boolean>(() => invoiceApplications.value.length > 0)
-const licenseRecords = computed<boolean>(() => licenseApplications.value.length > 0)
-// ≥ 2 份：点行原地展开；授权加载失败时也能展开（块里一行「加载失败」+「重试」）
-const contractExpandable = computed<boolean>(() => relatedContracts.value.length > 1)
-const planExpandable = computed<boolean>(() => paymentPlans.value.length > 1)
-const invoiceExpandable = computed<boolean>(() => invoiceApplications.value.length > 1)
-const licenseExpandable = computed<boolean>(() => licenseApplications.value.length > 1 || licenseApplicationsLoadError.value)
-const countLabel = (count: number): string => `${count} 份`
-
-// 记录行（40px）：名称在左；右边灰字「编号 · 金额」+ 状态文字（按语义色，不用徽标）
-const contractRecordMeta = (contract: ContractListResponse): string =>
-  [firstNonEmpty(contract.contract_number), formatCurrency(contract.total_amount)].join(' · ')
-const contractRecordStatus = (contract: ContractListResponse): StatusPresentation =>
-  getStatusPresentation('contract', mapContractStatus(contract.status))
-const planRecordMeta = (plan: PaymentPlanResponse): string =>
-  [formatDate(plan.due_date), formatCurrency(plan.planned_amount)].join(' · ')
-const planRecordStatus = (plan: PaymentPlanResponse): StatusPresentation =>
-  getStatusPresentation('paymentPlan', plan.status.toLowerCase())
-const invoiceRecordName = (application: InvoiceApplicationResponse): string =>
-  firstNonEmpty(application.invoice_number, application.application_number)
-const invoiceRecordMeta = (application: InvoiceApplicationResponse): string =>
-  [formatCurrency(application.invoice_amount), application.customer_name ?? application.invoice_title_text].join(' · ')
-const invoiceRecordStatus = (application: InvoiceApplicationResponse): StatusPresentation =>
-  getStatusPresentation('invoiceApplication', application.status)
-const licenseRecordName = (application: LicenseApplicationResponse): string =>
-  firstNonEmpty(application.application_number)
-const licenseRecordMeta = (application: LicenseApplicationResponse): string =>
-  [firstNonEmpty(application.product_name, application.deployment_name, '未关联'), application.is_permanent ? '永久' : formatDate(application.expiry_date)].join(' · ')
-const licenseRecordStatus = (application: LicenseApplicationResponse): StatusPresentation =>
-  getStatusPresentation('licenseApplication', application.status)
-
-// 展开块里点一条 → 右栏换成这份
-const viewContract = (contract: ContractListResponse): void => emit('view-contract', contract)
-const viewPaymentPlan = (plan: PaymentPlanResponse): void => emit('view-payment-plan', plan.id, plan)
-const viewInvoice = (application: InvoiceApplicationResponse): void => emit('view-invoice', application)
-const viewLicense = (application: LicenseApplicationResponse): void => emit('view-license', application)
-
-// 入口行点击：只有一份直接打开；还没有 = 添加
-const handleContractEntryClick = (): void => {
-  const contract = relatedContracts.value[0]
-  if (contract !== undefined) viewContract(contract)
-  else handleCreateContract()
-}
-const handlePaymentPlanEntryClick = (): void => {
-  const plan = paymentPlans.value[0]
-  if (plan !== undefined) viewPaymentPlan(plan)
-  else handleCreatePaymentPlan()
-}
-const handleInvoiceEntryClick = (): void => {
-  const application = invoiceApplications.value[0]
-  if (application !== undefined) viewInvoice(application)
-  else handleCreateInvoiceApplication()
-}
-const handleLicenseEntryClick = (): void => {
-  const application = licenseApplications.value[0]
-  if (application !== undefined) viewLicense(application)
-  else handleApplyLicense()
-}
-const handleOpportunityEntryClick = (): void => {
-  if (opportunity.value !== null) emit('view-opportunity', opportunity.value)
-}
-
 
 const canCreatePaymentPlan = computed(() =>
   isRelatedContractApproved.value
@@ -766,7 +630,7 @@ const mobileAddItems = computed<DetailSheetAddMenuItem[]>(() => {
     { id: 'contract', label: '合同', icon: FileText, tone: 'info', visible: stageReady && canViewContracts.value && canCreateRelatedContract.value },
     { id: 'payment-plan', label: '回款计划', icon: Wallet, tone: 'success', visible: contractApproved && canViewPayments.value && canCreatePaymentPlan.value },
     { id: 'invoice', label: '发票申请', icon: ReceiptText, tone: 'warning', visible: contractApproved && canViewInvoices.value && canCreateInvoice.value },
-    { id: 'license', label: '许可证申请', icon: KeyRound, tone: 'neutral', visible: canCreateLicenseApplication.value && hasPrimaryOpportunity.value },
+    { id: 'license', label: '授权申请', icon: KeyRound, tone: 'neutral', visible: canCreateLicenseApplication.value && hasPrimaryOpportunity.value },
   ]
 })
 
@@ -876,6 +740,7 @@ async function fetchJourneyDetail(): Promise<boolean> {
     }
     opportunity.value = data
     syncStageStateFromOpportunity(data)
+    await ensurePermissionsLoaded()
     await resolveCustomerPermissionContext(data.customer_id)
     await fetchRelatedContract(data.id)
     await fetchRelatedBusinessData(data)
@@ -888,6 +753,15 @@ async function fetchJourneyDetail(): Promise<boolean> {
   } finally {
     loading.value = false
   }
+}
+
+/**
+ * 从链接直接打开（或刷新页面）时，旅程详情可能比权限先回来：等权限到位再决定取哪些单据，
+ * 否则会把「还没取到权限」显示成「还没有合同」，并连带隐藏回款和发票。取不到权限时照旧按没有权限处理。
+ */
+async function ensurePermissionsLoaded(): Promise<void> {
+  if (permissionStore.loadState === 'ready') return
+  await permissionStore.fetchPermissions().catch(() => undefined)
 }
 
 async function fetchRelatedContract(opportunityId: string): Promise<void> {
@@ -926,12 +800,7 @@ async function resolveCustomerPermissionContext(customerId: string): Promise<voi
 
 async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<void> {
   relationLoading.value = true
-  paymentPlans.value = []
-  invoiceApplications.value = []
-  licenseApplications.value = []
-  licenseApplicationsLoadError.value = false
-  deployments.value = []
-
+  // 刷新期间保留旧数据，免得几张白卡先收成一行再撑开；换旅程时由下面的 watch 清空
   const contract = relatedContract.value
   try {
     const hasApprovedContract = contract !== null && approvedContractStatuses.includes(contract.status)
@@ -968,7 +837,7 @@ async function fetchRelatedBusinessData(opportunityData: Opportunity): Promise<v
     } else {
       licenseApplicationsLoadError.value = true
       licenseApplications.value = []
-      handleApiError(licensesData.error, '获取许可证申请')
+      handleApiError(licensesData.error, '获取授权申请')
     }
     deployments.value = deploymentsData
   } finally {
@@ -1141,13 +1010,11 @@ function canRecordPaymentPlan(plan: PaymentPlanResponse): boolean {
 }
 
 function canEditPaymentPlan(plan: PaymentPlanResponse): boolean {
-  return canEditPaymentPlanPermission.value && plan.status !== 'COMPLETED'
+  return canEditPaymentPlanPermission.value && isPaymentPlanEditable(plan)
 }
 
 function canDeletePaymentPlan(plan: PaymentPlanResponse): boolean {
-  return canDeletePaymentPlanPermission.value
-    && plan.status !== 'COMPLETED'
-    && plan.payment_records.length === 0
+  return canDeletePaymentPlanPermission.value && isPaymentPlanDeletable(plan)
 }
 
 function handleCreatePaymentPlan(): void {
@@ -1177,6 +1044,7 @@ async function handleRequestDeletePaymentPlan(plan: PaymentPlanResponse): Promis
   paymentPlanDeleting.value = true
   try {
     await paymentApi.deletePaymentPlan(plan.id)
+    emit('record-deleted', 'payment-plan', plan.id)
     const refreshed = await fetchJourneyDetail()
     toast.success('回款计划删除成功', refreshed ? undefined : {
       description: '回款计划已删除，但旅程详情刷新失败，请稍后重试。',
@@ -1355,7 +1223,7 @@ function handleAddDeployment(): void {
 
 function handleApplyLicense(): void {
   if (!canCreateLicenseApplication.value) {
-    toast.error('你没有在该客户下申请 License 的权限')
+    toast.error('你没有在该客户下申请授权的权限')
     return
   }
   licenseApplicationDialogOpen.value = true
@@ -1363,30 +1231,31 @@ function handleApplyLicense(): void {
 
 async function handleDeleteLicenseApplication(applicationId: number): Promise<void> {
   if (!canDeleteLicenseApplication.value) {
-    toast.error('你没有删除该许可证申请的权限')
+    toast.error('你没有删除该授权申请的权限')
     return
   }
 
   const application = licenseApplications.value.find(item => item.id === applicationId)
   if (application === undefined || application.status !== 'DRAFT') {
-    toast.warning('仅草稿状态的许可证申请可以删除')
+    toast.warning('仅草稿状态的授权申请可以删除')
     return
   }
   if (deletingLicenseApplicationId.value !== null) return
 
-  const confirmed = await confirmDelete(`许可证申请"${application.application_number}"`)
+  const confirmed = await confirmDelete(`授权申请"${application.application_number}"`)
   if (!confirmed) return
 
   deletingLicenseApplicationId.value = applicationId
   try {
     await licenseApplicationApi.deleteApplication(applicationId)
+    emit('record-deleted', 'license', applicationId)
     const refreshed = await fetchJourneyDetail()
-    toast.success('许可证申请已删除', refreshed ? undefined : {
-      description: '许可证申请已删除，但旅程详情刷新失败，请稍后重试。',
+    toast.success('授权申请已删除', refreshed ? undefined : {
+      description: '授权申请已删除，但旅程详情刷新失败，请稍后重试。',
     })
     emit('refresh')
   } catch (error) {
-    handleApiError(error, '删除许可证申请')
+    handleApiError(error, '删除授权申请')
   } finally {
     deletingLicenseApplicationId.value = null
   }
@@ -1407,7 +1276,7 @@ async function handleLicenseApplicationSuccess(): Promise<void> {
   licenseApplicationDialogOpen.value = false
   const refreshed = await fetchJourneyDetail()
   if (!refreshed) {
-    toast.warning('许可证申请已保存，但旅程详情刷新失败，请稍后重试。')
+    toast.warning('授权申请已保存，但旅程详情刷新失败，请稍后重试。')
   }
   emit('refresh')
 }
@@ -1500,6 +1369,7 @@ watch(() => [props.customerId, props.journeyId] as const, () => {
   paymentPlans.value = []
   invoiceApplications.value = []
   licenseApplications.value = []
+  licenseApplicationsLoadError.value = false
   deployments.value = []
   stageWinProbability.value = 0
   isStageComplete.value = false
@@ -1629,7 +1499,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
         <DetailSheetAddMenu v-if="journeyDetail || opportunity" :items="mobileAddItems" @select="handleMobileAddSelect" />
       </template>
     </MobileDetailBar>
-    <!-- 桌面顶栏：抽屉本体即唯一白卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+    <!-- 桌面顶栏：名称、金额与摘要四格（< 768px 由移动顶栏与移动摘要卡承担） -->
     <DetailSheetHead data-testid="deal-journey-header">
       <Breadcrumb v-if="embedded && showBreadcrumb">
         <BreadcrumbList>
@@ -1655,7 +1525,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 
       <DetailHero
         :title="displayJourneyName"
-        :initial="journeyDetail ? displayJourneyName.charAt(0) || '旅' : undefined"
+        :initial="journeyDetail ? '旅' : undefined"
         :facts="journeyFacts"
       >
         <template #badge>
@@ -1666,11 +1536,12 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(displayJourneyAmount)" />
         </template>
       </DetailHero>
+      <DetailInfoStrip v-if="!isMobile && journeyDetail && !loadError" :items="journeyInfoItems" />
     </DetailSheetHead>
-    <ScrollArea class="flex-1">
-      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+    <DetailSheetCanvas>
+      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap -->
       <RefreshProgressBar :active="loading && Boolean(journeyDetail)" label="正在刷新业务旅程详情…" />
-      <div class="deal-journey-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
+      <div class="deal-journey-detail-content__body sheet-canvas__body relative flex h-full flex-col">
         <DetailSheetSkeleton v-if="loading && !journeyDetail" :cards="3" />
 
         <!-- 错误态：普通卡片容器承载，不走分组骨架 -->
@@ -1764,7 +1635,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </div>
           </section>
 
-          <!-- 移动端属性卡（桌面由信息条与「基本信息」分组承担） -->
+          <!-- 移动端属性卡（桌面由摘要四格与「档案」承担） -->
           <MobileAttributeCard
             v-if="isMobile && hasPrimaryOpportunity && opportunity"
             title="基本信息"
@@ -1791,25 +1662,19 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
             </template>
           </MobileAttributeCard>
 
-          <!-- 桌面信息条（< 768px 由移动 hero 的 KPI 承担） -->
-          <DetailInfoStrip v-if="!isMobile" :items="journeyInfoItems" />
-
-
-          <!-- 桌面单栏（v2）：阶段进度 → 入口行（商机 / 合同 / 回款计划 / 发票 / 授权 / 档案）→ 审批进度 -->
-          <div v-if="!isMobile" class="flex min-w-0 flex-col">
-            <!-- 阶段进度（图 72）：信息条下面直接是一根细轨，没有分组标题；驳回时只留 0% 与暂停说明 -->
-            <div
+          <!-- 桌面单列白卡；换旅程整组重建，上一条旅程展开过的列表不带过来 -->
+          <div v-if="!isMobile" :key="journeyId" class="contents">
+            <!-- 采购阶段：色块自己说明是什么，不画标题；驳回时只留 0% 与暂停说明 -->
+            <DetailGroup
               v-if="opportunity && (isApprovalApproved || isJourneyApprovalRejected)"
-              class="deal-journey-stages"
+              title="采购阶段"
+              :show-head="false"
               data-testid="deal-journey-stages"
             >
-              <p v-if="isJourneyApprovalRejected" class="deal-journey-note m-0 text-body text-muted-foreground">
-                <Badge variant="status" class="status-badge tabular-nums mr-space-2" :data-tone="rejectedStageTone">
-                  0%
-                </Badge>
+              <p v-if="isJourneyApprovalRejected" class="deal-journey-note m-0 flex flex-wrap items-center gap-space-2 text-body text-muted-foreground">
+                <Badge variant="status" class="tabular-nums" :data-tone="rejectedStageTone">0%</Badge>
                 暂停销售推进，修改并重新提交审批通过后继续。
               </p>
-
               <OpportunityStageStepper
                 v-if="isApprovalApproved"
                 ref="stageStepperRef"
@@ -1819,272 +1684,149 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
                 @advanced="handleStageAdvanced"
                 @stage-status-change="handleStageStatusChange"
               />
-            </div>
+            </DetailGroup>
 
-            <!-- 入口行（v2 图 72）：商机 / 合同 / 回款计划 / 发票 / 授权 / 档案；添加在各自行尾「＋」；
-                 商机点行进商机详情；合同 / 回款计划 / 发票 / 授权：一份点了直接换右栏单据，
-                 多于一份在行下原地展开记录行（v3 方案 A，图 86–92） -->
-            <section class="deal-journey-entry">
-              <EntryRow :icon="Target" label="商机" tone="success" :summary="opportunityEntrySummary" :interactive="opportunity !== null" @click="handleOpportunityEntryClick">
-                <template v-if="canCopyOpportunity" #actions>
-                  <Tooltip>
-                    <TooltipTrigger as-child>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        class="h-7 w-7"
-                        data-testid="copy-deal-journey-opportunity-entry"
-                        :aria-label="`复制商机 ${opportunity?.opportunity_name ?? ''}`"
-                        @click="copyDialogOpen = true"
-                      >
-                        <Copy class="w-4 h-4" aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>复制商机</TooltipContent>
-                  </Tooltip>
-                </template>
-              </EntryRow>
-            </section>
-
-            <!-- 合同 / 回款计划 / 发票：赢单后才出现 -->
-            <template v-if="opportunity && isStageComplete">
-            <section v-if="canViewContracts" class="deal-journey-entry">
-              <EntryRow
-                :icon="FileText"
-                label="合同"
-                :summary="contractEntrySummary"
-                :addable="canCreateRelatedContract"
-                add-label="添加合同"
-                :interactive="contractRecords || canCreateRelatedContract"
-                :add-only="!contractRecords && canCreateRelatedContract"
-                :highlighted="!contractExpandable && isEntryActive('contract')"
-                :expandable="contractExpandable"
-                :expanded="isEntryExpanded('contract')"
-                :count-label="countLabel(relatedContracts.length)"
-                :records-scrollable="relatedContracts.length > 8"
-                @add="handleCreateContract"
-                @click="handleContractEntryClick"
-                @toggle="toggleEntry('contract')"
+            <DetailGroup
+              title="商机"
+              :count="opportunityRowItems.length"
+              :icon="Target"
+              tone="success"
+              :state="loading && opportunity === null ? 'loading' : 'ready'"
+              :empty-text="NO_PRIMARY_OPPORTUNITY_COPY"
+            >
+              <DetailRowList
+                :items="opportunityRowItems"
+                row-interactive
+                :highlighted-item-id="activeOpportunityId"
+                @row-click="emit('view-opportunity', $event)"
               >
-                <template #records>
-                  <template v-if="recordsSkeletonVisible && relatedContracts.length === 0">
-                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
-                  </template>
-                  <EntryRecordRow
-                    v-for="contract in relatedContracts"
-                    :key="contract.id"
-                    :icon="FileText"
-                    :label="contract.contract_name"
-                    :meta="contractRecordMeta(contract)"
-                    :status="contractRecordStatus(contract).label"
-                    :tone="contractRecordStatus(contract).tone"
-                    :highlighted="isRecordActive('contract', contract.id)"
-                    :data-testid="`journey-record-contract-${contract.id}`"
-                    @open="viewContract(contract)"
+                <template #itemMain="{ item }">
+                  <DetailRecordRow
+                    :name="item.opportunity_name"
+                    :sub="opportunityMeta(item)"
+                    :icon="Target"
+                    tone="success"
+                    :amount="formatCurrency(item.total_amount)"
+                    chevron
                   >
-                    <template v-if="canEditContractRow(contract) || canDeleteContractRow(contract)" #actions>
-                      <Button
-                        v-if="canEditContractRow(contract)"
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        class="h-7 w-7"
-                        aria-label="编辑合同"
-                        @click="handleEditContract(contract)"
-                      >
-                        <Pencil class="w-4 h-4" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        v-if="canDeleteContractRow(contract)"
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        class="h-7 w-7 text-tone-danger"
-                        aria-label="删除合同"
-                        @click="handleDeleteContract(contract)"
-                      >
-                        <Trash2 class="w-4 h-4" aria-hidden="true" />
-                      </Button>
+                    <template #badges>
+                      <Badge v-if="opportunityWinRate" variant="status" class="tabular-nums" :data-tone="opportunityWinRate.tone">{{ opportunityWinRate.text }}</Badge>
+                      <StatusBadge v-else-if="item.approval_phase" type="approvalPhase" :status="item.approval_phase" size="small" />
                     </template>
-                  </EntryRecordRow>
+                    <template v-if="canCopyOpportunity" #actions>
+                      <DetailIconButton
+                        :icon="Copy"
+                        :label="`复制商机 ${item.opportunity_name}`"
+                        tip="复制商机"
+                        data-testid="copy-deal-journey-opportunity-entry"
+                        @click="copyDialogOpen = true"
+                      />
+                    </template>
+                  </DetailRecordRow>
                 </template>
-              </EntryRow>
-            </section>
+              </DetailRowList>
+            </DetailGroup>
+
+            <!-- 合同：赢单后才出现；回款计划 / 回款记录 / 发票：合同审批通过后才出现 -->
+            <template v-if="opportunity && isStageComplete">
+              <ContractsPanel
+                v-if="canViewContracts"
+                :customer-id="opportunity.customer_id"
+                :contracts="relatedContracts"
+                :loading="contractLoading"
+                :active-contract-id="activeRecordId('contract')"
+                :show-add="canCreateRelatedContract"
+                :can-edit="canEditContractRow"
+                :can-delete="canDeleteContractRow"
+                @add="handleCreateContract"
+                @view="handleViewContract"
+                @edit="handleEditContract"
+                @delete="handleDeleteContract"
+              />
+
               <template v-if="isRelatedContractApproved">
-            <section v-if="canViewPayments" class="deal-journey-entry">
-              <EntryRow
-                :icon="Wallet"
-                label="回款计划"
-                tone="info"
-                :summary="paymentPlanEntrySummary"
-                :addable="canCreatePaymentPlan"
-                add-label="添加回款计划"
-                :interactive="paymentPlanRecords || canCreatePaymentPlan"
-                :add-only="!paymentPlanRecords && canCreatePaymentPlan"
-                :highlighted="!planExpandable && isEntryActive('payment-plan')"
-                :expandable="planExpandable"
-                :expanded="isEntryExpanded('payment-plan')"
-                :count-label="countLabel(paymentPlans.length)"
-                :records-scrollable="paymentPlans.length > 8"
-                @add="handleCreatePaymentPlan"
-                @click="handlePaymentPlanEntryClick"
-                @toggle="toggleEntry('payment-plan')"
-              >
-                <template #records>
-                  <template v-if="recordsSkeletonVisible && paymentPlans.length === 0">
-                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
-                  </template>
-                  <EntryRecordRow
-                    v-for="plan in paymentPlans"
-                    :key="plan.id"
-                    :icon="Wallet"
-                    :label="plan.stage_name || firstNonEmpty(plan.plan_number)"
-                    :meta="planRecordMeta(plan)"
-                    :status="planRecordStatus(plan).label"
-                    :tone="planRecordStatus(plan).tone"
-                    :highlighted="isRecordActive('payment-plan', plan.id)"
-                    :data-testid="`journey-record-plan-${plan.id}`"
-                    @open="viewPaymentPlan(plan)"
+                <template v-if="canViewPayments">
+                  <PaymentsPanel
+                    :customer-id="opportunity.customer_id"
+                    :payments="paymentPlans"
+                    :loading="relationLoading"
+                    :summary="paymentPlanSummary"
+                    :active-plan-id="activeRecordId('payment-plan')"
+                    :show-add="canCreatePaymentPlan"
+                    :can-record="canRecordPaymentPlan"
+                    :can-edit="canEditPaymentPlan"
+                    :can-delete="canDeletePaymentPlan"
+                    @add="handleCreatePaymentPlan"
+                    @record="handleRecordPayment"
+                    @view="handleViewPaymentPlan"
+                    @edit="handleEditPaymentPlan"
+                    @delete="handleRequestDeletePaymentPlan"
+                  />
+                  <JourneyPaymentRecordsPanel
+                    :plans="paymentPlans"
+                    :loading="relationLoading"
+                    :active-record-id="activeRecordId('payment-record')"
+                    @view="(record, plan) => emit('view-payment-record', record, plan)"
                   />
                 </template>
-              </EntryRow>
-            </section>
-            <section v-if="canViewInvoices" class="deal-journey-entry">
-              <EntryRow
-                :icon="ReceiptText"
-                label="发票"
-                tone="warning"
-                :summary="invoiceEntrySummary"
-                :addable="canCreateInvoice"
-                add-label="添加发票"
-                :interactive="invoiceRecords || canCreateInvoice"
-                :add-only="!invoiceRecords && canCreateInvoice"
-                :highlighted="!invoiceExpandable && isEntryActive('invoice')"
-                :expandable="invoiceExpandable"
-                :expanded="isEntryExpanded('invoice')"
-                :count-label="countLabel(invoiceApplications.length)"
-                :records-scrollable="invoiceApplications.length > 8"
-                @add="handleCreateInvoiceApplication"
-                @click="handleInvoiceEntryClick"
-                @toggle="toggleEntry('invoice')"
-              >
-                <template #records>
-                  <template v-if="recordsSkeletonVisible && invoiceApplications.length === 0">
-                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
-                  </template>
-                  <EntryRecordRow
-                    v-for="application in invoiceApplications"
-                    :key="application.id"
-                    :icon="ReceiptText"
-                    :label="invoiceRecordName(application)"
-                    :meta="invoiceRecordMeta(application)"
-                    :status="invoiceRecordStatus(application).label"
-                    :tone="invoiceRecordStatus(application).tone"
-                    :highlighted="isRecordActive('invoice', application.id)"
-                    :data-testid="`journey-record-invoice-${application.id}`"
-                    @open="viewInvoice(application)"
-                  />
-                </template>
-              </EntryRow>
-            </section>
+
+                <InvoicesPanel
+                  v-if="canViewInvoices"
+                  :customer-id="opportunity.customer_id"
+                  :invoice-titles="[]"
+                  :invoice-applications="invoiceApplications"
+                  :state="relationLoading && invoiceApplications.length === 0 ? 'loading' : 'ready'"
+                  :active-application-id="activeRecordId('invoice')"
+                  :downloading-application-id="downloadingInvoiceApplicationId"
+                  :show-invoice-titles="false"
+                  :show-add-application="canCreateInvoice"
+                  @add-application="handleCreateInvoiceApplication"
+                  @view-application="emit('view-invoice', $event)"
+                  @download-application="handleDownloadInvoiceApplication"
+                />
               </template>
             </template>
 
-            <!-- 许可证申请：入口恒渲染（无主商机时仍可见） -->
-            <section class="deal-journey-entry">
-              <EntryRow
-                :icon="KeyRound"
-                label="授权"
-                tone="success"
-                :summary="licenseEntrySummary"
-                :addable="canCreateLicenseApplication && hasPrimaryOpportunity"
-                add-label="添加授权"
-                :interactive="licenseRecords || (canCreateLicenseApplication && hasPrimaryOpportunity)"
-                :add-only="!licenseRecords && canCreateLicenseApplication && hasPrimaryOpportunity"
-                :highlighted="!licenseExpandable && isEntryActive('license')"
-                :expandable="licenseExpandable"
-                :expanded="isEntryExpanded('license')"
-                :count-label="countLabel(licenseApplications.length)"
-                :records-scrollable="licenseApplications.length > 8"
-                @add="handleApplyLicense"
-                @click="handleLicenseEntryClick"
-                @toggle="toggleEntry('license')"
-              >
-                <template #records>
-                  <template v-if="recordsSkeletonVisible && licenseApplications.length === 0 && !licenseApplicationsLoadError">
-                    <Skeleton v-for="i in 2" :key="i" class="deal-journey-entry__skeleton" />
-                  </template>
-                  <div v-else-if="licenseApplicationsLoadError" class="deal-journey-entry__error" role="status">
-                    <span>加载失败</span>
-                    <Button type="button" variant="outline" size="sm" data-testid="journey-license-retry" @click="fetchJourneyDetail">重试</Button>
-                  </div>
-                  <EntryRecordRow
-                    v-for="application in licenseApplications"
-                    :key="application.id"
-                    :icon="KeyRound"
-                    :label="licenseRecordName(application)"
-                    :meta="licenseRecordMeta(application)"
-                    :status="licenseRecordStatus(application).label"
-                    :tone="licenseRecordStatus(application).tone"
-                    :highlighted="isRecordActive('license', application.id)"
-                    :data-testid="`journey-record-license-${application.id}`"
-                    @open="viewLicense(application)"
-                  />
-                </template>
-              </EntryRow>
-            </section>
+            <!-- 授权：没有主商机时也显示，只是不能添加 -->
+            <LicensePanel
+              :customer-id="customerId"
+              :customer-name="displayCustomerName === '-' ? null : displayCustomerName"
+              :license-applications="licenseApplications"
+              :deployments="deployments"
+              :state="licenseState"
+              :active-application-id="activeRecordId('license')"
+              :show-deployments="false"
+              :show-apply="canCreateLicenseApplication && hasPrimaryOpportunity"
+              :can-delete-application="canDeleteLicenseApplication"
+              @view-application="emit('view-license', $event)"
+              @delete-application="handleDeleteLicenseApplication"
+              @apply="handleApplyLicense"
+              @retry="fetchJourneyDetail"
+            />
 
-            <!-- 档案：入口行展开旅程的字段网格 -->
-            <section v-if="opportunity" class="deal-journey-entry">
-              <EntryRow
-                :icon="FolderOpen"
-                label="档案"
-                summary="负责人、创建时间等"
-                interactive
-                :expandable="true"
-                :expanded="isArchiveExpanded"
-                @toggle="toggleArchive"
-              >
-              <template #records>
-                <div class="deal-journey-entry__records deal-journey-entry__records--archive">
-                <DetailFieldTable :items="journeySpecItems">
-                <template #value-approval_phase>
-                  <StatusBadge v-if="opportunity" type="approvalPhase" :status="opportunity.approval_phase" />
-                </template>
+            <DetailGroup v-if="opportunity" title="档案" :icon="FolderOpen">
+              <DetailFieldTable :items="journeySpecItems">
                 <template #value-owner>
                   <PersonAvatar
-                    v-if="opportunity"
                     :name="opportunity.owner_info?.name"
                     :avatar-url="opportunity.owner_info?.avatar_url"
                     :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
                     empty-text="待分配"
                   />
                 </template>
-                <template #value-unit_price>
-                  <span v-if="opportunity" class="tabular-nums">{{ formatCurrency(opportunity.unit_price) }}</span>
-                </template>
                 <template #value-procurement>
-                  <Badge
-                    v-if="opportunity?.current_stage_snapshot?.procurement_method?.name"
-                    variant="status"
-                    class="status-badge"
-                    data-tone="info"
-                  >
+                  <Badge v-if="opportunity.current_stage_snapshot?.procurement_method?.name" variant="status" data-tone="brand">
                     {{ opportunity.current_stage_snapshot.procurement_method.name }}
                   </Badge>
                   <span v-else>-</span>
                 </template>
-                </DetailFieldTable>
-                <DetailRecordMeta v-if="opportunity" offset>
-                  <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
-                </DetailRecordMeta>
-                </div>
-              </template>
-              </EntryRow>
-            </section>
+                <template #value-approval_phase>
+                  <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" size="small" />
+                </template>
+              </DetailFieldTable>
+            </DetailGroup>
 
-            <!-- 唯一客户长期笔记（通过 DEAL_JOURNEY 视图按 Q1=1A 权限收敛到客户单篇长期笔记） -->
+            <!-- 客户长期笔记全客户唯一，这里是同一篇（按旅程的查看权限给） -->
             <CollaborationNoteCard
               v-if="journeyId && !customerNoteHiddenByPermission"
               :note="dealNote"
@@ -2098,25 +1840,24 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               @updated="syncDealNote"
               @retry="loadDealNote"
             />
-            <!-- 审批进度：常显（无手风琴），紧凑形态只读进度点 + 可用操作 -->
-            <DetailGroup title="审批进度" :icon="ListChecks" tone="info" class="deal-journey-approval-group">
-              <p v-if="!opportunity" class="deal-journey-note m-0 text-body text-muted-foreground">
-                {{ NO_PRIMARY_OPPORTUNITY_COPY }}
-              </p>
-              <div v-else class="deal-journey-approval">
-                <ApprovalProcessGeneric
-                  :key="`${opportunity.id}-${approvalProcessReloadKey}`"
-                  entity-type="OPPORTUNITY"
-                  :entity-id="opportunity.id"
-                  :is-submitter="canSubmitApproval"
-                  @submitted="fetchJourneyDetail"
-                  @approved="fetchJourneyDetail"
-                  @rejected="fetchJourneyDetail"
-                  @withdrawn="fetchJourneyDetail"
-                  @resubmit="handleResubmitEdit"
-                />
-              </div>
-            </DetailGroup>
+
+            <ApprovalProgressCard
+              v-if="opportunity"
+              :key="`${opportunity.id}-${approvalProcessReloadKey}`"
+              entity-type="OPPORTUNITY"
+              :entity-id="opportunity.id"
+              :is-submitter="canSubmitApproval"
+              @submitted="fetchJourneyDetail"
+              @approved="fetchJourneyDetail"
+              @rejected="fetchJourneyDetail"
+              @withdrawn="fetchJourneyDetail"
+              @resubmit="handleResubmitEdit"
+            />
+            <DetailGroup v-else-if="!loading" title="审批进度" :icon="CircleCheck" tone="info" :summary="NO_PRIMARY_OPPORTUNITY_COPY" />
+
+            <DetailRecordMeta v-if="opportunity">
+              <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+            </DetailRecordMeta>
           </div>
 
           <!-- 手机（< 768px）：沿用原「两栏收成单列」的卡片顺序（基本信息 / 审批进度 → 商机进度 → 关联面板），皮肤不变 -->
@@ -2342,7 +2083,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
               :customer-name="displayCustomerName === '-' ? null : displayCustomerName"
               :license-applications="licenseApplications"
               :deployments="deployments"
-              :load-error="licenseApplicationsLoadError"
+              :state="licenseApplicationsLoadError ? 'error' : 'ready'"
               :show-deployments="false"
               :show-apply="false"
               :can-delete-application="canDeleteLicenseApplication"
@@ -2354,7 +2095,7 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
           </div>
         </template>
       </div>
-    </ScrollArea>
+    </DetailSheetCanvas>
 
     <!-- 底栏：左 推进阶段（黑，有下一阶段才出现）/ 赢单 / 输单 ｜ 右 编辑；手机只留「复制」 -->
     <DetailSheetFooter
@@ -2569,15 +2310,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
   display: none;
 }
 
-.deal-journey-stages {
-  display: flex;
-  flex-direction: column;
-  gap: $space-2;
-  min-width: 0;
-  // 细轨属于上面的摘要（离信息条一个正文间距），离下面的入口清单留一个段落间距：原先紧贴第一行入口行，看着挤
-  margin-bottom: $space-6;
-}
-
 .opportunity-actions {
   display: inline-flex;
   align-items: center;
@@ -2602,58 +2334,6 @@ const dealJourneyMobileAudit = computed<MobileAttributeAudit | null>(() => {
 .opportunity-action-button--danger {
   &:hover {
     color: color-mix(in srgb, hsl(var(--status-danger)) var(--status-fg-mix), hsl(var(--foreground)));
-  }
-}
-
-.deal-journey-entry {
-  display: flex;
-  flex-direction: column;
-}
-
-// 入口清单和后续分组是两段：清单最后一行的发丝线到紧随其后的分组标题留一个段落间距（分组自带 12px 上内边距）
-.deal-journey-entry + .deal-journey-approval-group {
-  margin-top: $space-3;
-}
-
-// 入口行之间发丝线：每个入口行各占一个 section，EntryRow 自带的 border-top 落不到这里
-.deal-journey-entry + .deal-journey-entry {
-  border-top: 1px solid var(--hairline);
-}
-
-// 展开块里的两行骨架 / 失败行：与记录行同高，不画线
-.deal-journey-entry__skeleton {
-  height: var(--entry-record-h);
-  margin: 0 8px;
-  border-radius: var(--radius-md);
-}
-
-.deal-journey-entry__error {
-  display: flex;
-  align-items: center;
-  gap: $space-2;
-  min-height: var(--entry-record-h);
-  padding: 0 8px;
-  font-size: var(--font-size-body);
-  color: hsl(var(--muted-foreground));
-}
-
-// 档案展开的字段表与入口行同一条左右边线（入口行左右各 8px 内边距），上面留一行空
-.deal-journey-entry__records--archive {
-  padding: $space-2 8px $space-4;
-}
-
-// 只有「档案」在行下原地展开字段网格（其余入口行的展开块由 EntryRow 画发丝线与平铺记录行）
-.deal-journey-entry__records {
-  display: flex;
-  flex-direction: column;
-  padding-bottom: $space-2;
-
-  :deep(.grp__head) {
-    display: none;
-  }
-
-  :deep(.grp) {
-    padding: 0;
   }
 }
 

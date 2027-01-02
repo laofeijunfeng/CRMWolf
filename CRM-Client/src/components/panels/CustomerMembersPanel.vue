@@ -1,6 +1,12 @@
 <script setup lang="ts">
+/**
+ * CustomerMembersPanel.vue - 客户「团队成员」卡片与添加 / 编辑弹窗
+ *
+ * 桌面：一行一位成员——姓名 + 权限徽标，第二行角色、加入日期、备注；编辑、移除常显在行尾。
+ * 移动端（< 768px）沿用分行皮肤与「···」行菜单，标题仍是「客户团队成员」。
+ */
 import { computed, reactive, ref, watch } from 'vue'
-import { Pencil, Trash2, Loader2 } from 'lucide-vue-next'
+import { Pencil, Plus, Trash2, Loader2, Users } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -20,8 +26,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { DetailGroup, DetailRowList, PaperList, PersonRow, type PaperColumn } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailIconButton, DetailRecordRow, DetailRowList, type DetailGroupState } from '@/components/ui/detail-sheet'
 import { formatLocalDate } from '@/utils/format'
+import { getPersonAvatarMonogram, getPersonAvatarTone } from '@/utils/personAvatar'
 import MobileMonogram from '@/components/crmwolf/MobileMonogram.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
@@ -43,19 +50,16 @@ import { confirmDialog } from '@/utils/confirmDialog'
 interface Props {
   customerId: string
   members: CustomerMemberResponse[]
+  state?: DetailGroupState
   canManageMembers?: boolean
   /** 只读查看（如审批下钻）：隐藏添加/编辑/移除成员入口 */
   readonly?: boolean
-  /**
-   * 客户信息右栏的纸面清单形态（表结构，和联系人同一套）：不画分组标题，直接从列名行开始；
-   * 添加走右栏抬头的「＋」（宿主调 openCreate）。缺省是分组 + 行型清单（手机 / 单栏）。
-   */
-  paper?: boolean | undefined
 }
 
-const props = withDefaults(defineProps<Props>(), { paper: false })
+const props = withDefaults(defineProps<Props>(), { state: 'ready' })
 const emit = defineEmits<{
   refresh: []
+  retry: []
 }>()
 
 const roleOptions = customerMemberRoleOptions
@@ -180,21 +184,11 @@ const memberAvatarText = (member: CustomerMemberResponse): string | undefined =>
 
 const memberName = (member: CustomerMemberResponse): string => member.user_info?.name ?? '-'
 
-/** 桌面行次行：角色 · 备注 */
-const memberMeta = (member: CustomerMemberResponse): string | undefined =>
-  [getRoleLabel(member.member_role), member.remark].filter(Boolean).join(' · ') || undefined
+/** 桌面行次行：角色 · 加入日期 · 备注 */
+const memberMeta = (member: CustomerMemberResponse): string =>
+  [getRoleLabel(member.member_role), formatLocalDate(new Date(member.created_time)), member.remark].filter(Boolean).join(' · ')
 
 const canManageMember = (member: CustomerMemberResponse): boolean => !props.readonly && member.can_manage
-
-// 右栏纸面清单：成员 / 权限 / 加入时间 / 操作
-const paperColumns: PaperColumn[] = [
-  { key: 'member', label: '成员', width: 'minmax(0, 1.5fr)' },
-  { key: 'access', label: '权限', width: 'minmax(0, 1fr)' },
-  { key: 'joined', label: '加入时间', width: 'minmax(0, 1fr)' },
-  { key: 'acts', label: '操作', width: '86px' },
-]
-
-const memberJoined = (member: CustomerMemberResponse): string => formatLocalDate(new Date(member.created_time))
 
 const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
   const manageable = canManageMember(member)
@@ -215,44 +209,22 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
 
 <template>
   <div class="customer-members-panel">
-    <!-- 右栏纸面清单：抬头已有「团队成员 · N」和「＋」，这里只有列名行 + 行 -->
-    <PaperList v-if="paper" :columns="paperColumns" :items="members" empty-text="还没有团队成员" data-testid="customer-members-paper">
-      <template #row="{ item }">
-        <span class="plist__who">
-          <span class="plist__ava" aria-hidden="true">{{ memberName(item).charAt(0) }}</span>
-          <span class="plist__stack">
-            <span class="plist__name">{{ memberName(item) }}</span>
-            <span v-if="memberMeta(item)" class="plist__sub">{{ memberMeta(item) }}</span>
-          </span>
-        </span>
-        <span class="plist__chips">
-          <span class="plist__chip">{{ getAccessLabel(item.access_level) }}</span>
-        </span>
-        <span class="plist__text tabular-nums">{{ memberJoined(item) }}</span>
-        <span v-if="canManageMember(item)" class="plist__acts">
-          <Button variant="ghost" size="icon-sm" :aria-label="`编辑成员 ${memberName(item)}`" @click="openEditDialog(item)">
-            <Pencil class="w-4 h-4" aria-hidden="true" />
-          </Button>
-          <Button variant="ghost" size="icon-sm" :aria-label="`移除成员 ${memberName(item)}`" @click="handleRemove(item)">
-            <Trash2 class="w-4 h-4" aria-hidden="true" />
-          </Button>
-        </span>
-        <span v-else />
-      </template>
-    </PaperList>
-
     <DetailGroup
-      v-else
-      title="客户团队成员"
+      :title="isMobile ? '客户团队成员' : '团队成员'"
       :count="members.length"
+      :icon="Users"
+      :state="state"
       mobile-card
+      empty-text="还没有团队成员"
       :action-label="canManage ? '添加成员' : undefined"
+      :action-icon="Plus"
       @action="openCreateDialog"
+      @retry="emit('retry')"
     >
       <DetailRowList
         :items="members"
         empty-text="还没有协作成员"
-        plain-rows
+        unit="位成员"
         :row-actions="memberRowActions"
       >
         <!-- 移动端行首单字头像 -->
@@ -261,24 +233,21 @@ const memberRowActions = (member: CustomerMemberResponse): ActionConfig[] => {
         </template>
 
         <template #itemMain="{ item }">
-          <PersonRow
+          <DetailRecordRow
             v-if="!isMobile"
             :name="memberName(item)"
-            :initial="memberName(item).charAt(0)"
-            :meta="memberMeta(item)"
+            :initial="getPersonAvatarMonogram(memberName(item)) || memberName(item).charAt(0)"
+            :tone="getPersonAvatarTone(memberName(item))"
+            :sub="memberMeta(item)"
           >
-            <template #badge>
-              <Badge variant="secondary" class="text-xs">{{ getAccessLabel(item.access_level) }}</Badge>
+            <template #badges>
+              <Badge variant="status" :data-tone="item.access_level === 'EDIT' ? 'brand' : 'neutral'">{{ getAccessLabel(item.access_level) }}</Badge>
             </template>
             <template v-if="canManageMember(item)" #actions>
-              <Button variant="ghost" size="icon" class="h-7 w-7" aria-label="编辑成员" @click="openEditDialog(item)">
-                <Pencil class="w-4 h-4" aria-hidden="true" />
-              </Button>
-              <Button variant="ghost" size="icon" class="h-7 w-7" aria-label="移除成员" @click="handleRemove(item)">
-                <Trash2 class="w-4 h-4" aria-hidden="true" />
-              </Button>
+              <DetailIconButton :icon="Pencil" :label="`编辑成员 ${memberName(item)}`" tip="编辑" @click="openEditDialog(item)" />
+              <DetailIconButton :icon="Trash2" :label="`移除成员 ${memberName(item)}`" tip="移除" @click="handleRemove(item)" />
             </template>
-          </PersonRow>
+          </DetailRecordRow>
           <span v-else class="font-medium text-foreground truncate">{{ memberName(item) }}</span>
         </template>
 

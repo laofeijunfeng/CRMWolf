@@ -1,23 +1,19 @@
 <script setup lang="ts">
 /**
- * ContractsPanel.vue - 合同面板组件
+ * ContractsPanel.vue - 业务旅程里的「合同」卡片
  *
- * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 新建入口）+ DetailRowList + EntityRow；
- * 移动端（< 768px）沿用分行皮肤与「···」行菜单。
- * 技术栈：shadcn-vue + base.css 设计令牌
- * 无障碍：所有图标按钮均有 aria-label
- *
- * Task 6: 改为 emit 'view' 事件，由父组件决定打开 Sheet 或导航
+ * 桌面：一行一份合同——名称 + 状态，第二行合同编号，行尾金额；草稿行尾直接编辑 / 删除，点行在右栏打开合同详情
+ * （提交、撤回审批在合同详情里）。移动端（< 768px）沿用分行皮肤与「···」行菜单。
  */
-import { Pencil, Send, RotateCcw, Trash2 } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
+import { computed } from 'vue'
+import { FileText, Pencil, Plus, Send, RotateCcw, Trash2 } from 'lucide-vue-next'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import { formatCurrency } from '@/utils/format'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailIconButton, DetailRecordRow, DetailRowList, type DetailGroupState, type DetailTone } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import type { ContractListResponse, ContractStatus } from '@/api/contract'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 
 type ContractActionPredicate = (contract: ContractListResponse) => boolean
 
@@ -25,6 +21,8 @@ interface Props {
   customerId: string
   contracts: ContractListResponse[]
   loading?: boolean
+  /** 右栏正打开的那份合同（桌面行高亮） */
+  activeContractId?: number | null
   showAdd?: boolean
   canEdit?: ContractActionPredicate | null
   canSubmitApproval?: ContractActionPredicate | null
@@ -34,6 +32,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
+  activeContractId: null,
   showAdd: true,
   canEdit: null,
   canSubmitApproval: null,
@@ -52,6 +51,9 @@ const emit = defineEmits<{
 
 const isMobile = useMobileViewport()
 
+/** 首次加载压成卡头一行；已有数据时的刷新由列表自己的细条表示 */
+const state = computed<DetailGroupState>(() => (props.loading && props.contracts.length === 0 ? 'loading' : 'ready'))
+
 const handleAdd = (): void => {
   emit('add')
 }
@@ -64,12 +66,6 @@ const shouldShowAction = (
   predicate: ContractActionPredicate | null | undefined,
   contract: ContractListResponse
 ): boolean => predicate?.(contract) === true
-
-const hasActions = (contract: ContractListResponse): boolean =>
-  shouldShowAction(props.canEdit, contract)
-  || shouldShowAction(props.canSubmitApproval, contract)
-  || shouldShowAction(props.canWithdrawApproval, contract)
-  || shouldShowAction(props.canDelete, contract)
 
 const handleEdit = (contract: ContractListResponse): void => {
   emit('edit', contract)
@@ -127,6 +123,12 @@ const mapStatus = (status: ContractStatus): string => {
   return Object.prototype.hasOwnProperty.call(statusMap, status) ? statusMap[status] : status
 }
 
+/** 已签署的合同用合同自己的颜色（和卡头图标一致），其余跟状态走 */
+const contractTone = (contract: ContractListResponse): DetailTone => {
+  const { tone } = getStatusPresentation('contract', mapStatus(contract.status))
+  return tone === 'success' ? 'brand' : tone
+}
+
 const formatDate = (dateStr: string | null): string => {
   if (dateStr === null || dateStr === '') {
     return '-'
@@ -140,99 +142,56 @@ const formatDate = (dateStr: string | null): string => {
   <DetailGroup
     title="合同"
     :count="contracts.length"
+    :icon="FileText"
+    tone="brand"
+    :state="state"
     mobile-card
-    :action-label="showAdd ? '新建合同' : undefined"
+    empty-text="还没有合同"
+    :action-label="showAdd ? '添加合同' : undefined"
+    :action-icon="Plus"
     @action="handleAdd"
   >
     <DetailRowList
       :items="contracts"
       empty-text="还没有合同"
-      :loading="loading === true"
+      unit="份合同"
+      :loading="loading"
       row-interactive
-      plain-rows
+      :highlighted-item-id="activeContractId"
       :row-actions="contractRowActions"
       @row-click="handleView"
     >
       <template #itemMain="{ item }">
-        <EntityRow v-if="!isMobile" :name="item.contract_name">
-          <!-- 名称 + 编号 · 金额 · 签署 日期（v2：一行短摘要，不带字段冒号） -->
-          <template #name>
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate text-body font-medium text-foreground">{{ item.contract_name }}</span>
-              <span class="block min-w-0 truncate text-caption text-muted-foreground tabular-nums">
-                {{ item.contract_number }} · {{ formatCurrency(item.total_amount) }} · 签署 {{ formatDate(item.signing_date) }}
-              </span>
-            </div>
-          </template>
+        <DetailRecordRow
+          v-if="!isMobile"
+          :name="item.contract_name"
+          :sub="item.contract_number"
+          sub-mono
+          :icon="FileText"
+          :tone="contractTone(item)"
+          :amount="formatCurrency(item.total_amount)"
+          chevron
+        >
           <template #badges>
-            <StatusBadge
-              :status="mapStatus(item.status)"
-              type="contract"
-              size="small"
+            <StatusBadge :status="mapStatus(item.status)" type="contract" size="small" />
+          </template>
+          <template v-if="shouldShowAction(canEdit, item) || shouldShowAction(canDelete, item)" #actions>
+            <DetailIconButton
+              v-if="shouldShowAction(canEdit, item)"
+              :icon="Pencil"
+              :label="`编辑合同 ${item.contract_name}`"
+              tip="编辑"
+              @click="handleEdit(item)"
+            />
+            <DetailIconButton
+              v-if="shouldShowAction(canDelete, item)"
+              :icon="Trash2"
+              :label="`删除合同 ${item.contract_name}`"
+              tip="删除"
+              @click="handleDelete(item)"
             />
           </template>
-          <template v-if="hasActions(item)" #actions>
-            <Tooltip v-if="shouldShowAction(canEdit, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`编辑合同 ${item.contract_name}`"
-                  @click="handleEdit(item)"
-                >
-                  <Pencil class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">编辑</TooltipContent>
-            </Tooltip>
-
-            <Tooltip v-if="shouldShowAction(canSubmitApproval, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`提交合同 ${item.contract_name} 审批`"
-                  @click="handleSubmitApproval(item)"
-                >
-                  <Send class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">提交审批</TooltipContent>
-            </Tooltip>
-
-            <Tooltip v-if="shouldShowAction(canWithdrawApproval, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`撤回合同 ${item.contract_name} 审批`"
-                  @click="handleWithdrawApproval(item)"
-                >
-                  <RotateCcw class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">撤回审批</TooltipContent>
-            </Tooltip>
-
-            <Tooltip v-if="shouldShowAction(canDelete, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`删除合同 ${item.contract_name}`"
-                  @click="handleDelete(item)"
-                >
-                  <Trash2 class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">删除</TooltipContent>
-            </Tooltip>
-          </template>
-        </EntityRow>
+        </DetailRecordRow>
         <span v-else class="font-medium text-foreground truncate">
           {{ item.contract_name }}
         </span>

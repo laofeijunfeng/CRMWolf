@@ -7,12 +7,11 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, ref, type Component, type VNode } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CustomerDetailSheet from '@/components/panels/CustomerDetailSheet.vue'
-import CustomerInfoEntryList from '@/components/panels/CustomerInfoEntryList.vue'
 import DealJourneysPanel from '@/components/panels/DealJourneysPanel.vue'
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import DetailSplitSheet from '@/components/ui/detail-sheet/DetailSplitSheet.vue'
-import { DetailFieldTable, DetailRecordMeta } from '@/components/ui/detail-sheet'
-import CustomerMembersPanel from '@/components/panels/CustomerMembersPanel.vue'
+import CustomerLicensesPane from '@/components/panels/CustomerLicensesPane.vue'
+import { DetailGroup, DetailRecordMeta } from '@/components/ui/detail-sheet'
 import customerApi, { type CustomerDetailResponse } from '@/api/customer'
 import customerTimelineApi from '@/api/customerTimeline'
 import { dealJourneyApi, type DealJourney } from '@/api/dealJourney'
@@ -121,6 +120,7 @@ const customer = {
   account_name: '云启信息技术有限公司',
   owner_id: '1',
   contacts: [{ id: 9, name: '周远', position: '采购总监', is_primary: true }],
+  licenses: [{ product_public_id: 'prd_1', product_name: '云平台' }, { product_public_id: 'prd_2', product_name: '数据平台' }],
 } as unknown as CustomerDetailResponse
 
 const journey: DealJourney = {
@@ -189,12 +189,15 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     viewport.wide.value = true
   })
 
-  const mountSheet = (): VueWrapper => {
+  const mountSheet = (options: { permissions?: string[]; props?: Record<string, unknown> } = {}): VueWrapper => {
     const pinia = createPinia()
     setActivePinia(pinia)
     useUserStore().userInfo = { id: 1, name: '测试用户' } as never
+    const permissionStore = usePermissionStore()
+    permissionStore.loadState = 'ready'
+    permissionStore.permissions = (options.permissions ?? []).map((code) => ({ code })) as typeof permissionStore.permissions
     const wrapper = shallowMount(CustomerDetailSheet, {
-      props: { customerId: 'cust-1', visible: true },
+      props: { customerId: 'cust-1', visible: true, ...options.props },
       attachTo: document.body,
       global: {
         stubs: {
@@ -202,8 +205,13 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
           DetailSplitSheet: splitSheetStub,
           DealJourneyDetailHost: journeyHostStub,
           CustomerTimelinePanel: timelineStub,
-          DetailSheetHead: passthroughStub('DetailSheetHead'),
-          ScrollArea: passthroughStub('ScrollArea'),
+          DetailSheetHead: defineComponent({
+            name: 'DetailSheetHead',
+            setup: (_, { slots }) => (): VNode => h('div', { 'data-testid': 'head-stub' }, [slots.default?.(), slots.tabs?.()]),
+          }),
+          DetailSheetCanvas: passthroughStub('DetailSheetCanvas'),
+          Tooltip: passthroughStub('Tooltip'),
+          TooltipTrigger: passthroughStub('TooltipTrigger'),
         },
       },
     })
@@ -216,74 +224,90 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
     await flushPromises()
   }
 
-  it('starts as a single drawer whose customer-info tab is the entry list', async () => {
-    const wrapper = mountSheet()
+  /** 从客户列表的悬停卡「查看全部」进来：右栏直接是授权清单 */
+  const LICENSES_ENTRY = { targetSection: 'licenses' }
+
+  it('starts as a single drawer: every record block is its own card in a fixed order, no second-level list', async () => {
+    const wrapper = mountSheet({ permissions: ['invoice:view:all'] })
     await flushPromises()
 
     expect(split(wrapper).mode).toBe('single')
-    expect(wrapper.findComponent(CustomerInfoEntryList).exists()).toBe(true)
     expect(wrapper.find('[data-testid="customer-focus-pane"]').exists()).toBe(false)
     expect(wrapper.findComponent(DealJourneyDetailHost).exists()).toBe(false)
+
+    const cards = ['CollaborationNoteCard', 'ContactsPanel', 'InvoicesPanel', 'CustomerTradePartiesPanel', 'CustomerMembersPanel', 'LicensePanel', 'CustomerRelationsPanel', 'DetailGroup', 'DetailRecordMeta']
+    const nodes = cards.map((name) => {
+      const found = wrapper.findAllComponents({ name })
+      expect(found, name).toHaveLength(1)
+      return found[0]?.element as Element
+    })
+    nodes.slice(1).forEach((node, index) => {
+      expect(nodes[index]?.compareDocumentPosition(node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    })
+    expect(wrapper.findComponent(DetailGroup).props('title')).toBe('档案')
+    expect(wrapper.findComponent(DetailRecordMeta).exists()).toBe(true)
+    // 客户详情不再有「有效授权」卡：部署环境那张卡只放部署
+    expect(wrapper.findComponent({ name: 'LicensePanel' }).props('showLicenseApplications')).toBe(false)
   })
 
-  it('opens a customer-info list in the right pane with the path 客户 › 清单; no header ＋ without permission', async () => {
+  it('keeps the four-cell summary in the white head, above the tabs, on every tab', async () => {
     const wrapper = mountSheet()
     await flushPromises()
 
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'contacts')
+    for (const tab of ['customer-info', 'followup', 'journeys']) {
+      await switchTo(wrapper, tab)
+      const summary = wrapper.get('[data-testid="head-stub"] [data-testid="customer-analysis-summary"]')
+      const tabs = wrapper.getComponent({ name: 'ContextTabs' })
+      expect(summary.element.compareDocumentPosition(tabs.element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(wrapper.findAll('[data-testid="customer-analysis-summary"]')).toHaveLength(1)
+    }
+  })
+
+  it('leaves the invoice-title card out without the invoice view permission', async () => {
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'InvoicesPanel' }).exists()).toBe(false)
+  })
+
+  it('a failed block only affects its own card: it turns to the error line and 重试 reloads that block', async () => {
+    const list = vi.spyOn(deploymentApi, 'list').mockRejectedValue(new Error('boom'))
+    const wrapper = mountSheet()
+    await flushPromises()
+
+    const panel = wrapper.getComponent({ name: 'LicensePanel' })
+    expect(panel.props('state')).toBe('error')
+    expect(wrapper.getComponent({ name: 'CustomerMembersPanel' }).props('state')).toBe('ready')
+
+    list.mockResolvedValue([])
+    panel.vm.$emit('retry')
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(wrapper.getComponent({ name: 'LicensePanel' }).props('state')).toBe('ready')
+  })
+
+  it('opens the license list in the right pane from the list hover card; no header ＋ without permission', async () => {
+    const wrapper = mountSheet({ props: LICENSES_ENTRY })
     await flushPromises()
 
     expect(split(wrapper).mode).toBe('split')
-    // 图 73 / v3 图 94：清单右栏抬头 = 标题 · 计数，面板里不再重复分组标题
-    expect(split(wrapper).path).toEqual([{ label: '联系人 · 1', clickable: false }])
+    // 右栏抬头 = 标题 · 计数，不画「客户 ›」
+    expect(split(wrapper).path).toEqual([{ label: '授权 · 2', clickable: false }])
     expect(wrapper.find('[data-testid="customer-focus-pane"]').exists()).toBe(true)
-    expect(wrapper.findComponent(CustomerInfoEntryList).exists()).toBe(true)
+    expect(wrapper.findComponent(CustomerLicensesPane).exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'ContextTabs' }).exists()).toBe(true)
     expect(wrapper.find('[data-testid="customer-focus-add"]').exists()).toBe(false)
   })
 
-  it('every customer-info list opens as the same paper table: titled 标题 · N, the panel draws no group title of its own', async () => {
-    // 团队成员：有成员才开右栏清单；空的时候整行就是添加（见下一条）
-    vi.spyOn(customerApi, 'getCustomerMembers').mockResolvedValue([
-      { id: 1, customer_id: 'cust-1', user_id: 'u1', member_role: 'SALES', access_level: 'EDIT', created_time: '2026-10-01T00:00:00', updated_time: '2026-10-01T00:00:00', can_manage: true, user_info: { id: 'u1', name: '周远' } },
-    ] as never)
-    const wrapper = mountSheet()
+  it('the license list header ＋ opens 新建商机 for someone who may create one', async () => {
+    const wrapper = mountSheet({ props: LICENSES_ENTRY, permissions: ['opportunity:create'] })
     await flushPromises()
 
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'members')
-    await flushPromises()
-    expect(split(wrapper).path).toEqual([{ label: '团队成员 · 1', clickable: false }])
-    // 右栏里那个是纸面清单（表结构）；目录里（手机分支）仍是分组形态
-    const focusPane = wrapper.find('[data-testid="customer-focus-pane"]')
-    expect(focusPane.findComponent(CustomerMembersPanel).props('paper')).toBe(true)
-
-    // 档案是字段表 + 记录信息行，不是清单：没有计数
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'archive')
-    await flushPromises()
-    expect(split(wrapper).path).toEqual([{ label: '档案', clickable: false }])
-    // 档案替换掉清单面板本身：字段表 + 底下一行记录信息
-    expect(wrapper.findComponent(DetailFieldTable).exists()).toBe(true)
-    expect(wrapper.findComponent(DetailRecordMeta).exists()).toBe(true)
-  })
-
-  it('an empty entry row is the add action itself: clicking it opens the create dialog instead of an empty second-level list', async () => {
-    // 联系人清空：还没有联系人 → 点行不开右栏，直接弹「添加联系人」框
-    vi.spyOn(customerApi, 'getCustomerDetail').mockResolvedValue({ ...customer, contacts: [] } as unknown as CustomerDetailResponse)
-    const wrapper = mountSheet()
-    await flushPromises()
-    // 有「管理联系人」权限：空行 = 添加，整行可点（没有箭头也没有「＋」也能点）
-    const permissionStore = usePermissionStore()
-    permissionStore.loadState = 'ready'
-    permissionStore.permissions = [{ code: 'customer:contact_manage:own' }] as typeof permissionStore.permissions
-    await flushPromises()
-    const dialog = wrapper.findComponent({ name: 'ContactFormDialog' })
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('open')).toBe(false)
-
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'contacts')
-    await flushPromises()
-    expect(split(wrapper).mode).toBe('single')
-    expect(wrapper.findComponent({ name: 'ContactFormDialog' }).props('open')).toBe(true)
+    const add = wrapper.get('[data-testid="customer-focus-add"]')
+    expect(add.attributes('aria-label')).toBe('新建商机')
+    await add.trigger('click')
+    expect(wrapper.findComponent({ name: 'OpportunityFormDialog' }).props('open')).toBe(true)
+    expect(split(wrapper).mode).toBe('split')
   })
 
   it('opens a journey in the right pane and hands the pane back / Esc to the customer page without closing the sheet', async () => {
@@ -378,26 +402,14 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
 
   it('on a narrow desktop the pane replaces in place and ‹ returns to the customer page', async () => {
     viewport.wide.value = false
-    const wrapper = mountSheet()
+    const wrapper = mountSheet({ props: LICENSES_ENTRY })
     await flushPromises()
 
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'archive')
-    await flushPromises()
     expect(split(wrapper).mode).toBe('replace')
-    expect(split(wrapper).path.map((segment) => segment.label)).toEqual(['档案'])
+    expect(split(wrapper).path.map((segment) => segment.label)).toEqual(['授权 · 2'])
 
     wrapper.findComponent(DetailSplitSheet).vm.$emit('back')
     await flushPromises()
-    expect(split(wrapper).mode).toBe('single')
-  })
-
-  it('ignores a click on an entry the user has no permission to open', async () => {
-    const wrapper = mountSheet()
-    await flushPromises()
-
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'invoice-titles')
-    await flushPromises()
-
     expect(split(wrapper).mode).toBe('single')
   })
 
@@ -425,9 +437,7 @@ describe('CustomerDetailSheet split pane (desktop ≥1280)', () => {
   })
 
   it('closes the right pane when the tab changes', async () => {
-    const wrapper = mountSheet()
-    await flushPromises()
-    wrapper.findComponent(CustomerInfoEntryList).vm.$emit('open', 'archive')
+    const wrapper = mountSheet({ props: LICENSES_ENTRY })
     await flushPromises()
     expect(split(wrapper).mode).toBe('split')
 

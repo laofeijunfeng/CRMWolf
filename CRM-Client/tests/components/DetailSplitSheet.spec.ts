@@ -64,6 +64,37 @@ describe('DetailSplitSheet modes', () => {
   })
 })
 
+describe('DetailSplitSheet close row', () => {
+  const mountWithBarExtra = (mode: 'single' | 'split' | 'replace', props: Record<string, unknown> = {}) =>
+    mount(DetailSplitSheet, {
+      props: { mode, path, ...props },
+      slots: { directory, focus, 'bar-extra': () => h('button', { type: 'button' }, '问助手') },
+    })
+
+  it('embedded in another right pane (hideBar) it draws no second ×', async () => {
+    const wrapper = mountWithBarExtra('single', { hideBar: true })
+
+    expect(wrapper.find('[data-testid="split-sheet-close"]').exists()).toBe(false)
+    expect(wrapper.find('.split-head').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="directory-body"]').text()).toBe('客户页')
+
+    await wrapper.setProps({ hideBar: false })
+    expect(wrapper.get('[data-testid="split-sheet-close"]').exists()).toBe(true)
+  })
+
+  it('replace: the actions of the hidden directory leave the row, they come back with the directory', async () => {
+    const wrapper = mountWithBarExtra('split')
+    expect(wrapper.get('[data-testid="split-directory"]').text()).toContain('问助手')
+
+    await wrapper.setProps({ mode: 'replace' })
+    expect(wrapper.text()).not.toContain('问助手')
+    expect(wrapper.get('[data-testid="split-sheet-close"]').exists()).toBe(true)
+
+    await wrapper.setProps({ mode: 'single' })
+    expect(wrapper.get('[data-testid="split-directory"]').text()).toContain('问助手')
+  })
+})
+
 describe('DetailSplitSheet level rule', () => {
   it('split: level 2 draws no path (level 1 is the left pane); the path only appears once drilled', async () => {
     const wrapper = mountSheet('split', { drilled: false })

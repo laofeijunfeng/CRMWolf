@@ -401,7 +401,7 @@ const businessTypeOptions = [
   { value: 'PAYMENT', label: '回款登记' },
   { value: 'INVOICE', label: '发票申请' },
   { value: 'INVOICE_REISSUE', label: '发票重开申请' },
-  { value: 'LICENSE', label: 'License申请' },
+  { value: 'LICENSE', label: '授权申请' },
   { value: 'OPPORTUNITY', label: '商机' },
 ]
 const licenseTypeOptions = [

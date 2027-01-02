@@ -11,6 +11,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { DetailSheetSurface, DetailSplitSheet } from '@/components/ui/detail-sheet'
+import AskAssistantButton from '@/components/agent/AskAssistantButton.vue'
 import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 import ApprovalSourceHeader from '@/components/ApprovalSourceHeader.vue'
 import ApprovalSourceFooter from '@/components/ApprovalSourceFooter.vue'
@@ -22,10 +23,12 @@ import { useMobileViewport } from '@/composables/useMobileViewport'
 import { useDetailSplitFocus, stackSplitShape, type SplitFocusHost } from '@/composables/useDetailSplitFocus'
 import { reportRecentViewSilently } from '@/stores/globalSearch'
 
-/** 内容组件暴露给宿主的两样：刷新与路径第一段用的名字 */
+/** 内容组件暴露给宿主的：刷新、路径第一段用的名字、关闭行行尾的「问助手」 */
 interface OpportunityContentExpose {
   refresh: () => Promise<boolean>
   title: string
+  askAssistant: () => void
+  canAskAssistant: boolean
 }
 
 interface Props {
@@ -152,6 +155,7 @@ async function handleFocusRefresh(): Promise<void> {
   >
     <DetailSplitSheet
       :mode="splitMode"
+      :hide-bar="embedded"
       :path="splitPath"
       :drilled="splitDrilled"
       close-label="关闭商机详情"
@@ -159,6 +163,13 @@ async function handleFocusRefresh(): Promise<void> {
       @navigate="handleGuardedNavigate"
       @close="closeSheet"
     >
+      <!-- 抽屉级动作放关闭行行尾（只读的来源单据没有） -->
+      <template v-if="opportunityDetailContentRef?.canAskAssistant" #bar-extra>
+        <AskAssistantButton @click="opportunityDetailContentRef?.askAssistant()" />
+      </template>
+      <template v-if="hostRef?.canAskAssistant" #focus-extra>
+        <AskAssistantButton @click="hostRef?.askAssistant?.()" />
+      </template>
       <template #directory>
         <ApprovalSourceHeader
           v-if="sourceApproval"

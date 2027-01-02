@@ -55,9 +55,9 @@ const handleDownload = async (application: LicenseApplicationResponse): Promise<
   downloadingId.value = application.id
   try {
     await downloadLicenseApplication(application, { fallbackCustomerName: props.customerName })
-    toast.success('License 文件已开始下载')
+    toast.success('授权文件已开始下载')
   } catch (error) {
-    handleApiError(error, '下载 License')
+    handleApiError(error, '下载授权文件')
   } finally {
     downloadingId.value = null
   }
@@ -91,7 +91,7 @@ const handleDownload = async (application: LicenseApplicationResponse): Promise<
       {{ props.error.description ?? props.error.title }}
       <Button variant="outline" size="sm" @click="emit('retry')">重试</Button>
     </div>
-    <p v-else-if="(props.records ?? []).length === 0" class="license-records__state">这个产品还没有 License 申请</p>
+    <p v-else-if="(props.records ?? []).length === 0" class="license-records__state">这个产品还没有授权申请</p>
     <template v-else>
       <div class="license-records__row is-head" aria-hidden="true">
         <span>申请单号</span><span>类型</span><span>使用人数</span><span>到期</span><span class="is-context">部署 · 合同</span><span>状态</span><span />

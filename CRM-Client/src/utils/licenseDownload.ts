@@ -123,7 +123,7 @@ export const downloadLicenseApplication = async (
   options?: DownloadLicenseOptions,
 ): Promise<string> => {
   if (application.status !== 'ISSUED') {
-    throw new Error('仅已签发状态的 License 申请可以下载')
+    throw new Error('仅已签发状态的授权申请可以下载')
   }
   const { blob, contentDisposition } = await licenseApplicationApi.exportDocument(application.id)
   const fileName = resolveLicenseDownloadFileName({

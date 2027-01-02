@@ -43,8 +43,8 @@ const FutureBusinessDateStringSchema = BusinessDateStringSchema.refine(
   '到期时间必须晚于今天'
 )
 
-export const TRIAL_PERMANENT_ERROR = '试用 License 不能设为永久'
-export const TRIAL_EXPIRY_REQUIRED_ERROR = '试用 License 必须填到期日期，且要晚于今天。'
+export const TRIAL_PERMANENT_ERROR = '试用授权不能设为永久'
+export const TRIAL_EXPIRY_REQUIRED_ERROR = '试用授权必须填到期日期，且要晚于今天。'
 
 // ===== License 申请基础类型（含补充字段）=====
 export const LicenseApplicationSchema = z.object({
@@ -115,14 +115,14 @@ export const LicenseApplicationCreateSchema = LicenseApplicationSchema.omit({
 }).superRefine((data, context) => {
   // 正式版必须关联合同
   if (data.license_type === 'OFFICIAL' && data.contract_id === null) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: '正式版 License 必须关联合同', path: ['contract_id'] })
+    context.addIssue({ code: z.ZodIssueCode.custom, message: '正式授权必须关联合同', path: ['contract_id'] })
   }
   if (data.is_permanent) {
     if (data.license_type !== 'OFFICIAL') {
       context.addIssue({ code: z.ZodIssueCode.custom, message: TRIAL_PERMANENT_ERROR, path: ['is_permanent'] })
     }
     if (data.expiry_date !== null) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: '永久 License 不能填写到期时间', path: ['expiry_date'] })
+      context.addIssue({ code: z.ZodIssueCode.custom, message: '永久授权不能填写到期时间', path: ['expiry_date'] })
     }
     return
   }
@@ -158,7 +158,7 @@ export type LicenseApplicationApprove = z.infer<typeof LicenseApplicationApprove
 
 // ===== License 申请审批请求（完整版本）=====
 export const LicenseApplicationApproveFullSchema = z.object({
-  license_info: z.string().min(1, 'License 信息不能为空'),
+  license_info: z.string().min(1, '授权信息不能为空'),
   comment: z.string().nullable()
 })
 

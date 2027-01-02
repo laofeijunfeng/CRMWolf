@@ -68,7 +68,7 @@ interface Props {
   hideHeader?: boolean
   /**
    * 内部下钻栈的最大节点数（含旅程）：并排右栏传 2（路径最多三段：客户 › 旅程 › 单据）；
-   * 独立旅程抽屉的并排传 3（旅程 › 回款计划 › 回款记录）。
+   * 独立旅程抽屉的并排传 3，电脑端实际只用到两段——回款记录在旅程里有自己的卡片，不必先进回款计划。
    */
   maxDepth?: number
   /**
@@ -121,6 +121,13 @@ interface JourneyContentExpose {
   handleMobileAddSelect?: (id: string) => void
 }
 
+/** 右栏里的单据暴露给本宿主的三样：重读，以及商机 / 合同才有的「问助手」 */
+interface FocusRecordExpose {
+  refresh?: () => Promise<unknown>
+  canAskAssistant?: boolean
+  askAssistant?: () => void
+}
+
 interface SelectedPaymentRecord {
   record: PaymentRecordInfo
   stageName: string
@@ -160,8 +167,8 @@ const journeyContentRef = ref<JourneyContentExpose | null>(null)
 const journeyContentContainerRef = ref<HTMLElement | null>(null)
 const shellRef = ref<ShellExpose | null>(null)
 
-/** 右栏里的合同：它的「问助手」放到右栏抬头行尾 */
-const focusContractRef = ref<{ askAssistant: () => void; canAskAssistant: boolean } | null>(null)
+/** 右栏里正打开的单据（六类共用一个引用，同一时刻只有一份） */
+const focusRecordRef = ref<FocusRecordExpose | null>(null)
 const notePaneRef = ref<CollaborationNotePaneHeaderRef | null>(null)
 const openedNoteSnapshot = ref<CollaborationNoteResponse | null>(null)
 const noteForceReadonly = ref(false)
@@ -180,7 +187,7 @@ const addToCampaignOpen = ref(false)
 const detailContextStack = useDetailContextStack(props.maxDepth)
 const contextTriggers = new Map<string, HTMLElement>()
 const planSnapshots = new Map<string, PaymentPlanResponse>()
-// 最近打开过的记录：‹ 回旅程后它那一行仍高亮（展开块也保持），换旅程才清
+// 最近打开过的记录：‹ 回旅程后它那一行仍高亮，换旅程或这条被删掉才清
 const lastRecordNode = ref<DetailContextNode | null>(null)
 
 const journeyLabel = (): string => {
@@ -312,8 +319,9 @@ const isDealNoteFocused = computed<boolean>(() => currentNode.value?.type === 'd
 const licenseCanDelete = computed<boolean>(() => journeyContentRef.value?.canDeleteLicenseApplication === true)
 const showContextHeader = computed<boolean>(() =>
   !props.hideHeader && !isSplitLayout.value && (props.contextPrefix.length > 0 || detailContextStack.depth.value > 1))
-const isRecordNode = (node: DetailContextNode | null): node is DetailContextNode & { type: 'contract' | 'payment-plan' | 'invoice' | 'license' } =>
-  node !== null && (node.type === 'contract' || node.type === 'payment-plan' || node.type === 'invoice' || node.type === 'license')
+type RecordNodeType = Exclude<DetailContextNode['type'], 'customer' | 'journey' | 'deal-note'>
+const isRecordNode = (node: DetailContextNode | null): node is DetailContextNode & { type: RecordNodeType } =>
+  node !== null && node.type !== 'customer' && node.type !== 'journey' && node.type !== 'deal-note'
 
 // ==================== 并排布局（layout="split"）：旅程是目录，记录是焦点 ====================
 const isSplitLayout = computed<boolean>(() => props.layout === 'split')
@@ -335,12 +343,17 @@ const shellBindings = computed<Record<string, unknown>>(() => (isSplitLayout.val
   ? { mode: splitMode.value, path: splitPath.value, drilled: splitDrilled.value, closeLabel: '关闭业务旅程详情' }
   : { nodes: displayNodes.value, canGoBack: canGoBack.value, showHeader: showContextHeader.value }))
 
-// 右栏正打开（或最近打开过）的那条记录：旅程里的入口行与记录行按它高亮，‹ 回旅程时展开块保持
+// 右栏正打开（或最近打开过）的那条记录：旅程里的记录行按它高亮，‹ 回旅程后仍认得出刚看的是哪条；
+// 右栏是长期笔记时只高亮笔记卡
 const activeRecord = computed(() => {
+  if (isDealNoteFocused.value) return null
   const node = isRecordNode(currentNode.value) ? currentNode.value : lastRecordNode.value
   return isRecordNode(node) ? { kind: node.type, id: node.id } : null
 })
 const canGoBack = computed<boolean>(() => showContextHeader.value)
+/** 右栏里的商机 / 合同能带进助手：「问助手」放在右栏抬头行尾，由画那条抬头的一层来放（本宿主，或外层抽屉） */
+const canAskAssistant = computed<boolean>(() => !isDealNoteFocused.value && focusRecordRef.value?.canAskAssistant === true)
+const askAssistant = (): void => { focusRecordRef.value?.askAssistant?.() }
 
 function resetContextState(): void {
   detailContextStack.reset([createJourneyNode()])
@@ -467,7 +480,7 @@ async function handleViewContract(contract: ContractListResponse): Promise<void>
   detailContextStack.push(contractNode)
 }
 
-// v3 图 75 / 88：旅程入口行（只有一份）或展开块里的记录行点了一条，右栏直接换成那份单据，路径末段是记录名
+// 旅程卡片里点一行，右栏直接换成那份单据，路径末段是记录名
 async function handleViewInvoice(application: InvoiceApplicationResponse): Promise<void> {
   if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const journeyNode = detailContextStack.nodes.value[0]
@@ -489,10 +502,20 @@ async function handleViewLicense(application: LicenseApplicationResponse): Promi
   detailContextStack.push(licenseNode)
 }
 
-async function handleLicenseDeleted(): Promise<void> {
+/** 一条记录被删掉了：右栏正开着它就退回旅程，左栏也不再高亮它 */
+function forgetDeletedRecord(type: RecordNodeType, id: string): void {
+  if (lastRecordNode.value?.type === type && lastRecordNode.value.id === id) lastRecordNode.value = null
+  const node = currentNode.value
   const journeyNode = detailContextStack.nodes.value[0]
-  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  if (node?.type !== type || node.id !== id || journeyNode === undefined) return
   detailContextStack.reset([journeyNode])
+}
+
+/** 从右栏底栏删的（授权草稿、回款计划）：旅程自己还不知道，退回后重读 */
+async function handleFocusRecordDeleted(): Promise<void> {
+  const node = currentNode.value
+  if (!isRecordNode(node)) return
+  forgetDeletedRecord(node.type, node.id)
   await refreshJourneyAfterChildAction()
 }
 
@@ -500,7 +523,7 @@ function handleInvoiceVisibleChange(open: boolean): void {
   if (!open) void handleContextBack()
 }
 
-// 商机入口行：点行直接进商机详情（路径 客户 › 旅程 › 商机名）
+// 商机行：点行直接进商机详情（路径 客户 › 旅程 › 商机名）
 async function handleViewOpportunity(opportunity: Opportunity): Promise<void> {
   if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
   const journeyNode = detailContextStack.nodes.value[0]
@@ -532,19 +555,36 @@ async function handleViewPaymentPlan(planId: number, plan?: PaymentPlanResponse)
   detailContextStack.push(planNode)
 }
 
-function handlePaymentRecord(record: PaymentRecordInfo): void {
-  // 已到深度上限（并排右栏）：记录行只保留行内操作，不再往下点
-  if (detailContextStack.depth.value >= props.maxDepth) return
-  const planNode = detailContextStack.current.value
-  if (planNode?.type !== 'payment-plan') return
-  const plan = planSnapshots.get(planNode.id) ?? null
+function selectPaymentRecord(record: PaymentRecordInfo, plan: PaymentPlanResponse | null, stageName: string): void {
   selectedPaymentRecord.value = {
     record,
-    stageName: plan?.stage_name ?? planNode.label,
+    stageName,
     approval: record.approval
       ?? (plan?.latest_record_id === record.id ? plan.latest_approval : null)
       ?? null,
   }
+}
+
+// 「回款记录」卡的一行：直接进回款记录详情，不先经过它的回款计划
+async function handleViewPaymentRecord(record: PaymentRecordInfo, plan: PaymentPlanResponse): Promise<void> {
+  if (isDealNoteFocused.value && !(await guardDirtyNote('leave'))) return
+  const journeyNode = detailContextStack.nodes.value[0]
+  if (journeyNode === undefined || journeyNode.type !== 'journey') return
+  selectPaymentRecord(record, plan, plan.stage_name)
+  const recordNode = createRecordNode(record, String(plan.id))
+  rememberTrigger(recordNode)
+  detailContextStack.reset([journeyNode])
+  detailContextStack.push(recordNode)
+}
+
+// 手机：在回款计划详情里点它的一条回款记录，再往下一层
+function handlePaymentRecord(record: PaymentRecordInfo): void {
+  // 已到深度上限：记录行只保留行内操作，不再往下点
+  if (detailContextStack.depth.value >= props.maxDepth) return
+  const planNode = detailContextStack.current.value
+  if (planNode?.type !== 'payment-plan') return
+  const plan = planSnapshots.get(planNode.id) ?? null
+  selectPaymentRecord(record, plan, plan?.stage_name ?? planNode.label)
   const recordNode = createRecordNode(record, planNode.id)
   rememberTrigger(recordNode)
   detailContextStack.push(recordNode)
@@ -616,9 +656,23 @@ defineExpose({
     return true
   },
   nodes: displayNodes,
+  canAskAssistant,
+  askAssistant,
   /** 并排布局下外壳要跟着变宽（DetailSheetContent 的 split）；单栏栈永远是 single */
   splitMode,
 })
+
+/** 右栏开着的那份单据重读一次 */
+async function refreshFocusRecord(): Promise<void> {
+  if (!isRecordNode(currentNode.value)) return
+  await focusRecordRef.value?.refresh?.()
+}
+
+/** 在左栏的行上办完了事（登记回款、编辑计划、推进阶段……）：右栏开着的单据跟着重读，不留旧数字 */
+async function handleJourneyRefresh(): Promise<void> {
+  emit('refresh')
+  await refreshFocusRecord()
+}
 
 async function refreshJourneyAfterChildAction(): Promise<boolean> {
   try {
@@ -672,7 +726,7 @@ async function handleContractSuccess(): Promise<void> {
   contractDialogOpen.value = false
   editingContract.value = null
   fixedContractOpportunity.value = null
-  await refreshJourneyAfterChildAction()
+  await Promise.all([refreshJourneyAfterChildAction(), refreshFocusRecord()])
 }
 
 async function handleDeleteContract(contract: ContractListResponse): Promise<void> {
@@ -681,11 +735,7 @@ async function handleDeleteContract(contract: ContractListResponse): Promise<voi
 
   try {
     await contractApi.deleteContract(contract.id)
-    const viewingNode = detailContextStack.current.value
-    if (viewingNode?.type === 'contract' && viewingNode.id === String(contract.id)) {
-      const journeyNode = detailContextStack.nodes.value[0]
-      detailContextStack.reset(journeyNode === undefined ? [] : [journeyNode])
-    }
+    forgetDeletedRecord('contract', String(contract.id))
     toast.success('合同删除成功')
     await refreshJourneyAfterChildAction()
   } catch (error) {
@@ -842,7 +892,7 @@ function handleCampaignAdded(): void {
         :note-active-in-split="isSplitLayout && isDealNoteFocused"
         @back="emit('close')"
         @close="handleContextClose"
-        @refresh="emit('refresh')"
+        @refresh="handleJourneyRefresh"
         @create-contract="handleCreateContract"
         @edit-contract="handleEditContract"
         @delete-contract="handleDeleteContract"
@@ -850,9 +900,11 @@ function handleCampaignAdded(): void {
         @withdraw-contract-approval="handleWithdrawContractApproval"
         @view-contract="handleViewContract"
         @view-payment-plan="handleViewPaymentPlan"
+        @view-payment-record="handleViewPaymentRecord"
         @view-invoice="handleViewInvoice"
         @view-license="handleViewLicense"
         @view-opportunity="handleViewOpportunity"
+        @record-deleted="(kind, id) => forgetDeletedRecord(kind, String(id))"
         @open-note="handleOpenDealNote($event, false, false)"
         @open-note-history="handleOpenDealNote($event, false, true)"
       />
@@ -863,9 +915,9 @@ function handleCampaignAdded(): void {
       <CollaborationNoteHeaderBar part="title" :pane="notePaneRef" />
     </template>
 
-    <template v-if="isDealNoteFocused || focusContractRef?.canAskAssistant" #focus-extra>
+    <template v-if="isDealNoteFocused || canAskAssistant" #focus-extra>
       <CollaborationNoteHeaderBar v-if="isDealNoteFocused" part="actions" :pane="notePaneRef" />
-      <AskAssistantButton v-else-if="focusContractRef?.canAskAssistant" @click="focusContractRef.askAssistant()" />
+      <AskAssistantButton v-else @click="askAssistant" />
     </template>
 
     <template #focus>
@@ -885,6 +937,7 @@ function handleCampaignAdded(): void {
     />
 
     <OpportunityDetailContent v-bind="elevated ? { elevated: true } : {}"
+      ref="focusRecordRef"
       v-if="currentOpportunityId !== null"
       :key="`opportunity-${currentOpportunityId}`"
       :opportunity-id="currentOpportunityId"
@@ -898,7 +951,7 @@ function handleCampaignAdded(): void {
     />
 
     <ContractDetailContent v-bind="elevated ? { elevated: true } : {}"
-      ref="focusContractRef"
+      ref="focusRecordRef"
       v-if="currentContractId !== null"
       :key="`contract-${currentContractId}`"
       :contract-id="currentContractId"
@@ -913,14 +966,16 @@ function handleCampaignAdded(): void {
     />
 
     <PaymentPlanDetailContent v-bind="elevated ? { elevated: true } : {}"
+      ref="focusRecordRef"
       v-if="currentNode?.type === 'payment-plan'"
       :key="`plan-${currentPlanId}`"
       :plan-id="currentPlanId"
+      :plan-number="planSnapshots.get(String(currentPlanId))?.plan_number"
       :visible="true"
       embedded
       hide-journey-link
-      :records-interactive="(maxDepth ?? 5) > 2"
       @refresh="refreshJourneyAfterChildAction"
+      @deleted="handleFocusRecordDeleted"
       @record-click="handlePaymentRecord"
       @view-approval="handlePaymentRecord"
       @view-contract="handlePlanViewContract"
@@ -930,6 +985,7 @@ function handleCampaignAdded(): void {
     />
 
     <InvoiceDetailSheet
+      ref="focusRecordRef"
       v-if="currentInvoiceId !== null"
       :key="`invoice-${currentInvoiceId}`"
       :invoice-id="currentInvoiceId"
@@ -942,17 +998,19 @@ function handleCampaignAdded(): void {
     />
 
     <LicenseApplicationDetailContent
+      ref="focusRecordRef"
       v-if="currentLicenseId !== null"
       :key="`license-${currentLicenseId}`"
       :application-id="currentLicenseId"
       :application="selectedLicense"
       :can-delete="licenseCanDelete"
       @refresh="refreshJourneyAfterChildAction"
-      @deleted="handleLicenseDeleted"
+      @deleted="handleFocusRecordDeleted"
       @close="handleContextClose"
     />
 
     <PaymentRecordDetailContent
+      ref="focusRecordRef"
       v-if="currentNode?.type === 'payment-record'"
       :key="`record-${currentRecordId}`"
       :record-id="currentRecordId"

@@ -1,10 +1,14 @@
 <script setup lang="ts">
+/**
+ * PaymentRecordList.vue - 手机端回款计划详情里的回款记录卡片列表
+ *
+ * 电脑端的回款记录在业务旅程的「回款记录」卡（JourneyPaymentRecordsPanel）。
+ */
 import { Eye, FilePenLine, ReceiptText, Trash2 } from 'lucide-vue-next'
 import AmountText from '@/components/crmwolf/AmountText.vue'
 import ListCard from '@/components/crmwolf/ListCard.vue'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { Button } from '@/components/ui/button'
-import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentRecordInfo } from '@/api/payment'
 import { formatLocalDate } from '@/utils/format'
@@ -16,21 +20,12 @@ interface Props {
   canRegister?: boolean
   canDelete?: boolean | PaymentRecordDeletePredicate
   canEditRecord?: (record: PaymentRecordInfo) => boolean
-  /**
-   * card：ListCard 卡片（合同抽屉、移动端回款计划抽屉）；
-   * rows：纸面抽屉行型，自带「回款记录 · N」分组头，登记入口在分组头，行内只留图标操作。
-   */
-  variant?: 'card' | 'rows'
-  /** 行能否点开回款记录详情；并排右栏到回款计划就不再往下点，行只留行内操作 */
-  interactive?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
   canRegister: true,
   canDelete: false,
-  canEditRecord: () => true,
-  variant: 'card',
-  interactive: true
+  canEditRecord: () => true
 })
 
 const emit = defineEmits<{
@@ -52,21 +47,9 @@ const formatCreator = (record: PaymentRecordInfo): string => {
   return creatorName === undefined || creatorName === '' ? '未知登记人' : creatorName
 }
 
-const formatPayer = (record: PaymentRecordInfo): string => {
-  const payerName = record.actual_payer_name?.trim()
-  return payerName === undefined || payerName === '' ? '-' : payerName
-}
-
 const formatInvoiceCount = (record: PaymentRecordInfo): string => {
   const count = record.invoice_application_count ?? 0
   return count > 0 ? `${count} 张发票` : '未关联发票'
-}
-
-const formatSub = (record: PaymentRecordInfo): string => {
-  const parts = [`登记人：${formatCreator(record)}`, formatInvoiceCount(record)]
-  const notes = record.notes?.trim()
-  if (notes !== undefined && notes !== '') parts.push(notes)
-  return parts.join(' · ')
 }
 
 const hasApprovalState = (record: PaymentRecordInfo): boolean => {
@@ -101,7 +84,7 @@ const handleViewApproval = (record: PaymentRecordInfo): void => {
 }
 
 const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
-  { label: '查看审批', icon: Eye, visible: props.interactive && hasApprovalState(record), handler: () => handleViewApproval(record) },
+  { label: '查看审批', icon: Eye, visible: hasApprovalState(record), handler: () => handleViewApproval(record) },
   { id: 'edit', label: '编辑', icon: FilePenLine, visible: canEditPaymentRecord(record), handler: () => handleEditRecord(record) },
   {
     id: 'delete',
@@ -116,86 +99,10 @@ const recordRowActions = (record: PaymentRecordInfo): ActionConfig[] => [
 </script>
 
 <template>
-  <!-- rows（纸面抽屉）：有记录才出现这一组，登记入口在抽屉底栏；空态不留「暂无」 -->
-  <DetailGroup
-    v-if="variant === 'rows' && records.length > 0"
-    title="回款记录"
-    :count="records.length"
-    :action-label="canRegister ? '登记回款' : undefined"
-    data-testid="payment-record-list"
-    :data-record-count="records.length"
-    @action="handleRegister"
-  >
-    <DetailRowList
-      plain-rows
-      :items="records"
-      :row-interactive="interactive"
-      @row-click="handleRecordClick"
-    >
-      <template #empty>
-        <div class="flex w-full min-h-10 items-center px-2 text-body text-muted-foreground" role="status">
-          暂无回款记录
-        </div>
-      </template>
-
-      <template #itemMain="{ item }">
-        <EntityRow :name="formatPayer(item)" :sub="formatSub(item)">
-          <template #badges>
-            <StatusBadge type="paymentConfirmation" :status="item.confirmation_status ?? 'PENDING'" />
-          </template>
-          <template #amount>
-            <AmountText :value="item.actual_amount" />
-          </template>
-          <template #meta>
-            <span class="whitespace-nowrap text-caption tabular-nums text-muted-foreground">
-              {{ formatDate(item.payment_date) }}
-            </span>
-          </template>
-          <template #actions>
-            <Button
-              v-if="canEditPaymentRecord(item)"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              type="button"
-              :aria-label="`编辑 ${formatDate(item.payment_date)} 回款记录`"
-              @click.stop="handleEditRecord(item)"
-            >
-              <FilePenLine aria-hidden="true" />
-            </Button>
-            <Button
-              v-if="canDeleteRecord(item)"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              type="button"
-              :aria-label="`删除 ${formatDate(item.payment_date)} 回款记录`"
-              @click.stop="handleDeleteRecord(item)"
-            >
-              <Trash2 class="record-delete-icon" aria-hidden="true" />
-            </Button>
-            <Button
-              v-if="interactive && hasApprovalState(item)"
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7"
-              type="button"
-              :aria-label="`查看 ${formatDate(item.payment_date)} 回款审批`"
-              @click.stop="handleViewApproval(item)"
-            >
-              <Eye aria-hidden="true" />
-            </Button>
-          </template>
-        </EntityRow>
-      </template>
-    </DetailRowList>
-  </DetailGroup>
-
   <ListCard
-    v-else
     title="回款记录"
     :items="records"
-    :row-interactive="interactive"
+    row-interactive
     empty-text="暂无回款记录"
     :row-actions="recordRowActions"
     data-testid="payment-record-list"

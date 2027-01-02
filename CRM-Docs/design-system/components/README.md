@@ -20,7 +20,7 @@
 | [浮层表面](overlay.md) | 统一菜单、面板、提示和模态外壳。 |
 | [模态框与抽屉](modal-sheet.md) | 承载临时上下文任务。 |
 | [详情抽屉](detail-sheet.md) | 页面级详情与编辑抽屉。 |
-| [纸面骨架与行型库](detail-sheet-rows.md) | 抽屉的顶栏、信息条、单栏分组、入口清单、纸面清单与行型选型。 |
+| [抽屉骨架与记录行](detail-sheet-rows.md) | 抽屉的白顶栏、摘要托盘、灰画布、白卡与唯一的记录行。 |
 | [确认对话框](confirm-dialog.md) | 确认、删除与放弃更改。 |
 | [审批通知](approval-notification.md) | 审批入口和待办语义。 |
 

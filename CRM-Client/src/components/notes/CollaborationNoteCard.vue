@@ -12,8 +12,9 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-vue-next'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { DetailGroup } from '@/components/ui/detail-sheet'
+import { DetailGroup, type DetailGroupState } from '@/components/ui/detail-sheet'
 import {
   collaborationNoteApi,
   type CollaborationNoteResponse,
@@ -83,18 +84,12 @@ const scopePillText = computed(() => {
   return 'AI 持续提炼'
 })
 
-const actionLabel = computed(() => {
-  if (props.compactMobile) return '展开'
-  if (effectiveReadonly.value) {
-    return (props.note?.version_count ?? 0) > 0 ? '右栏展开 / 历史版本' : '右栏查看'
-  }
-  if (props.note?.exists === true) {
-    return '右栏查看 / 微调'
-  }
-  return '右栏编写'
-})
-
 const isAvailable = computed(() => props.note === null || props.note.available)
+
+const cardState = computed<DetailGroupState>(() => {
+  if (props.error !== null && props.error !== '') return 'error'
+  return props.loading && props.note === null ? 'loading' : 'ready'
+})
 
 const footerMetadata = computed(() => formatNoteFooterMetadata(props.note))
 const refiningNotice = computed(() => formatNoteRefiningNotice(props.note))
@@ -261,7 +256,7 @@ async function handleTriggerRefine(): Promise<void> {
             </span>
           </div>
           <span v-if="isAvailable" class="inline-flex shrink-0 items-center gap-0.5 text-caption font-medium text-brand">
-            {{ actionLabel }}
+            展开
             <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
           </span>
         </div>
@@ -325,7 +320,7 @@ async function handleTriggerRefine(): Promise<void> {
   <button
     v-else-if="activeInSplit"
     type="button"
-    class="flex w-full cursor-pointer items-center justify-between gap-space-2 rounded-xl border border-brand/25 bg-brand/5 px-space-4 py-space-3 text-left transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+    class="flex min-h-touch-target w-full cursor-pointer items-center justify-between gap-space-2 rounded-lg border border-brand/40 bg-card px-space-4 py-space-2 text-left shadow-1 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
     :data-testid="`collab-note-section-${scopeHint}`"
     @click="handleOpen"
   >
@@ -348,64 +343,34 @@ async function handleTriggerRefine(): Promise<void> {
     title="客户长期笔记"
     :icon="FileText"
     tone="brand"
+    :state="cardState"
     :data-testid="`collab-note-section-${scopeHint}`"
+    @retry="emit('retry')"
   >
-    <template #headerExtra>
-      <span
-        class="inline-flex items-center whitespace-nowrap rounded-pill bg-surface-inset px-space-2 py-0.5 text-caption font-medium text-muted-foreground"
-        data-testid="collab-note-scope-badge"
-      >
-        {{ scopePillText }}
-      </span>
+    <template #titleExtra>
+      <Badge variant="status" data-tone="neutral" data-testid="collab-note-scope-badge">{{ scopePillText }}</Badge>
     </template>
 
-    <template v-if="isAvailable && (error === null || error === '')" #action>
-      <button
-        type="button"
-        class="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-space-1 py-0.5 text-caption font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
-        data-testid="collab-note-open-btn"
-        @click="handleOpen"
-      >
-        {{ actionLabel }}
-        <ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
-      </button>
+    <template v-if="isAvailable && cardState !== 'error'" #action>
+      <Button type="button" variant="link" size="sm" class="p-0" data-testid="collab-note-open-btn" @click="handleOpen">
+        打开
+        <ChevronRight aria-hidden="true" />
+      </Button>
     </template>
 
-    <div
-      v-if="error !== null && error !== ''"
-      class="rounded-md bg-surface-inset px-space-3 py-space-2"
-    >
-      <div class="flex items-center justify-between gap-space-2">
-        <span class="text-caption text-muted-foreground">{{ error }}</span>
-        <Button type="button" variant="outline" size="sm" @click="emit('retry')">
-          <RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
-          重试
-        </Button>
-      </div>
-    </div>
-
-    <div
-      v-else-if="loading && note === null"
-      class="py-space-2 text-caption text-muted-foreground"
-    >
-      正在加载客户长期笔记…
-    </div>
-
-    <div
-      v-else-if="note !== null && !note.available"
-      class="py-space-2 text-caption text-muted-foreground"
+    <p
+      v-if="note !== null && !note.available"
+      class="m-0 text-caption text-muted-foreground"
       data-testid="collab-note-unavailable"
     >
-      <p class="m-0">
-        {{ note.unavailable_reason ?? '当前单据暂不可查看客户长期笔记' }}
-      </p>
-    </div>
+      {{ note.unavailable_reason ?? '当前单据暂不可查看客户长期笔记' }}
+    </p>
 
     <div v-else class="flex flex-col gap-space-2">
       <div
         role="button"
         tabindex="0"
-        class="flex w-full cursor-pointer flex-col gap-space-2 rounded-md bg-surface-inset px-space-3 py-space-3 text-left transition-colors hover:bg-wash-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        class="flex w-full cursor-pointer flex-col gap-space-2 rounded-md border border-hairline bg-surface-inset px-space-4 py-space-3 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
         data-testid="collab-note-card"
         @click="handleOpen"
         @keydown.enter.self="handleOpen"
@@ -417,7 +382,7 @@ async function handleTriggerRefine(): Promise<void> {
               {{ note.title !== '' ? note.title : '客户长期笔记' }}
             </span>
             <span
-              class="shrink-0 rounded-sm bg-card px-space-2 py-0.5 text-caption font-medium text-muted-foreground tabular-nums"
+              class="shrink-0 rounded-sm border border-hairline bg-card px-space-2 py-0.5 text-caption font-medium text-muted-foreground tabular-nums"
               data-testid="collab-note-version-pill"
             >
               v{{ note.version }}

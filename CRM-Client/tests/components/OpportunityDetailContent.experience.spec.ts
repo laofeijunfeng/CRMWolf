@@ -45,6 +45,7 @@ vi.mock('vue-router', () => ({
     props: { to: [String, Object] },
     setup: (_, { slots }) => () => h('a', slots.default?.()),
   }),
+  useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/api/opportunity', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/opportunity')>()
@@ -306,6 +307,7 @@ describe('OpportunityDetailContent experience states', () => {
     expect(wrapper.text()).not.toContain('发票')
     expect(wrapper.text()).not.toContain('许可')
   })
+
   it('enables loss for a won opportunity without an active contract', async () => {
     opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture({
       status: OpportunityStatus.WON,

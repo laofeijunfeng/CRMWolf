@@ -6,12 +6,14 @@ import type { PaymentPlanResponse, PaymentRecordInfo, PaymentRecordCreate, Payme
 
 const paymentApi = vi.hoisted(() => ({
   getPaymentPlanDetail: vi.fn(),
+  deletePaymentPlan: vi.fn(),
   createPaymentRecord: vi.fn(),
   updatePaymentRecord: vi.fn(),
   resolvePaymentRecordWithRetry: vi.fn(),
 }))
 const handleApiError = vi.hoisted(() => vi.fn())
 const handleOutcomeUnknown = vi.hoisted(() => vi.fn())
+const confirmDelete = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -22,7 +24,7 @@ const approvalStore = vi.hoisted(() => ({
   submitEntity: vi.fn(),
 }))
 
-// v2 只改桌面版面：桌面不再有「查看客户 / 查看合同」互链，手机路径（原地替换下钻）仍保留这两个入口。
+// 桌面只讲这份计划自己；手机路径（原地替换下钻）仍有「查看客户 / 查看合同」与回款记录列表。
 // 工厂在首次导入该模块时才执行（静态 import 已就绪），可以直接用顶部的 ref。
 vi.mock('@/composables/useMobileViewport', () => ({ useMobileViewport: () => ref(viewport.mobile) }))
 
@@ -48,29 +50,6 @@ vi.mock('@/components/business-journey/DealJourneyDetailHost.vue', () => ({
     setup(_, { expose }) {
       expose({ nodes: hostNodes, back: hostCalls.back, navigate: hostCalls.navigate })
       return () => h('div', { 'data-testid': 'journey-host-stub' })
-    },
-  }),
-}))
-
-/** 右栏里的回款记录正文：暴露 refresh（计划刷新后跟着重载），能发编辑 / 重新提交 / 刷新 */
-const recordPaneRefresh = vi.hoisted(() => vi.fn())
-vi.mock('@/components/panels/PaymentRecordDetailContent.vue', () => ({
-  default: defineComponent({
-    name: 'PaymentRecordDetailContent',
-    props: {
-      recordId: { type: Number, default: null },
-      record: { type: Object as PropType<PaymentRecordInfo | null>, default: null },
-      approval: { type: Object as PropType<Record<string, unknown> | null>, default: null },
-      embedded: Boolean,
-      hideJourneyLink: Boolean,
-    },
-    emits: ['close', 'view-journey', 'edit', 'resubmit', 'refresh'],
-    setup(_, { expose, emit }) {
-      expose({ refresh: recordPaneRefresh })
-      return () => h('div', { 'data-testid': 'record-pane' }, [
-        h('button', { 'data-testid': 'record-pane-edit', onClick: () => emit('edit') }, '编辑'),
-        h('button', { 'data-testid': 'record-pane-resubmit', onClick: () => emit('resubmit') }, '重新提交'),
-      ])
     },
   }),
 }))
@@ -120,6 +99,8 @@ vi.mock('@/utils/errorHandler', () => ({
 }))
 
 vi.mock('vue-sonner', () => ({ toast }))
+
+vi.mock('@/utils/confirmDialog', () => ({ confirmDelete }))
 
 vi.mock('@/stores/approval', () => ({
   useApprovalStore: () => approvalStore,
@@ -369,8 +350,18 @@ vi.mock('@/components/dialogs/EditRecordDialog.vue', () => ({
   }),
 }))
 
+vi.mock('@/components/dialogs/PaymentPlanFormDialog.vue', () => ({
+  default: defineComponent({
+    name: 'PaymentPlanFormDialog',
+    props: { open: Boolean },
+    emits: ['update:open', 'success'],
+    setup: (props) => () => (props.open ? h('div', { 'data-testid': 'plan-form-dialog' }) : null),
+  }),
+}))
+
 import PaymentPlanDetailSheet from '@/components/panels/PaymentPlanDetailSheet.vue'
 import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
+import { usePermissionStore } from '@/stores/permissions'
 
 const paymentRecordFixture = (): PaymentRecordInfo => ({
   id: 501,
@@ -415,6 +406,12 @@ const getButtonByText = (wrapper: VueWrapper, text: string): DOMWrapper<Element>
 const hasButton = (wrapper: VueWrapper, text: string): boolean =>
   wrapper.findAll('button').some((candidate) => candidate.text().includes(text))
 
+const grantPermissions = (...codes: string[]): void => {
+  const store = usePermissionStore()
+  store.loadState = 'ready'
+  store.permissions = codes.map((code) => ({ code })) as typeof store.permissions
+}
+
 describe('PaymentPlanDetailSheet', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -429,7 +426,8 @@ describe('PaymentPlanDetailSheet', () => {
     hostNodes.value = []
   })
 
-  it('loads and renders the payment plan single-panel sheet foundation', async () => {
+  it('on desktop shows only the plan itself: amounts, date, party and customer, no contract, invoices or nested records', async () => {
+    paymentApi.getPaymentPlanDetail.mockResolvedValue(paymentPlanFixture({ trade_party_name: '上海测试集团' }))
     const wrapper = mount(PaymentPlanDetailSheet, {
       props: {
         visible: true,
@@ -441,60 +439,66 @@ describe('PaymentPlanDetailSheet', () => {
 
     expect(paymentApi.getPaymentPlanDetail).toHaveBeenCalledWith(101)
     expect(wrapper.get('[data-testid="sheet-root"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('二期尾款')
     expect(wrapper.get('[data-testid="status-badge"]').attributes('data-status')).toBe('partial')
-    expect(wrapper.text()).toContain('¥120,000.00')
-    expect(wrapper.text()).toContain('¥60,000.00')
-    expect(wrapper.text()).toContain('上海测试客户')
-    expect(wrapper.text()).toContain('年度服务合同')
-    expect(wrapper.text()).toContain('2026-08-01')
-    expect(wrapper.text()).toContain('¥50,000.00')
-    expect(wrapper.text()).toContain('2 张')
-    expect(wrapper.get('[data-testid="payment-record-list"]').attributes('data-record-count')).toBe('1')
+    expect(wrapper.findAll('.strip__cell').map((cell) => cell.text().replace(/\s+/g, ''))).toEqual([
+      '计划¥120,000.00', '已回款¥60,000.00', '完成度50%', '日期2026-08-01',
+    ])
+    expect(wrapper.findAll('section.grp').map((card) => card.get('h3').text())).toEqual(['计划信息', '审批进度'])
+    const fields = wrapper.get('section.grp').text()
+    for (const text of ['PAY-2026-001', '¥120,000.00', '2026-08-01', '上海测试集团', '上海测试客户']) expect(fields).toContain(text)
+
+    // 合同、开票、收到的每一笔都在业务旅程里看
+    expect(wrapper.text()).not.toContain('年度服务合同')
+    expect(wrapper.text()).not.toContain('¥50,000.00')
+    expect(wrapper.text()).not.toContain('发票')
+    expect(wrapper.find('[data-testid="payment-record-list"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="查看客户 上海测试客户"]').exists()).toBe(false)
   })
 
-  it('on desktop a record row opens in the right pane as a leaf (期次 › 回款记录 #id); the plan stays as the directory without its footer', async () => {
-    const plan = paymentPlanFixture({
-      deal_journey_public_id: 'dj-1',
-      deal_journey_name: '星衡云平台年度授权采购',
-      deal_journey_customer_public_id: 'cus_303',
-      deal_journey_customer_name: '上海测试客户',
-    })
-    paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
-    const wrapper = mount(PaymentPlanDetailSheet, {
-      props: { visible: true, planId: 101 },
-      attachTo: document.body,
-    })
-    mounted.push(wrapper)
+  it('on desktop edits and deletes the plan from the footer, each behind its own permission and the plan state', async () => {
+    grantPermissions('payment:plan:edit', 'payment:plan:delete')
+    const open = paymentPlanFixture({ status: 'PENDING', paid_amount: 0, remaining_amount: 120000, payment_records: [] })
+    const mountPlan = async (plan: PaymentPlanResponse): Promise<VueWrapper> => {
+      paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
+      const wrapper = mount(PaymentPlanDetailSheet, { props: { visible: true, planId: 101 }, attachTo: document.body })
+      mounted.push(wrapper)
+      await flushPromises()
+      return wrapper
+    }
+    const offers = (wrapper: VueWrapper) => ['编辑', '删除'].filter((text) => hasButton(wrapper, text))
+
+    // 收过款的只能改不能删；结清、作废的都不能动
+    expect(offers(await mountPlan(paymentPlanFixture()))).toEqual(['编辑'])
+    expect(offers(await mountPlan({ ...open, status: 'COMPLETED' }))).toEqual([])
+    expect(offers(await mountPlan({ ...open, status: 'INVALIDATED' }))).toEqual([])
+
+    const wrapper = await mountPlan(open)
+    expect(offers(wrapper)).toEqual(['编辑', '删除'])
+    await getButtonByText(wrapper, '编辑').trigger('click')
+    expect(wrapper.find('[data-testid="plan-form-dialog"]').exists()).toBe(true)
+    paymentApi.getPaymentPlanDetail.mockClear()
+    wrapper.findComponent({ name: 'PaymentPlanFormDialog' }).vm.$emit('success')
     await flushPromises()
+    expect(paymentApi.getPaymentPlanDetail).toHaveBeenCalledTimes(1)
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
 
-    // 单据之间不互链：客户、合同只以文字出现，跳转经所属业务旅程
-    expect(wrapper.find('[aria-label="查看客户 上海测试客户"]').exists()).toBe(false)
-    expect(wrapper.find('[aria-label="查看合同 年度服务合同"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
-    expect(hasButton(wrapper, '登记回款')).toBe(true)
-
-    await wrapper.get('[data-testid="record-click"]').trigger('click')
+    confirmDelete.mockResolvedValueOnce(false)
+    await getButtonByText(wrapper, '删除').trigger('click')
     await flushPromises()
+    expect(paymentApi.deletePaymentPlan).not.toHaveBeenCalled()
 
-    // 行点击不再交给页面：记录正文嵌在右栏；二级是叶子，不画路径（计划就在左栏）
-    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
-    expect(pathText(wrapper)).toEqual([])
-    // 右栏记录不再放「所属旅程」（从它再下钻会是有去无回的死胡同；旅程入口在左栏抬头）
-    expect(wrapper.findComponent({ name: 'PaymentRecordDetailContent' }).props()).toMatchObject({ recordId: 501, embedded: true, hideJourneyLink: true })
-    expect(wrapper.emitted('record-click')).toBeUndefined()
-    // 计划留在左栏做目录，底栏（登记回款）收起；抽屉没关
-    expect(wrapper.get('[data-testid="payment-record-list"]').exists()).toBe(true)
-    expect(hasButton(wrapper, '登记回款')).toBe(false)
-    expect(wrapper.emitted('update:visible')).toBeUndefined()
+    confirmDelete.mockResolvedValueOnce(true)
+    await getButtonByText(wrapper, '删除').trigger('click')
+    await flushPromises()
+    expect(paymentApi.deletePaymentPlan.mock.calls).toEqual([[101]])
+    // 删掉以后关抽屉、列表刷新
+    expect(wrapper.emitted('update:visible')).toEqual([[false]])
+    expect(wrapper.emitted('refresh')).toHaveLength(2)
 
-    // 行首 × 关右栏：回到单抽屉，底栏回来
-    await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
-    await settle()
-    expect(wrapper.find('[data-testid="record-pane"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
-    expect(hasButton(wrapper, '登记回款')).toBe(true)
-    expect(wrapper.emitted('update:visible')).toBeUndefined()
+    grantPermissions('payment:plan:edit')
+    expect(offers(await mountPlan(open))).toEqual(['编辑'])
+    grantPermissions()
+    expect(offers(await mountPlan(open))).toEqual([])
   })
 
   it('on desktop 所属旅程 opens the journey host in the right pane; the content hands the sheet the full link', async () => {
@@ -516,8 +520,10 @@ describe('PaymentPlanDetailSheet', () => {
     hostNodes.value = [{ label: '星衡云平台年度授权采购' }]
     await flushPromises()
 
-    // 二级不画路径（计划就在左栏）
+    // 二级不画路径（计划就在左栏，底栏收起）
     expect(pathText(wrapper)).toEqual([])
+    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('true')
+    expect(hasButton(wrapper, '登记回款')).toBe(false)
     expect(wrapper.findComponent({ name: 'DealJourneyDetailHost' }).props()).toMatchObject({
       hideHeader: true,
       embedded: true,
@@ -535,6 +541,12 @@ describe('PaymentPlanDetailSheet', () => {
       customerName: '上海测试客户',
     }])
     expect(routerPush).not.toHaveBeenCalled()
+
+    // 行首 × 只关右栏：回到单抽屉，底栏回来
+    await wrapper.get('[data-testid="split-pane-back"]').trigger('click')
+    await settle()
+    expect(wrapper.get('[data-testid="sheet-root"]').attributes('data-split')).toBe('false')
+    expect(hasButton(wrapper, '登记回款')).toBe(true)
     expect(wrapper.emitted('update:visible')).toBeUndefined()
   })
 
@@ -559,51 +571,6 @@ describe('PaymentPlanDetailSheet', () => {
 
     expect(paymentApi.getPaymentPlanDetail).toHaveBeenCalledTimes(1)
     expect(wrapper.emitted('refresh')).toHaveLength(1)
-  })
-
-  it('edit from the right-pane record reuses the plan content\'s edit dialog; the plan refresh then reloads the record', async () => {
-    const wrapper = mount(PaymentPlanDetailSheet, {
-      props: { visible: true, planId: 101 },
-      attachTo: document.body,
-    })
-    mounted.push(wrapper)
-    await flushPromises()
-    await wrapper.get('[data-testid="record-click"]').trigger('click')
-    await flushPromises()
-
-    await wrapper.get('[data-testid="record-pane-edit"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[data-testid="edit-record-dialog"]').exists()).toBe(true)
-
-    await wrapper.get('[data-testid="dialog-submit-btn"]').trigger('click')
-    await flushPromises()
-
-    // 普通编辑：只更新记录，不提交审批；计划重载、页面刷新、右栏记录跟着重载且留在原位
-    expect(paymentApi.updatePaymentRecord).toHaveBeenCalledWith(501, { actual_amount: 55000, payment_date: '2026-07-16' })
-    expect(approvalStore.submitEntity).not.toHaveBeenCalled()
-    expect(recordPaneRefresh).toHaveBeenCalledTimes(1)
-    expect(wrapper.emitted('refresh')).toHaveLength(1)
-    expect(wrapper.find('[data-testid="record-pane"]').exists()).toBe(true)
-  })
-
-  it('resubmit from the right-pane record updates the record and submits approval', async () => {
-    const wrapper = mount(PaymentPlanDetailSheet, {
-      props: { visible: true, planId: 101 },
-      attachTo: document.body,
-    })
-    mounted.push(wrapper)
-    await flushPromises()
-    await wrapper.get('[data-testid="record-click"]').trigger('click')
-    await flushPromises()
-
-    await wrapper.get('[data-testid="record-pane-resubmit"]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-testid="dialog-submit-btn"]').trigger('click')
-    await flushPromises()
-
-    expect(paymentApi.updatePaymentRecord).toHaveBeenCalledWith(501, { actual_amount: 55000, payment_date: '2026-07-16' })
-    expect(approvalStore.submitEntity).toHaveBeenCalledWith('PAYMENT', 501)
-    expect(toast.success).toHaveBeenCalledWith('已重新提交审批', { description: '回款计划详情已同步。' })
   })
 
   it('on mobile the record row still goes to the page and 所属旅程 still routes to the customer journeys tab', async () => {
@@ -804,7 +771,8 @@ describe('PaymentPlanDetailSheet', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
 
-  it('opens edit dialog for normal edit and submits update without approval', async () => {
+  it('on mobile edits a record from the list and submits the update without approval', async () => {
+    viewport.mobile = true
     const plan = paymentPlanFixture()
     paymentApi.getPaymentPlanDetail.mockResolvedValue(plan)
     const wrapper = mount(PaymentPlanDetailSheet, {

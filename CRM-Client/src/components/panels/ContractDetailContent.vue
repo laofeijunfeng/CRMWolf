@@ -2,11 +2,11 @@
 /**
  * ContractDetailContent.vue - 可复用合同详情内容组件
  *
- * 仅负责合同详情内容、数据加载与业务动作意图，不包含 Sheet 外壳。
- * 可被 ContractDetailSheet 和 CustomerDetailSheet 内部下钻复用。
+ * 仅负责合同详情内容、数据加载与业务动作意图，不包含 Sheet 外壳；独立抽屉与业务旅程右栏共用。
+ * 电脑端只讲合同自己：摘要四格 → 附件 → 合同信息 → 审批 → 变更 / 撤销；回款、开票、商机在业务旅程里看。
  */
 import { toast } from 'vue-sonner'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import {
@@ -18,13 +18,11 @@ import {
   CalendarClock,
   CreditCard,
   Download,
-  Eye,
   FileDiff,
   FileText,
   Handshake,
   Hash,
   KeyRound,
-  ListChecks,
   MoreHorizontal,
   Paperclip,
   ReceiptText,
@@ -43,12 +41,12 @@ import {
   DetailSheetField,
   DetailSheetFieldGrid,
   DetailRecordMeta,
+  DetailRecordRow,
+  DetailSheetCanvas,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
-  EventRow,
-  FileRow,
   MobileDetailBar,
   type DetailInfoItem,
   type SpecTableItem
@@ -64,12 +62,8 @@ import {
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import FilePreviewDialog from '@/components/crmwolf/FilePreviewDialog.vue'
-import {
-  formatFileSize,
-  getFileIcon,
-  getFilePreviewKind,
-  getFileTypeLabel
-} from '@/components/crmwolf/filePreview'
+import FileRecordRow from '@/components/crmwolf/FileRecordRow.vue'
+import { formatFileSize, getFileTypeLabel } from '@/components/crmwolf/filePreview'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -86,10 +80,10 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalProgressCard from '@/components/ApprovalProgressCard.vue'
 import ContractFormDialog from '@/components/dialogs/ContractFormDialog.vue'
 import { DataViewStatePanel, FieldHelpTip, FileAttachment, InputField, PersonAvatar, RefreshProgressBar, TextareaField } from '@/components/crmwolf'
 import MobileAttributeCard, {
@@ -451,8 +445,6 @@ const contractFiles = computed<FileAttachmentItem[]>(() => {
   return [file]
 })
 
-const isContractFilePreviewable = (file: FileAttachmentItem): boolean => getFilePreviewKind(file) !== 'unsupported'
-
 /** 附件行元信息：类型 · 大小 · 预览准备中 */
 const contractFileMeta = (file: FileAttachmentItem): string => {
   return [
@@ -808,16 +800,19 @@ const contractMobileAudit = computed<MobileAttributeAudit | null>(() => {
   }
 })
 
-// ==================== 纸面抽屉（桌面）====================
-/** 顶栏事实行（v2）：编号（等宽，可复制）· 客户；交易主体与签订日期在「合同信息」 */
+// ==================== 电脑端 ====================
+/** 事实行只放客户；编号是前面的可复制胶囊 */
 const contractFacts = computed<string[]>(() => {
   const customerName = contractInfo.value?.customer_info?.account_name?.trim()
   return customerName !== undefined && customerName !== '' ? [customerName] : []
 })
 
-const contractValidityItem = (contract: ContractResponse): DetailInfoItem | null => {
+const contractValidityItem = (contract: ContractResponse): DetailInfoItem => {
   const expiryDate = contract.expiry_date
-  if (expiryDate === null || expiryDate === undefined || expiryDate === '') return null
+  // 没有到期日（如买断）：与下面「合同信息」写同一句，不出现上面「-」、下面有值
+  if (expiryDate === null || expiryDate === undefined || expiryDate === '') {
+    return { key: 'validity', label: '有效期', value: formatValidityRange(contract.effective_date, null) }
+  }
   const expiryText = formatDate(expiryDate)
   const days = daysUntil(expiryDate)
   const closed = closedContractStatuses.includes(contract.status)
@@ -827,37 +822,27 @@ const contractValidityItem = (contract: ContractResponse): DetailInfoItem | null
   return { key: 'validity', label: '有效期', value, sub: Number.isFinite(days) ? `${expiryText} 到期` : undefined }
 }
 
-/** 信息条（v2 图 76）：回款 / 开票 / 审批 / 有效期；合同金额已是抬头关键数字，不重复 */
+/** 摘要四格都是合同自己的字段；合同金额已在抬头，不重复 */
 const contractInfoItems = computed<DetailInfoItem[]>(() => {
   const contract = contractInfo.value
   if (contract === null) return []
-  const items: DetailInfoItem[] = []
-  const snapshot = contract.financial_snapshot
-  if (snapshot !== undefined && snapshot !== null) {
-    const total = Number.parseFloat(contract.total_amount)
-    const ratio = (amount: string): number => {
-      const value = Number.parseFloat(amount)
-      return Number.isFinite(total) && total > 0 && Number.isFinite(value) ? Math.min(100, Math.round((value / total) * 100)) : 0
-    }
-    const paidRatio = ratio(snapshot.paid_amount)
-    items.push(
-      { key: 'paid_amount', label: '回款', value: formatCurrencyValue(snapshot.paid_amount), progress: paidRatio, sub: `已回 ${paidRatio}%` },
-      { key: 'invoiced_amount', label: '开票', value: formatCurrencyValue(snapshot.invoiced_amount), sub: `已开 ${ratio(snapshot.invoiced_amount)}%` }
-    )
-  }
   const phase = contract.approval_phase ?? null
-  items.push({
-    key: 'approval',
-    label: '审批',
-    value: phase === null ? '-' : getStatusPresentation('approvalPhase', phase).label,
-    sub: phase === 'approved' && contract.signing_date !== null && contract.signing_date !== '' ? `签约 ${formatDate(contract.signing_date)}` : undefined
-  })
-  const validity = contractValidityItem(contract)
-  if (validity !== null) items.push(validity)
-  return items
+  const approval = phase === null ? null : getStatusPresentation('approvalPhase', phase)
+  return [
+    { key: 'contract_type', label: '合同类型', value: getLicenseTypeText(contract.license_type) },
+    { key: 'signing_date', label: '签订日期', value: formatDate(contract.signing_date) },
+    {
+      key: 'approval',
+      label: '审批',
+      value: approval?.label,
+      tone: approval?.tone,
+      sub: phase === 'approved' && contract.signing_date !== null && contract.signing_date !== '' ? `签约 ${formatDate(contract.signing_date)}` : undefined
+    },
+    contractValidityItem(contract)
+  ]
 })
 
-/** 合同信息字段网格（v2）：短字段在前排满 4 列，长值（日期区间 / 名称）独占一行 */
+/** 短字段两两一行，长值（日期区间 / 名称）独占一行 */
 const contractFieldItems = computed<SpecTableItem[]>(() => {
   const contract = contractInfo.value
   if (contract === null) return []
@@ -866,13 +851,10 @@ const contractFieldItems = computed<SpecTableItem[]>(() => {
     { key: 'total_amount', label: '金额', value: formatCurrencyValue(contract.total_amount) },
     { key: 'signing_date', label: '签订日期', value: formatDate(contract.signing_date) },
     { key: 'owner', label: '负责销售' },
-    // 合同没有付款方式字段：按设计保留这一格，值为 -
-    { key: 'payment_method', label: '付款方式' },
     { key: 'user_count', label: '采购用户数', value: formatUserCount(contract.user_count) },
     { key: 'contact_name', label: '签约人', value: formatText(contract.contact_info?.name) },
     { key: 'validity', label: '有效期', value: formatValidityRange(contract.effective_date, contract.expiry_date), wide: true },
-    { key: 'trade_party', label: '交易主体', value: displayTradePartyName.value, wide: true },
-    { key: 'opportunity_name', label: '商机名称', value: formatText(contract.opportunity_info?.opportunity_name), wide: true }
+    { key: 'trade_party', label: '交易主体', value: displayTradePartyName.value, wide: true }
   ]
 })
 
@@ -881,6 +863,61 @@ const journeyLink = computed(() => (contractInfo.value === null ? null : toDealJ
 
 const showChangeApproval = computed<boolean>(() => !props.readonly && pendingContractChange.value !== null)
 const showRevokeApproval = computed<boolean>(() => !props.readonly && pendingContractRevoke.value !== null)
+
+/** 变更与撤销的每一次申请是同一种行：申请时间、内容、审批结果、附件 */
+interface ContractHistoryRow {
+  id: number
+  createdTime: string
+  title: string
+  note: string | null
+  phase: string
+  attachmentName: string | null
+  download: () => Promise<void>
+}
+
+interface ContractHistoryCard {
+  key: 'change' | 'revoke'
+  title: string
+  icon: Component
+  unit: string
+  rows: ContractHistoryRow[]
+}
+
+const historyCards = computed<ContractHistoryCard[]>(() => {
+  const cards: ContractHistoryCard[] = [
+    {
+      key: 'change',
+      title: '合同变更记录',
+      icon: FileDiff,
+      unit: '条变更记录',
+      rows: changeHistory.value.map(item => ({
+        id: item.id,
+        createdTime: item.created_time,
+        title: `合同金额：${formatCurrencyValue(item.change_items[0]?.old_value)} → ${formatCurrencyValue(item.change_items[0]?.new_value)}`,
+        note: item.reason,
+        phase: item.approval_phase,
+        attachmentName: item.attachment_name,
+        download: () => downloadContractChangeAttachment(item)
+      }))
+    },
+    {
+      key: 'revoke',
+      title: '合同撤销记录',
+      icon: Ban,
+      unit: '条撤销记录',
+      rows: revokeHistory.value.map(item => ({
+        id: item.id,
+        createdTime: item.created_time,
+        title: `撤销原因：${item.reason}`,
+        note: item.applied_at === null || item.applied_at === undefined ? null : `生效时间：${formatDateTime(item.applied_at)}`,
+        phase: item.approval_phase,
+        attachmentName: item.attachment_name,
+        download: () => downloadContractRevokeAttachment(item)
+      }))
+    }
+  ]
+  return cards.filter(card => card.rows.length > 0)
+})
 
 // ==================== Watch ====================
 watch(
@@ -943,7 +980,7 @@ onBeforeUnmount((): void => {
       </template>
     </MobileDetailBar>
 
-    <!-- 桌面顶栏：抽屉本体即唯一白卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+    <!-- 桌面顶栏：名称、合同总金额与摘要四格（< 768px 由移动顶栏与移动摘要卡承担） -->
     <DetailSheetHead>
       <Breadcrumb v-if="embedded && showBreadcrumb" class="detail-breadcrumb">
         <BreadcrumbList>
@@ -969,7 +1006,8 @@ onBeforeUnmount((): void => {
 
       <DetailHero
         :title="contractInfo?.contract_name || '合同详情'"
-        :initial="contractInfo?.contract_name?.charAt(0) || '合'"
+        initial="合"
+        :facts="contractFacts"
       >
         <template v-if="contractInfo" #badge>
           <StatusBadge type="contract" :status="contractInfo.status.toLowerCase()" />
@@ -988,11 +1026,8 @@ onBeforeUnmount((): void => {
             已于 {{ formatDateTime(contractInfo.revoked_at) }} 审批撤销
           </span>
         </template>
-        <template v-if="contractInfo" #facts>
-          <span v-if="contractInfo.contract_number" class="contents">
-            <CopyableText :value="contractInfo.contract_number" label="合同编号" />
-          </span>
-          <span v-for="fact in contractFacts" :key="fact">{{ fact }}</span>
+        <template v-if="contractInfo?.contract_number" #number>
+          <CopyableText variant="chip" :value="contractInfo.contract_number" label="合同编号" />
         </template>
         <template v-if="journeyLink !== null && !readonly && !hideJourneyLink" #journey>
           <Button
@@ -1008,11 +1043,11 @@ onBeforeUnmount((): void => {
         </template>
         <template v-if="contractInfo" #kpi>
           <div class="amount-summary flex shrink-0 flex-col items-end gap-space-2">
-            <!-- 关键数字：32/650 前景色（图 76）；已撤销时划线置灰 -->
+            <!-- 已撤销时划线置灰 -->
             <DetailSheetKpiBox
               label="合同总金额"
               :value="formatCurrencyValue(contractInfo.total_amount)"
-              :class="isRevoked ? 'line-through text-muted-foreground' : undefined"
+              :class="isRevoked ? 'self-end line-through text-muted-foreground' : 'self-end'"
             />
             <div
               v-if="pendingContractChange !== null"
@@ -1023,13 +1058,14 @@ onBeforeUnmount((): void => {
           </div>
         </template>
       </DetailHero>
+      <DetailInfoStrip v-if="!isMobile && contractInfo" :items="contractInfoItems" />
     </DetailSheetHead>
 
     <!-- Content -->
-    <ScrollArea class="flex-1">
-      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+    <DetailSheetCanvas>
+      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与第一张卡之间不留空 -->
       <RefreshProgressBar :active="loading && Boolean(contractInfo)" label="正在刷新合同详情…" />
-      <div class="contract-detail-content__body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
+      <div class="contract-detail-content__body sheet-canvas__body relative flex h-full flex-col">
         <template v-if="loading && !contractInfo">
           <DetailSheetSkeleton :cards="3" />
         </template>
@@ -1098,7 +1134,7 @@ onBeforeUnmount((): void => {
             class="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-tone-warning"
             data-testid="contract-revoke-pending-banner"
           >
-            当前合同正在撤销审批中，审批期间不可发起变更、回款、开票或 License 申请；审批通过后合同将变为「已撤销」且未回款计划将自动作废。
+            当前合同正在撤销审批中，审批期间不可发起变更、回款、开票或授权申请；审批通过后合同将变为「已撤销」且未回款计划将自动作废。
           </div>
           <div
             v-else-if="isRevoked"
@@ -1108,7 +1144,7 @@ onBeforeUnmount((): void => {
             该合同已审批撤销，当前为只读归档记录，不计入有效合同统计，原未回款计划已失效。关联商机已解锁，可标记输单或重签新合同。
           </div>
 
-          <!-- 移动端属性卡（桌面由顶栏、信息条与档案分组承担） -->
+          <!-- 移动端属性卡（桌面由摘要四格与白卡承担） -->
           <MobileAttributeCard
             v-if="isMobile"
             title="基本信息"
@@ -1117,212 +1153,146 @@ onBeforeUnmount((): void => {
             :audit="contractMobileAudit"
           />
 
-          <!-- 桌面纸面骨架：信息条 + 单栏分组 -->
+          <!-- 桌面单列白卡 -->
           <template v-if="!isMobile">
-            <DetailInfoStrip :items="contractInfoItems" />
+            <DetailGroup v-if="hasContractFile" title="附件" :icon="Paperclip" tone="neutral" :count="contractFiles.length">
+              <FileRecordRow
+                v-for="file in contractFiles"
+                :key="file.id"
+                :file="file"
+                :note="contractFileMeta(file)"
+                @preview="openContractFilePreview"
+                @download="handleDownloadContractFile"
+              />
+              <FilePreviewDialog
+                v-model:open="contractPreviewOpen"
+                :file="contractPreviewFile"
+                :loading="contractPreviewFile?.status === 'processing'"
+                @download="handleDownloadContractFile"
+              />
+            </DetailGroup>
 
-            <div class="flex min-w-0 flex-col">
-              <!-- 合同信息：字段网格，长值（交易主体 / 商机名称）独占一行 -->
-              <DetailGroup title="合同信息" :icon="FileText" tone="neutral" data-testid="contract-info-fields">
-                <DetailFieldTable :items="contractFieldItems">
-                  <template #value-owner>
-                    <PersonAvatar
-                      :name="contractInfo.owner_info?.name"
-                      :avatar-url="contractInfo.owner_info?.avatar_url"
-                      :seed="contractInfo.owner_info?.id"
-                    />
-                  </template>
-                </DetailFieldTable>
-              </DetailGroup>
-
-
-              <!-- 审批进度：复用审批中心同款通用审批组件；只读下钻不挂载，避免覆盖审批中心详情状态 -->
-              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
-                <ApprovalProcessGeneric
-                  :entity-type="contractEntityType"
-                  :entity-id="contractInfo.id"
-                  :can-approve="canApproveGeneric"
-                  :is-submitter="isSubmitterGeneric"
-                  @submitted="handleApprovalActionDone"
-                  @approved="handleApprovalApproved"
-                  @rejected="handleApprovalRejected"
-                  @withdrawn="handleApprovalActionDone"
-                  @resubmit="handleApprovalResubmit"
-                />
-              </DetailGroup>
-
-              <!-- 合同变更审批：进行中的审批 + 历史记录 -->
-              <DetailGroup
-                v-if="showChangeApproval || changeHistory.length > 0"
-                :title="showChangeApproval ? '合同变更审批' : '合同变更记录'"
-                :icon="FileDiff"
-                tone="info"
-                :count="changeHistory.length > 0 ? changeHistory.length : undefined"
-              >
-                <template v-if="showChangeApproval && pendingContractChange !== null">
-                  <p class="text-body text-muted-foreground tabular-nums">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
-                  <ApprovalProcessGeneric
-                    :entity-type="contractChangeEntityType"
-                    :entity-id="pendingContractChange.id"
-                    title="合同变更审批"
-                    :is-submitter="isContractChangeSubmitter"
-                    :can-approve="props.canApprove"
-                    :allow-resubmit="false"
-                    @approved="handleApprovalActionDone"
-                    @rejected="handleApprovalActionDone"
-                  />
-                </template>
-                <DetailRowList v-if="changeHistory.length > 0" :items="changeHistory" plain-rows>
-                  <template #itemMain="{ item }">
-                    <EventRow data-testid="contract-change-history-row" :content="item.reason">
-                      <template #time>
-                        <span class="contract-history-time">
-                          <span v-for="line in formatDateTimeLines(item.created_time)" :key="line">{{ line }}</span>
-                        </span>
-                      </template>
-                      <template #title>
-                        <span class="min-w-0 font-medium tabular-nums">合同金额：{{ formatCurrencyValue(item.change_items[0]?.old_value) }} → {{ formatCurrencyValue(item.change_items[0]?.new_value) }}</span>
-                      </template>
-                      <template #badges>
-                        <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                      </template>
-                      <template v-if="item.attachment_name !== null" #actions>
-                        <Tooltip>
-                          <TooltipTrigger as-child>
-                            <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractChangeAttachment(item)">
-                              <Download class="size-icon-sm" aria-hidden="true" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
-                        </Tooltip>
-                      </template>
-                    </EventRow>
-                  </template>
-                </DetailRowList>
-              </DetailGroup>
-
-              <!-- 合同撤销审批：进行中的审批 + 撤销记录 -->
-              <DetailGroup
-                v-if="showRevokeApproval || revokeHistory.length > 0"
-                :title="showRevokeApproval ? '合同撤销审批' : '合同撤销记录'"
-                :icon="Ban"
-                tone="info"
-                :count="revokeHistory.length > 0 ? revokeHistory.length : undefined"
-                :data-testid="showRevokeApproval ? 'contract-revoke-approval-card' : undefined"
-              >
-                <template v-if="showRevokeApproval && pendingContractRevoke !== null">
-                  <div class="rounded-md bg-muted/40 p-space-3 text-body space-y-1.5">
-                    <div><span class="text-muted-foreground">撤销原因：</span><span>{{ pendingContractRevoke.reason }}</span></div>
-                    <div v-if="pendingContractRevoke.attachment_name !== null" class="flex items-center gap-space-2">
-                      <span class="text-muted-foreground">凭证附件：</span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        :aria-label="`下载${pendingContractRevoke.attachment_name}`"
-                        @click="downloadContractRevokeAttachment(pendingContractRevoke)"
-                      >
-                        <Download class="size-icon-sm" aria-hidden="true" />
-                        {{ pendingContractRevoke.attachment_name }}
-                      </Button>
-                    </div>
-                  </div>
-                  <ApprovalProcessGeneric
-                    :entity-type="contractRevokeEntityType"
-                    :entity-id="pendingContractRevoke.id"
-                    title="合同撤销审批"
-                    :is-submitter="isContractRevokeSubmitter"
-                    :can-approve="props.canApprove"
-                    :allow-resubmit="false"
-                    @approved="handleApprovalActionDone"
-                    @rejected="handleApprovalActionDone"
-                    @withdrawn="handleApprovalActionDone"
-                  />
-                </template>
-                <DetailRowList v-if="revokeHistory.length > 0" :items="revokeHistory" plain-rows data-testid="contract-revoke-history-card">
-                  <template #itemMain="{ item }">
-                    <EventRow data-testid="contract-revoke-history-row" :content="item.applied_at ? `生效时间：${formatDateTime(item.applied_at)}` : null">
-                      <template #time>
-                        <span class="contract-history-time">
-                          <span v-for="line in formatDateTimeLines(item.created_time)" :key="line">{{ line }}</span>
-                        </span>
-                      </template>
-                      <template #title>
-                        <span class="min-w-0 font-medium">撤销原因：{{ item.reason }}</span>
-                      </template>
-                      <template #badges>
-                        <StatusBadge type="approvalPhase" :status="item.approval_phase" />
-                      </template>
-                      <template v-if="item.attachment_name !== null" #actions>
-                        <Tooltip>
-                          <TooltipTrigger as-child>
-                            <Button type="button" variant="ghost" size="icon-sm" :aria-label="`下载${item.attachment_name}`" @click="downloadContractRevokeAttachment(item)">
-                              <Download class="size-icon-sm" aria-hidden="true" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>下载{{ item.attachment_name }}</TooltipContent>
-                        </Tooltip>
-                      </template>
-                    </EventRow>
-                  </template>
-                </DetailRowList>
-              </DetailGroup>
-
-              <!-- 附件：合同文件（blob 预览 / 下载） -->
-              <DetailGroup v-if="hasContractFile" title="附件" :icon="Paperclip" tone="neutral" :count="contractFiles.length">
-                <FileRow
-                  v-for="file in contractFiles"
-                  :key="file.id"
-                  :name="file.name"
-                  :meta="contractFileMeta(file)"
-                >
-                  <template #icon>
-                    <component :is="getFileIcon(file)" />
-                  </template>
-                  <template #actions>
-                    <Button
-                      v-if="file.url && isContractFilePreviewable(file)"
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      :aria-label="`预览${file.name}`"
-                      @click="openContractFilePreview(file)"
-                    >
-                      <Eye class="size-icon-sm" aria-hidden="true" />
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      :aria-label="`下载${file.name}`"
-                      @click="handleDownloadContractFile(file)"
-                    >
-                      <Download class="size-icon-sm" aria-hidden="true" />
-                    </Button>
-                  </template>
-                </FileRow>
-                <FilePreviewDialog
-                  v-model:open="contractPreviewOpen"
-                  :file="contractPreviewFile"
-                  :loading="contractPreviewFile?.status === 'processing'"
-                  @download="handleDownloadContractFile"
-                />
-              </DetailGroup>
-
-              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
-              <DetailRecordMeta v-if="contractInfo">
-                <span class="record-meta__who">
+            <DetailGroup title="合同信息" :icon="FileText" tone="neutral" data-testid="contract-info-fields">
+              <DetailFieldTable :items="contractFieldItems">
+                <template #value-owner>
                   <PersonAvatar
-                    :name="contractInfo.creator_info?.name"
-                    :avatar-url="contractInfo.creator_info?.avatar_url"
-                    :seed="contractInfo.creator_info?.id"
+                    :name="contractInfo.owner_info?.name"
+                    :avatar-url="contractInfo.owner_info?.avatar_url"
+                    :seed="contractInfo.owner_info?.id"
                   />
-                </span>
-                <span>创建 · {{ formatDateTime(contractInfo.created_time) }}</span>
-                <span class="record-meta__sep" aria-hidden="true">·</span>
-                <span>最后修改 {{ formatDateTime(contractInfo.last_modified_time) }}</span>
-              </DetailRecordMeta>
-            </div>
+                </template>
+              </DetailFieldTable>
+            </DetailGroup>
+
+            <!-- 只读下钻不挂审批组件，避免覆盖审批中心详情状态 -->
+            <ApprovalProgressCard
+              v-if="!readonly"
+              :entity-type="contractEntityType"
+              :entity-id="contractInfo.id"
+              :can-approve="canApproveGeneric"
+              :is-submitter="isSubmitterGeneric"
+              @submitted="handleApprovalActionDone"
+              @approved="handleApprovalApproved"
+              @rejected="handleApprovalRejected"
+              @withdrawn="handleApprovalActionDone"
+              @resubmit="handleApprovalResubmit"
+            />
+
+            <ApprovalProgressCard
+              v-if="showChangeApproval && pendingContractChange !== null"
+              title="合同变更审批"
+              :entity-type="contractChangeEntityType"
+              :entity-id="pendingContractChange.id"
+              :is-submitter="isContractChangeSubmitter"
+              :can-approve="props.canApprove"
+              :allow-resubmit="false"
+              @approved="handleApprovalActionDone"
+              @rejected="handleApprovalActionDone"
+            >
+              <p class="text-body text-muted-foreground tabular-nums">当前合同保持 {{ formatCurrencyValue(contractInfo.total_amount) }}，审批通过前不会生效。</p>
+            </ApprovalProgressCard>
+
+            <ApprovalProgressCard
+              v-if="showRevokeApproval && pendingContractRevoke !== null"
+              title="合同撤销审批"
+              :entity-type="contractRevokeEntityType"
+              :entity-id="pendingContractRevoke.id"
+              :is-submitter="isContractRevokeSubmitter"
+              :can-approve="props.canApprove"
+              :allow-resubmit="false"
+              data-testid="contract-revoke-approval-card"
+              @approved="handleApprovalActionDone"
+              @rejected="handleApprovalActionDone"
+              @withdrawn="handleApprovalActionDone"
+            >
+              <p class="text-body"><span class="text-muted-foreground">撤销原因：</span>{{ pendingContractRevoke.reason }}</p>
+              <div v-if="pendingContractRevoke.attachment_name !== null" class="flex items-center gap-space-2 text-body">
+                <span class="text-muted-foreground">凭证附件：</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="max-w-72 bg-card"
+                  :aria-label="`下载${pendingContractRevoke.attachment_name}`"
+                  @click="downloadContractRevokeAttachment(pendingContractRevoke)"
+                >
+                  <Download aria-hidden="true" />
+                  <span class="truncate">{{ pendingContractRevoke.attachment_name }}</span>
+                </Button>
+              </div>
+            </ApprovalProgressCard>
+
+            <DetailGroup
+              v-for="card in historyCards"
+              :key="card.key"
+              :title="card.title"
+              :icon="card.icon"
+              tone="info"
+              :count="card.rows.length"
+              :data-testid="`contract-${card.key}-history-card`"
+            >
+              <DetailRowList :items="card.rows" :unit="card.unit">
+                <template #itemMain="{ item }">
+                  <DetailRecordRow :name="item.title" :data-testid="`contract-${card.key}-history-row`">
+                    <template #avatar>
+                      <span class="flex w-24 shrink-0 flex-col whitespace-nowrap text-caption text-muted-foreground tabular-nums">
+                        <span v-for="line in formatDateTimeLines(item.createdTime)" :key="line">{{ line }}</span>
+                      </span>
+                    </template>
+                    <template #badges>
+                      <StatusBadge type="approvalPhase" :status="item.phase" size="small" />
+                    </template>
+                    <template v-if="item.note" #sub>
+                      <span class="whitespace-pre-wrap">{{ item.note }}</span>
+                    </template>
+                    <template v-if="item.attachmentName !== null" #actions>
+                      <Tooltip>
+                        <TooltipTrigger as-child>
+                          <Button type="button" variant="outline" size="sm" class="max-w-72 bg-card" :aria-label="`下载${item.attachmentName}`" @click="item.download()">
+                            <Download aria-hidden="true" />
+                            <span class="truncate">{{ item.attachmentName }}</span>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>下载{{ item.attachmentName }}</TooltipContent>
+                      </Tooltip>
+                    </template>
+                  </DetailRecordRow>
+                </template>
+              </DetailRowList>
+            </DetailGroup>
+
+            <DetailRecordMeta>
+              <span class="record-meta__who">
+                <PersonAvatar
+                  :name="contractInfo.creator_info?.name"
+                  :avatar-url="contractInfo.creator_info?.avatar_url"
+                  :seed="contractInfo.creator_info?.id"
+                />
+              </span>
+              <span>创建 · {{ formatDateTime(contractInfo.created_time) }}</span>
+              <span class="record-meta__sep" aria-hidden="true">·</span>
+              <span>最后修改 {{ formatDateTime(contractInfo.last_modified_time) }}</span>
+            </DetailRecordMeta>
           </template>
 
           <!-- 移动端：分组卡皮肤与交互保持不变 -->
@@ -1524,7 +1494,7 @@ onBeforeUnmount((): void => {
           />
         </div>
       </div>
-    </ScrollArea>
+    </DetailSheetCanvas>
 
     <!-- Footer -->
     <DetailSheetFooter
@@ -1635,7 +1605,7 @@ onBeforeUnmount((): void => {
           <div class="pt-1.5 mt-1.5 border-t border-border grid grid-cols-2 gap-2 text-muted-foreground">
             <span>已回款记录：{{ contractInfo.revoke_fulfillment_snapshot?.payment_record_count ?? 0 }} 笔</span>
             <span>开票申请：{{ contractInfo.revoke_fulfillment_snapshot?.invoice_count ?? 0 }} 条</span>
-            <span>License 申请：{{ contractInfo.revoke_fulfillment_snapshot?.license_count ?? 0 }} 条</span>
+            <span>授权申请：{{ contractInfo.revoke_fulfillment_snapshot?.license_count ?? 0 }} 条</span>
             <span>未回款计划：{{ contractInfo.revoke_fulfillment_snapshot?.pending_payment_plan_count ?? 0 }} 期（通过后失效）</span>
           </div>
         </div>
@@ -1728,11 +1698,6 @@ onBeforeUnmount((): void => {
   border-radius: var(--radius-lg);
   background: hsl(var(--card));
   box-shadow: var(--shadow-1);
-}
-
-.contract-history-time {
-  display: flex;
-  flex-direction: column;
 }
 
 .footer-actions {

@@ -134,6 +134,7 @@ async function handleFocusRefresh(): Promise<void> {
   >
     <DetailSplitSheet
       :mode="splitMode"
+      :hide-bar="embedded"
       :path="splitPath"
       :drilled="splitDrilled"
       close-label="关闭合同详情"
@@ -144,6 +145,9 @@ async function handleFocusRefresh(): Promise<void> {
       <!-- 抽屉级动作放关闭行行尾（只读的来源单据没有） -->
       <template v-if="contractDetailContentRef?.canAskAssistant" #bar-extra>
         <AskAssistantButton @click="contractDetailContentRef?.askAssistant()" />
+      </template>
+      <template v-if="hostRef?.canAskAssistant" #focus-extra>
+        <AskAssistantButton @click="hostRef?.askAssistant?.()" />
       </template>
       <template #directory>
         <ApprovalSourceHeader

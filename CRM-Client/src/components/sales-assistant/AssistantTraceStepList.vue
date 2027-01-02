@@ -147,7 +147,7 @@ const modelCalls = computed<TraceModelCallView[]>(() => props.steps.flatMap((ste
 
 <template>
   <div data-assistant-trace-steps>
-    <DetailGroup v-for="step in stepViews" :key="step.key" :title="step.title">
+    <DetailGroup v-for="step in stepViews" :key="step.key" :title="step.title" flat>
       <template #headerExtra>
         <span class="flex flex-wrap items-center gap-space-1 text-caption text-muted-foreground">
           <span v-if="step.failed" class="inline-flex items-center gap-space-1 text-tone-danger">
@@ -187,7 +187,7 @@ const modelCalls = computed<TraceModelCallView[]>(() => props.steps.flatMap((ste
         </SpecTable>
       </div>
     </DetailGroup>
-    <DetailGroup v-if="modelCalls.length > 0" :title="`模型调用 ${modelCalls.length} 次`" data-assistant-trace-model-calls>
+    <DetailGroup v-if="modelCalls.length > 0" :title="`模型调用 ${modelCalls.length} 次`" flat data-assistant-trace-model-calls>
       <ul class="m-0 grid list-none gap-space-1 p-0 text-body">
         <li v-for="call in modelCalls" :key="call.key" class="tabular-nums" data-assistant-trace-model-call>
           第 {{ call.step }} 步 · {{ call.model }} · {{ call.elapsed }} ·

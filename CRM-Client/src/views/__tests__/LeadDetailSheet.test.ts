@@ -4,6 +4,24 @@ import { defineComponent, h, type Component, type VNode } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import LeadDetailSheet from '@/components/panels/LeadDetailSheet.vue'
 import { leadApi, type LeadDetail, type LeadFollowUp } from '@/api/lead'
+import { useUserStore } from '@/stores/user'
+
+const confirmDialog = vi.hoisted(() => vi.fn<(message: string, title: string) => Promise<boolean>>())
+vi.mock('@/utils/confirmDialog', () => ({ confirmDialog }))
+
+/** 手机与电脑两套版式只看视口宽度 */
+const stubViewport = (mobile: boolean): void => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: mobile && query === '(max-width: 767px)',
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+}
 
 const makeFollowUp = (id: number, content: string, createdTime: string): LeadFollowUp => ({
   id,
@@ -76,9 +94,45 @@ const FollowUpListStub = defineComponent({
   },
 })
 
-describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () => {
+/** 抽屉外壳、弹窗和协作待办不在这里验：换成直通的壳，留下真实的正文 */
+const shellStubs: Record<string, Component | boolean> = {
+  DetailSheetSurface: passthroughStub('DetailSheetSurface'),
+  DetailSheetHeader: passthroughStub('DetailSheetHeader'),
+  DetailSheetTitle: passthroughStub('DetailSheetTitle'),
+  DetailSheetDescription: passthroughStub('DetailSheetDescription'),
+  DetailSheetFooter: passthroughStub('DetailSheetFooter'),
+  ScrollArea: passthroughStub('ScrollArea'),
+  Tooltip: passthroughStub('Tooltip'),
+  TooltipTrigger: passthroughStub('TooltipTrigger'),
+  TooltipContent: passthroughStub('TooltipContent'),
+  Card: passthroughStub('Card'),
+  CardHeader: passthroughStub('CardHeader'),
+  CardContent: passthroughStub('CardContent'),
+  Dialog: passthroughStub('Dialog'),
+  DialogContent: passthroughStub('DialogContent'),
+  DialogHeader: passthroughStub('DialogHeader'),
+  DialogTitle: passthroughStub('DialogTitle'),
+  DialogDescription: passthroughStub('DialogDescription'),
+  DialogFooter: passthroughStub('DialogFooter'),
+  LeadFormDialog: true,
+  LeadConvertDialog: true,
+  StatusBadge: true,
+  EntityCollaborationTodosGroup: defineComponent({
+    name: 'EntityCollaborationTodosGroup',
+    props: {
+      entityType: { type: String, default: '' },
+      entityId: { type: [String, Number], default: '' },
+      entityLabel: { type: String, default: '' },
+    },
+    template: '<div data-testid="lead-collab-todos-stub" :data-entity-type="entityType" :data-entity-id="entityId" />',
+  }),
+}
+
+describe('LeadDetailSheet', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    confirmDialog.mockReset()
   })
 
   it('renders the lead detail without unresolved component warnings', async () => {
@@ -105,7 +159,8 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
     wrapper.unmount()
   })
 
-  it('preserves ascending follow-up order and auto-scrolls on open/switch/add without resetting on delete', async () => {
+  it('手机端：跟进按时间正序，打开和切换线索时滚到最新一条，删除后不跳', async () => {
+    stubViewport(true)
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(960)
     const getLeadDetailSpy = vi.spyOn(leadApi, 'getLeadDetail').mockResolvedValue(leadDetail)
     vi.spyOn(leadApi, 'deleteFollowUp').mockResolvedValue({ message: 'ok' })
@@ -117,36 +172,7 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
       global: {
         plugins: [createPinia()],
         stubs: {
-          DetailSheetSurface: passthroughStub('DetailSheetSurface'),
-          DetailSheetHeader: passthroughStub('DetailSheetHeader'),
-          DetailSheetTitle: passthroughStub('DetailSheetTitle'),
-          DetailSheetDescription: passthroughStub('DetailSheetDescription'),
-          DetailSheetFooter: passthroughStub('DetailSheetFooter'),
-          ScrollArea: passthroughStub('ScrollArea'),
-          Tooltip: passthroughStub('Tooltip'),
-          TooltipTrigger: passthroughStub('TooltipTrigger'),
-          TooltipContent: passthroughStub('TooltipContent'),
-          Card: passthroughStub('Card'),
-          CardHeader: passthroughStub('CardHeader'),
-          CardContent: passthroughStub('CardContent'),
-          Dialog: passthroughStub('Dialog'),
-          DialogContent: passthroughStub('DialogContent'),
-          DialogHeader: passthroughStub('DialogHeader'),
-          DialogTitle: passthroughStub('DialogTitle'),
-          DialogDescription: passthroughStub('DialogDescription'),
-          DialogFooter: passthroughStub('DialogFooter'),
-          LeadFormDialog: true,
-          LeadConvertDialog: true,
-          StatusBadge: true,
-          EntityCollaborationTodosGroup: defineComponent({
-            name: 'EntityCollaborationTodosGroup',
-            props: {
-              entityType: { type: String, default: '' },
-              entityId: { type: [String, Number], default: '' },
-              entityLabel: { type: String, default: '' },
-            },
-            template: '<div data-testid="lead-collab-todos-stub" :data-entity-type="entityType" :data-entity-id="entityId" />',
-          }),
+          ...shellStubs,
           FollowUpList: FollowUpListStub,
         },
       },
@@ -194,6 +220,46 @@ describe('LeadDetailSheet component resolution & follow-up ordering/scroll', () 
     await wrapper.find('[data-testid="delete-10"]').trigger('click')
     await flushPromises()
     expect((wrapper.find('.max-h-\\[400px\\]').element as HTMLElement).scrollTop).toBe(80)
+    wrapper.unmount()
+  })
+
+  it('电脑端：跟进最新一条在最上面，先看两条、其余原地展开，只有自己记的能删', async () => {
+    stubViewport(false)
+    vi.spyOn(leadApi, 'getLeadDetail').mockResolvedValue({
+      ...leadDetail,
+      follow_ups: leadDetail.follow_ups.map((item) => (item.id === 2 ? { ...item, creator_id: 'someone-else' } : item)),
+    })
+    const deleteFollowUp = vi.spyOn(leadApi, 'deleteFollowUp').mockResolvedValue({ message: 'ok' })
+    const pinia = createPinia()
+    useUserStore(pinia).userInfo = { id: 1, name: '负责人', status: 'active', email: 'owner@example.com', created_at: null, updated_at: null }
+    const wrapper = mount(LeadDetailSheet, {
+      props: { leadId: 'lead-1', visible: true },
+      global: { plugins: [pinia], stubs: shellStubs },
+    })
+    await flushPromises()
+
+    const visibleFollowUps = (): string[] =>
+      wrapper.findAll('[data-list-card-row-id] p').map((node) => node.text())
+    expect(visibleFollowUps()).toEqual(['最新跟进', '中间跟进'])
+
+    const moreBar = wrapper.get('[data-testid="detail-more-bar"]')
+    expect(moreBar.text()).toBe('展开其余 1 条跟进记录')
+    await moreBar.trigger('click')
+    expect(visibleFollowUps()).toEqual(['最新跟进', '中间跟进', '最早跟进'])
+
+    const deleteButtons = wrapper.findAll('button').filter((button) => button.attributes('aria-label')?.startsWith('删除 ') === true)
+    expect(deleteButtons).toHaveLength(2)
+
+    confirmDialog.mockResolvedValueOnce(false)
+    await deleteButtons[0]?.trigger('click')
+    await flushPromises()
+    expect(deleteFollowUp).not.toHaveBeenCalled()
+
+    confirmDialog.mockResolvedValueOnce(true)
+    await deleteButtons[0]?.trigger('click')
+    await flushPromises()
+    expect(confirmDialog.mock.calls[1]?.[0]).toContain('最新跟进')
+    expect(deleteFollowUp.mock.calls).toEqual([['lead-1', 3]])
     wrapper.unmount()
   })
 })

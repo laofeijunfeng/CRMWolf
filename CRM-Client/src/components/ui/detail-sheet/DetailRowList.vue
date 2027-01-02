@@ -1,13 +1,14 @@
 <script setup lang="ts" generic="T extends { id: string | number }">
 /**
- * DetailRowList - 纸面抽屉里的行列表
+ * DetailRowList - 详情抽屉里的行列表（1 行 = 1 条记录）
  *
  * 继承 ListCard 的 DOM 契约（.list-card*、[data-list-card-row-id]、[data-highlighted]、
- * role/tabindex、加载/空态/移动端皮肤），但桌面端不叠卡片：无边框、无圆角、发丝线分隔，
- * 行高压缩到 40px 级别，支持折叠（默认 4 行 + 「还有 N 个」）。
+ * role/tabindex、加载/空态/移动端皮肤）。桌面在白卡（DetailGroup）里通栏：行自带 16px 左右内边距、
+ * 行间发丝线，行里放 DetailRecordRow；默认只露前 2 条，卡片底部「展开其余 N 条」原地展开 / 收起。
+ * 右栏正打开的那条若被折叠住，列表自动展开，不让高亮落在看不见的地方。
  *
  * 层级约束：ui 层不能引用 crmwolf 组件，行操作菜单、骨架、空态全部用 ui 原语；
- * 移动端行首头像走 #itemAvatar 插槽（由调用方传 MobileMonogram）。
+ * 移动端行首头像走 #itemAvatar 插槽（由调用方传 MobileMonogram），全量展示不折叠。
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { MoreHorizontal } from 'lucide-vue-next'
@@ -21,7 +22,9 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useMobileViewport } from '@/composables/useMobileViewport'
 import { cn } from '@/lib/utils'
+import DetailMoreBar from './DetailMoreBar.vue'
 import { getDetailRowActionLabel, type DetailRowAction } from './detailRowActions'
 
 interface Props {
@@ -34,12 +37,12 @@ interface Props {
   rowInteractive?: boolean | ((item: T) => boolean) | undefined
   highlightedItemId?: string | number | null | undefined
   density?: 'default' | 'compact' | undefined
-  /** 折叠阈值；false 关闭折叠（如线索跟进需全量展示并滚动到底） */
+  /** 桌面默认露出几条；false 关闭折叠 */
   collapse?: number | false | undefined
+  /** 折叠条上的量词 + 名称，如「位联系人」「期回款计划」 */
+  unit?: string | undefined
   /** 移动端「···」菜单的行操作 */
   rowActions?: ((item: T) => DetailRowAction[]) | undefined
-  /** 行型原语（EntityRow / PersonRow…）经 #itemMain 放入时开启：行型自带内边距与悬停态，列表只提供结构（桌面） */
-  plainRows?: boolean | undefined
   class?: string | undefined
 }
 
@@ -51,7 +54,8 @@ const props = withDefaults(defineProps<Props>(), {
   rowInteractive: false,
   highlightedItemId: null,
   density: 'default',
-  collapse: 4,
+  collapse: 2,
+  unit: '条',
   class: undefined,
 })
 
@@ -61,30 +65,25 @@ const emit = defineEmits<{
 
 const expanded = ref(false)
 
-// 折叠是桌面纸面抽屉的收口规则；手机沿用旧 ListCard 的全量展示。
-const NARROW_QUERY = '(max-width: 767px)'
-const narrowViewport = ref<boolean>(
-  typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(NARROW_QUERY).matches : false,
-)
-let narrowMedia: MediaQueryList | undefined
-if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-  narrowMedia = window.matchMedia(NARROW_QUERY)
-  const onNarrowChange = (event: MediaQueryListEvent): void => {
-    narrowViewport.value = event.matches
-  }
-  narrowMedia.addEventListener('change', onNarrowChange)
-  onBeforeUnmount(() => narrowMedia?.removeEventListener('change', onNarrowChange))
-}
+// 折叠是桌面的收口规则；手机沿用旧 ListCard 的全量展示。
+const isMobile = useMobileViewport()
+const collapseLimit = computed<number | false>(() => (isMobile.value ? false : props.collapse))
+const overflowCount = computed<number>(() => (
+  collapseLimit.value === false ? 0 : Math.max(0, props.items.length - collapseLimit.value)
+))
 
-const collapseLimit = computed<number | false>(() => (narrowViewport.value ? false : props.collapse))
+const visibleItems = computed<T[]>(() => (
+  overflowCount.value === 0 || expanded.value ? props.items : props.items.slice(0, props.items.length - overflowCount.value)
+))
 
-const visibleItems = computed<T[]>(() => {
-  if (collapseLimit.value === false || expanded.value) return props.items
-  if (props.items.length <= collapseLimit.value) return props.items
-  return props.items.slice(0, collapseLimit.value)
-})
-
-const hiddenCount = computed<number>(() => props.items.length - visibleItems.value.length)
+// 只在高亮换了一条、或列表条数变了时展开，用户之后仍可以手动收起
+const highlightKey = computed<string>(() => `${props.highlightedItemId ?? ''}|${props.items.length}`)
+watch(highlightKey, () => {
+  const highlighted = props.highlightedItemId
+  if (highlighted === null || highlighted === undefined || overflowCount.value === 0) return
+  const index = props.items.findIndex(item => item.id === highlighted)
+  if (index >= props.items.length - overflowCount.value) expanded.value = true
+}, { immediate: true })
 
 const isRowInteractive = (item: T): boolean =>
   typeof props.rowInteractive === 'function' ? props.rowInteractive(item) : props.rowInteractive
@@ -151,7 +150,7 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
 
 <template>
   <div
-    :class="cn('list-card', density === 'compact' && 'list-card--compact', $slots['itemAvatar'] && 'list-card--with-avatar', rowActions && 'list-card--row-menu', plainRows && 'list-card--plain-rows', props.class)"
+    :class="cn('list-card', density === 'compact' && 'list-card--compact', $slots['itemAvatar'] && 'list-card--with-avatar', rowActions && 'list-card--row-menu', props.class)"
     :aria-busy="loading"
     :aria-label="density === 'compact' ? title : undefined"
   >
@@ -196,6 +195,7 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
           }"
           :data-list-card-row-id="item.id"
           :data-highlighted="highlightedItemId === item.id ? 'true' : undefined"
+          :aria-current="highlightedItemId === item.id ? 'true' : undefined"
           :role="isRowInteractive(item) ? 'button' : undefined"
           :tabindex="isRowInteractive(item) ? 0 : undefined"
           @click="handleRowClick($event, item)"
@@ -257,14 +257,7 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
           </div>
         </div>
       </div>
-      <button
-        v-if="hiddenCount > 0"
-        type="button"
-        class="list-card-more"
-        @click="expanded = true"
-      >
-        还有 {{ hiddenCount }} 个
-      </button>
+      <DetailMoreBar v-if="overflowCount > 0" v-model:expanded="expanded" :hidden="overflowCount" :unit="unit" />
     </div>
   </div>
 </template>
@@ -426,39 +419,6 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-standard);
-}
-
-.list-card-item:hover .list-card-item-actions,
-.list-card-item:focus-within .list-card-item-actions {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .list-card-item-actions {
-    opacity: 1;
-  }
-}
-
-.list-card-more {
-  align-self: flex-start;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: hsl(var(--muted-foreground));
-  font-size: var(--font-size-caption);
-  line-height: 20px;
-  cursor: pointer;
-  transition:
-    background-color var(--duration-base) var(--ease-standard),
-    color var(--duration-base) var(--ease-standard);
-
-  &:hover {
-    background: var(--wash-hover);
-    color: hsl(var(--foreground));
-  }
 }
 
 .list-card--compact {
@@ -484,49 +444,47 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
   }
 }
 
-@media (max-width: $bp-md - 1) {
-  .list-card-header,
-  .list-card-item {
-    padding-left: $space-3;
-    padding-right: $space-3;
-  }
-
-  .list-card-item {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .list-card-item-meta,
-  .list-card-item-badges {
-    grid-column: 1 / -1;
-  }
-}
-
-
-// 桌面空态收成一行说明（移动端保持旧卡片的居中紧凑空态）。
+// 桌面：在白卡里通栏——行自带左右内边距，行间发丝线顶到卡边；空态收成一行说明
 @media (min-width: $bp-sm) {
-  .list-card-empty-state {
-    min-height: 24px;
-    align-items: center;
-    justify-content: flex-start;
-    padding: 0 8px;
-    text-align: left;
+  .list-card-list {
+    gap: 0;
   }
-}
-// 行型原语经 #itemMain 放入时：行型自带内边距、圆角与悬停态，列表外壳退成纯结构（折叠 / 状态 / 语义）。
-@media (min-width: $bp-sm) {
-  .list-card--plain-rows .list-card-item {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0;
-    background: transparent;
 
-    &.is-highlighted {
-      border-radius: var(--radius-md);
-      background: var(--wash-hover);
+  .list-card-item {
+    display: flex;
+    gap: $space-3;
+    min-height: 44px;
+    padding: 10px $space-4;
+    border-radius: 0;
+
+    & + & {
+      border-top: 1px solid var(--hairline);
+    }
+
+    &:not(.is-interactive):hover {
+      background: transparent;
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    &.is-highlighted,
+    &.is-highlighted:hover {
+      background: var(--wash-selected);
     }
   }
 
-  .list-card--plain-rows .list-card-item-actions {
-    grid-column: 1 / -1;
+  .list-card-item-main {
+    flex: 1 1 auto;
+  }
+
+  .list-card-empty-state {
+    min-height: 44px;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 0 $space-4;
+    text-align: left;
   }
 }
 
@@ -559,6 +517,7 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
   }
 
   .list-card-item {
+    grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 6px;
     column-gap: $space-2;
     padding: $space-3 $space-4;
@@ -589,7 +548,6 @@ const runRowAction = (event: Event, action: DetailRowAction, item: T): void => {
     flex-wrap: nowrap;
     justify-content: flex-end;
     gap: 4px;
-    opacity: 1;
   }
 
   .list-card-item-actions button {

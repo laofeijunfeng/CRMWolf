@@ -162,7 +162,7 @@ watch(
     <DialogContent v-bind="elevated ? { elevated: true } : {}" class="deployment-dialog">
       <DialogHeader>
         <DialogTitle>新增部署信息</DialogTitle>
-        <DialogDescription>填写客户的部署环境，后续 License 申请会关联到部署信息。</DialogDescription>
+        <DialogDescription>填写客户的部署环境，后续授权申请会关联到部署信息。</DialogDescription>
       </DialogHeader>
 
       <form class="deployment-dialog__form" novalidate @submit.prevent="handleSubmit">

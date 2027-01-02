@@ -248,20 +248,20 @@ test('已重开两次的发票详情仍可申请重开，并且当前发票是�
   await page.getByRole('table').getByText('INV202607220001', { exact: true }).click()
 
   const sheet = page.locator('[role="dialog"]').last()
+  const entries = sheet.getByTestId('invoice-reissue-entry')
   await expect(sheet.getByRole('button', { name: '申请重开' })).toBeVisible()
-  await expect(sheet.getByText('第 2 次 · 当前有效')).toBeVisible()
-  await expect(sheet.getByText('第 1 次 · 已被下一次红冲')).toBeVisible()
+  // 默认只展开当前有效的那次，更早的收在卡片底部
+  await expect(entries).toHaveCount(1)
+  await expect(entries.first()).toContainText('第 2 次 · 当前有效')
   await expect(sheet.getByText('当前有效发票。列表和详情的下载都是这一份')).toBeVisible()
   await expect(sheet.getByText('原蓝字发票已红冲，不能下载')).toBeVisible()
   await expect(sheet.getByRole('button', { name: '不能下载' })).toBeDisabled()
-  const headings = await sheet.locator('.reissue-card-meta').allTextContents()
-  expect(headings.map((item) => item.trim())).toEqual([
-    '第 2 次 · 当前有效',
-    '第 1 次 · 已被下一次红冲',
-  ])
 
   await sheet.getByText('第 2 次 · 当前有效').scrollIntoViewIfNeeded()
   await sheet.screenshot({ path: path.join(evidence, 'crm68-reissued-twice-detail.png') })
+  await sheet.getByRole('button', { name: '展开其余 1 次重开记录（第 1 次 · 已被下一次红冲）' }).click()
+  await expect(entries).toHaveCount(2)
+  await expect(entries.nth(1)).toContainText('第 1 次 · 已被下一次红冲')
   await sheet.getByRole('button', { name: '不能下载' }).scrollIntoViewIfNeeded()
   await sheet.screenshot({ path: path.join(evidence, 'crm68-original-blocked.png') })
 
@@ -290,7 +290,7 @@ test('已重开两次的发票详情仍可申请重开，并且当前发票是�
   expect((await unsupportedDownload).suggestedFilename()).toBe('244220000000032345678')
   await expect(sheet.getByRole('button', { name: '预览原蓝字发票.pdf', exact: true })).toHaveCount(0)
   await expect(sheet.getByRole('button', { name: '不能下载', exact: true })).toBeDisabled()
-  await sheet.getByText('第 1 次 · 已被下一次红冲').scrollIntoViewIfNeeded()
+  await entries.nth(1).scrollIntoViewIfNeeded()
   await sheet.screenshot({ path: path.join(evidence, 'crm105-unified-file-actions.png') })
 })
 

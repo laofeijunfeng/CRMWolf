@@ -80,6 +80,7 @@ const loadError = ref<FeedbackError | null>(null)
 const listRequestId = ref<number>(0)
 const tableData = ref<PaymentPlanWithDetails[]>([])
 const selectedPlanId = ref<number | null>(null)
+const selectedPlanNumber = computed<string | undefined>(() => tableData.value.find((row) => row.id === selectedPlanId.value)?.plan_number)
 const planSheetVisible = ref(false)
 const selectedConfirmPlan = ref<PaymentPlanWithDetails | null>(null)
 const paymentRecordIdempotencyKey = ref<string | null>(null)
@@ -921,6 +922,7 @@ defineExpose({
 
     <PaymentPlanDetailSheet
       :plan-id="selectedPlanId"
+      :plan-number="selectedPlanNumber"
       :visible="planSheetVisible"
       @update:visible="handlePlanSheetVisibleChange"
       @refresh="handlePlanSheetRefresh"

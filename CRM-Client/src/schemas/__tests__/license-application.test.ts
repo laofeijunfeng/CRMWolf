@@ -106,7 +106,7 @@ describe('LicenseApplicationCreateSchema', () => {
     const result = LicenseApplicationCreateSchema.safeParse({ ...validCreate, expiry_date: null })
     expect(result.success).toBe(false)
     expect(result.error?.issues.map(issue => issue.message)).toEqual([
-      '试用 License 必须填到期日期，且要晚于今天。'
+      '试用授权必须填到期日期，且要晚于今天。'
     ])
   })
 
@@ -123,7 +123,7 @@ describe('LicenseApplicationCreateSchema', () => {
   it('rejects a permanent trial license', () => {
     const result = LicenseApplicationCreateSchema.safeParse({ ...validCreate, is_permanent: true, expiry_date: null })
     expect(result.success).toBe(false)
-    expect(result.error?.issues.map(issue => issue.message)).toEqual(['试用 License 不能设为永久'])
+    expect(result.error?.issues.map(issue => issue.message)).toEqual(['试用授权不能设为永久'])
   })
 })
 

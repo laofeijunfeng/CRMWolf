@@ -1,25 +1,23 @@
 <script setup lang="ts">
 /**
- * PaymentsPanel.vue - 回款计划面板组件
+ * PaymentsPanel.vue - 业务旅程里的「回款计划」卡片
  *
- * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 新建入口）+ DetailRowList + EntityRow；
+ * 桌面：卡头写「已回 · 待回」；一行一期——期次名称 + 状态，第二行计划日期，行尾金额；没结清的排前面，
+ * 行尾直接登记回款 / 编辑 / 删除，最先该收的那一期「登记回款」用品牌浅底。点行在右栏打开回款计划详情。
  * 移动端（< 768px）沿用分行皮肤与「···」行菜单。
- * 技术栈：shadcn-vue + base.css 设计令牌
- * 无障碍：所有图标按钮均有 aria-label
- *
- * Task 6: 添加 'view' 事件用于查看回款计划详情
  */
-import { CreditCard, Pencil, Trash2 } from 'lucide-vue-next'
+import { computed } from 'vue'
+import { CreditCard, Pencil, Plus, Trash2, Wallet } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import AmountText from '@/components/crmwolf/AmountText.vue'
-import { formatCurrency } from '@/utils/format'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { DetailGroup, DetailRowList, EntityRow } from '@/components/ui/detail-sheet'
+import { formatCurrency, formatLocalDate } from '@/utils/format'
+import { DetailGroup, DetailIconButton, DetailRecordRow, DetailRowList, type DetailGroupState, type DetailTone } from '@/components/ui/detail-sheet'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
 import type { PaymentPlanResponse } from '@/api/payment'
+import { getStatusPresentation } from '@/utils/statusPresentation'
 
 type PaymentPlanActionPredicate = (plan: PaymentPlanResponse) => boolean
 
@@ -27,6 +25,10 @@ interface Props {
   customerId: string
   payments: PaymentPlanResponse[]
   loading?: boolean
+  /** 卡头的一句概况，如「已回 ¥360,000.00 · 待回 ¥760,000.00」（只在桌面显示） */
+  summary?: string | undefined
+  /** 右栏正打开的那期计划（桌面行高亮） */
+  activePlanId?: number | null
   showAdd?: boolean
   canRecord?: PaymentPlanActionPredicate | null
   canEdit?: PaymentPlanActionPredicate | null
@@ -35,6 +37,8 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
+  summary: undefined,
+  activePlanId: null,
   showAdd: false,
   canRecord: null,
   canEdit: null,
@@ -50,6 +54,9 @@ const emit = defineEmits<{
 }>()
 
 const isMobile = useMobileViewport()
+
+/** 首次加载压成卡头一行；已有数据时的刷新由列表自己的细条表示 */
+const state = computed<DetailGroupState>(() => (props.loading && props.payments.length === 0 ? 'loading' : 'ready'))
 
 const handleAdd = (): void => {
   emit('add')
@@ -77,9 +84,10 @@ const formatDate = (dateStr: string): string => {
   return date.toLocaleDateString('zh-CN')
 }
 
-type PaymentProgressKey = 'pending' | 'registered' | 'reviewing' | 'partial' | 'completed' | 'overdue'
+type PaymentProgressKey = 'pending' | 'registered' | 'reviewing' | 'partial' | 'completed' | 'overdue' | 'invalidated'
 
 const resolvePaymentProgress = (plan: PaymentPlanResponse): PaymentProgressKey => {
+  if (plan.status === 'INVALIDATED') return 'invalidated'
   const paidAmount = Number(plan.paid_amount ?? 0)
   const plannedAmount = Number(plan.planned_amount ?? 0)
   if (plan.status === 'COMPLETED' || (plannedAmount > 0 && paidAmount >= plannedAmount)) {
@@ -117,6 +125,37 @@ const getPaymentProgressTone = (plan: PaymentPlanResponse): 'success' | 'danger'
   return 'neutral'
 }
 
+/** 还要收钱的计划：没结清、也没作废 */
+const isOutstanding = (plan: PaymentPlanResponse): boolean => {
+  const progress = resolvePaymentProgress(plan)
+  return progress !== 'completed' && progress !== 'invalidated'
+}
+
+// 桌面先列还要收钱的几期（各自保持接口给的先后），已结清的排后面，默认只露两行时先看到该催的；手机顺序不变
+const orderedPayments = computed<PaymentPlanResponse[]>(() => (isMobile.value
+  ? props.payments
+  : [...props.payments.filter(isOutstanding), ...props.payments.filter(plan => !isOutstanding(plan))]))
+
+/** 最先该收的一期：图标片用提醒色，「登记回款」用品牌浅底，其余几期不抢眼 */
+const nextPlanId = computed<number | null>(() => orderedPayments.value.find(isOutstanding)?.id ?? null)
+
+const planTone = (plan: PaymentPlanResponse): DetailTone => {
+  const { tone } = getStatusPresentation('paymentState', resolvePaymentProgress(plan))
+  return tone === 'neutral' && plan.id === nextPlanId.value ? 'warning' : tone
+}
+
+/** 第二行：计划日期；部分回款的再写已回多少 */
+const planMeta = (plan: PaymentPlanResponse): string => {
+  const date = plan.due_date ? new Date(plan.due_date) : null
+  const dateText = date === null || Number.isNaN(date.getTime()) ? '-' : formatLocalDate(date)
+  return resolvePaymentProgress(plan) === 'partial'
+    ? `${dateText} · 已回 ${formatCurrency(plan.paid_amount ?? 0)}`
+    : dateText
+}
+
+const planName = (plan: PaymentPlanResponse): string =>
+  [plan.stage_name, plan.plan_number].map(name => name?.trim() ?? '').find(name => name !== '') ?? '回款计划'
+
 const shouldShowAction = (
   predicate: PaymentPlanActionPredicate | null | undefined,
   plan: PaymentPlanResponse
@@ -152,81 +191,68 @@ const paymentPlanRowActions = (plan: PaymentPlanResponse): ActionConfig[] => [
   <DetailGroup
     title="回款计划"
     :count="payments.length"
+    :icon="Wallet"
+    tone="info"
+    :summary="isMobile ? undefined : summary"
+    :state="state"
     mobile-card
-    :action-label="showAdd ? '新建计划' : undefined"
+    empty-text="还没有回款计划"
+    :action-label="showAdd ? '添加回款计划' : undefined"
+    :action-icon="Plus"
     @action="handleAdd"
   >
     <DetailRowList
-      :items="payments"
+      :items="orderedPayments"
       empty-text="还没有回款计划"
-      :loading="loading === true"
+      unit="期回款计划"
+      :loading="loading"
       row-interactive
-      plain-rows
+      :highlighted-item-id="activePlanId"
       :row-actions="paymentPlanRowActions"
       @row-click="handleView"
     >
       <template #itemMain="{ item }">
-        <EntityRow v-if="!isMobile" :name="item.stage_name">
-          <!-- 名称 / 到期 日期 · 计划 金额 · 已回 金额（v2：两行短摘要，合同名在旅程里重复，不再写） -->
-          <template #name>
-            <div class="flex min-w-0 flex-col">
-              <span class="truncate text-body font-medium text-foreground">{{ item.stage_name }}</span>
-              <span class="block min-w-0 truncate text-caption text-muted-foreground tabular-nums">
-                到期 {{ formatDate(item.due_date) }} · 计划 {{ formatCurrency(item.planned_amount) }}
-                <template v-if="item.status !== 'PENDING'"> · 已回 {{ formatCurrency(item.paid_amount ?? 0) }}</template>
-              </span>
-            </div>
-          </template>
+        <DetailRecordRow
+          v-if="!isMobile"
+          :name="planName(item)"
+          :sub="planMeta(item)"
+          :icon="Wallet"
+          :tone="planTone(item)"
+          :amount="formatCurrency(item.planned_amount)"
+          chevron
+        >
           <template #badges>
             <StatusBadge type="paymentState" :status="resolvePaymentProgress(item)" size="small" />
           </template>
           <template v-if="hasActions(item)" #actions>
-            <Tooltip v-if="shouldShowAction(canRecord, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`为 ${item.stage_name} 登记回款`"
-                  @click="handleRecord(item)"
-                >
-                  <CreditCard class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">登记回款</TooltipContent>
-            </Tooltip>
-
-            <Tooltip v-if="shouldShowAction(canEdit, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`编辑回款计划 ${item.stage_name}`"
-                  @click="handleEdit(item)"
-                >
-                  <Pencil class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">编辑</TooltipContent>
-            </Tooltip>
-
-            <Tooltip v-if="shouldShowAction(canDelete, item)">
-              <TooltipTrigger as-child>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  class="h-7 w-7"
-                  :aria-label="`删除回款计划 ${item.stage_name}`"
-                  @click="handleDelete(item)"
-                >
-                  <Trash2 class="w-4 h-4" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" align="center">删除</TooltipContent>
-            </Tooltip>
+            <Button
+              v-if="shouldShowAction(canRecord, item)"
+              type="button"
+              :variant="item.id === nextPlanId ? 'soft' : 'outline'"
+              size="sm"
+              :class="item.id === nextPlanId ? undefined : 'bg-card'"
+              :aria-label="`为 ${planName(item)} 登记回款`"
+              @click="handleRecord(item)"
+            >
+              <Wallet aria-hidden="true" />
+              登记回款
+            </Button>
+            <DetailIconButton
+              v-if="shouldShowAction(canEdit, item)"
+              :icon="Pencil"
+              :label="`编辑回款计划 ${planName(item)}`"
+              tip="编辑"
+              @click="handleEdit(item)"
+            />
+            <DetailIconButton
+              v-if="shouldShowAction(canDelete, item)"
+              :icon="Trash2"
+              :label="`删除回款计划 ${planName(item)}`"
+              tip="删除"
+              @click="handleDelete(item)"
+            />
           </template>
-        </EntityRow>
+        </DetailRecordRow>
         <div v-else class="payment-plan-main">
           <span class="font-medium text-foreground truncate">
             {{ item.stage_name }}

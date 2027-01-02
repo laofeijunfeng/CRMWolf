@@ -154,7 +154,7 @@ describe('DealJourneyDetailSheet', () => {
     const host = wrapper.getComponent(DealJourneyDetailHost)
 
     expect(host.props('layout')).toBe('split')
-    // 旅程 › 回款计划 › 回款记录：路径最多三段，都相对这一页的入口
+    // 电脑端只用到两段（旅程 › 单据）；多留一段给从手机宽度拉宽、本来就停在更深一层的情况
     expect(host.props('maxDepth')).toBe(3)
     // 旅程就是一级，路径不再带「客户」段（客户经抬头「所属客户 ›」去）
     expect(host.props('contextPrefix')).toEqual([])

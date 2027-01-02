@@ -6,7 +6,7 @@
  * - 宽度：w-3/4 max-w-[1080px]（右侧 3/4，最大宽度 1080px）
  * - 移动端：全屏承载，使用动态视口高度并避开安全区域
  * - z-index：使用 SheetContent 默认 z-[201]（高于 Overlay z-[200]）
- * - 样式：统一白色背景、无边距（p-0）
+ * - 样式：外壳是纯白底、无边距（p-0）；正文的轻灰画布由 DetailSheetCanvas 画在滚动区上
  *
  * 规范依据：
  * - docs/LAYOUT.md - z-index 层级管理
@@ -121,7 +121,7 @@ const props = withDefaults(defineProps<{
     }
 
     .sheet-head {
-      padding-right: $space-6;
+      --sheet-head-end: #{$space-6};
     }
   }
 }

@@ -24,6 +24,8 @@ const deploymentApi = vi.hoisted(() => ({ list: vi.fn() }))
 const handleApiError = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 
+const routerPush = vi.hoisted(() => vi.fn())
+
 const passthrough = vi.hoisted(() => ({ template: '<div><slot /></div>' }))
 
 /** 链接替身把目标路由写进 data-to：断言「问助手」带着哪条记录，不依赖真实路由器。 */
@@ -32,6 +34,7 @@ vi.mock('vue-router', () => ({
     props: { to: { type: [String, Object], required: true } },
     template: '<a :data-to="JSON.stringify(to)"><slot /></a>',
   },
+  useRouter: (): { push: typeof routerPush } => ({ push: routerPush }),
 }))
 vi.mock('@/api/opportunity', async (importOriginal) => ({
   ...(await importOriginal<typeof OpportunityApiModule>()),
@@ -147,21 +150,33 @@ afterEach(() => {
 })
 
 describe('OpportunityDetailContent 「问助手」', () => {
-  it('links to the assistant with the opportunity as the current record and stashes its name', async () => {
+  const exposed = (mounted: VueWrapper): { askAssistant: () => void; canAskAssistant: boolean } =>
+    mounted.vm as unknown as { askAssistant: () => void; canAskAssistant: boolean }
+
+  it('links to the assistant from the mobile bar with the opportunity as the current record and stashes its name', async () => {
     const mounted = await renderDetail()
 
+    // 手机顶栏的链接还在正文里；电脑端的按钮由宿主放在关闭行
     const entries = mounted.findAll('[data-ask-assistant]')
-    expect(entries).toHaveLength(2)
-    const entry = entries[1]
-    if (entry === undefined) throw new Error('header entry not rendered')
-    expect(entry.element.tagName).toBe('A')
-    expect(entry.text()).toBe('问助手')
-    const target = entry.attributes('data-to')
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]
+    expect(entry?.element.tagName).toBe('A')
+    const target = entry?.attributes('data-to')
     if (target === undefined) throw new Error('link target not rendered')
     expect(JSON.parse(target)).toEqual({ path: '/assistant', query: { ctx: `opportunity:${OPPORTUNITY_PUBLIC_ID}` } })
 
-    await entry.trigger('click')
+    await entry?.trigger('click')
 
+    expectStashed('opportunity', OPPORTUNITY_PUBLIC_ID, 'CRM 升级项目')
+  })
+
+  it('exposes the same action for the close row on desktop', async () => {
+    const mounted = await renderDetail()
+    expect(exposed(mounted).canAskAssistant).toBe(true)
+
+    exposed(mounted).askAssistant()
+
+    expect(routerPush.mock.calls).toEqual([[{ path: '/assistant', query: { ctx: `opportunity:${OPPORTUNITY_PUBLIC_ID}` } }]])
     expectStashed('opportunity', OPPORTUNITY_PUBLIC_ID, 'CRM 升级项目')
   })
 
@@ -170,11 +185,13 @@ describe('OpportunityDetailContent 「问助手」', () => {
     opportunityApi.getOpportunity.mockReturnValue(new Promise<Opportunity>(() => undefined))
     const loading = await renderDetail()
     expect(loading.find('[data-ask-assistant]').exists()).toBe(false)
+    expect(exposed(loading).canAskAssistant).toBe(false)
     loading.unmount()
     wrapper = undefined
 
     opportunityApi.getOpportunity.mockResolvedValue(opportunityFixture())
     const readonly = await renderDetail({ readonly: true })
     expect(readonly.find('[data-ask-assistant]').exists()).toBe(false)
+    expect(exposed(readonly).canAskAssistant).toBe(false)
   })
 })

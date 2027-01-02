@@ -10,7 +10,9 @@
  *   只有三级下钻（右栏换成了下一件、二级看不见了）才画「‹ 一级 › 二级 › 三级」；两条抬头同高、底线连成一条；
  *   右栏从右滑入（只动位移，--duration-overlay）。
  * - replace：窄视口的原地替换——焦点占满，卡壳仍由 DetailSheetContent 画，目录正文不渲染；
- *   关闭行和焦点抬头并成同一行（「×」关整张 +「‹」退回上一级），二级同样不画路径，整张抽屉的「×」在三种模式下都在左上角同一格。
+ *   关闭行和焦点抬头并成同一行（「×」关整张 +「‹」退回上一级），二级同样不画路径，整张抽屉的「×」在三种模式下都在左上角同一格；
+ *   目录看不见了，它的 `bar-extra`（问助手、更多）也先收起，不和焦点自己的动作挤在一行。
+ * - hideBar：整张抽屉被嵌进别人的右栏时不画自己的关闭行——右栏抬头行首已经有「×」，再画就是上下两个。
  */
 import { computed, ref } from 'vue'
 import DetailSheetBar from './DetailSheetBar.vue'
@@ -28,6 +30,8 @@ interface Props {
   closeLabel?: string | undefined
   /** 右栏抬头行首的「×」（没下钻时）：关右栏 */
   focusCloseLabel?: string | undefined
+  /** 嵌在别人的右栏里：不画自己的关闭行 */
+  hideBar?: boolean | undefined
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -36,6 +40,7 @@ const props = withDefaults(defineProps<Props>(), {
   backLabel: '返回上一级',
   closeLabel: '关闭',
   focusCloseLabel: '关闭右栏',
+  hideBar: false,
 })
 
 const emit = defineEmits<{
@@ -69,8 +74,8 @@ defineExpose({ focusBackButton })
     :data-testid="mode === 'split' ? 'detail-split-sheet' : mode === 'replace' ? 'detail-split-replace' : undefined"
   >
     <section class="split__pane split__pane--dir" data-testid="split-directory">
-      <DetailSheetBar :close-label="closeLabel" @close="emit('close')">
-        <template v-if="$slots['bar-extra']" #extra>
+      <DetailSheetBar v-if="!hideBar" :close-label="closeLabel" @close="emit('close')">
+        <template v-if="$slots['bar-extra'] && mode !== 'replace'" #extra>
           <slot name="bar-extra" />
         </template>
       </DetailSheetBar>
@@ -162,9 +167,20 @@ defineExpose({ focusBackButton })
     }
   }
 
+  // 焦点同样拆开：抬头接在关闭行右边，正文从第二行起占满整张（否则关闭行下面会空出一条）
   > .split__pane--focus {
-    grid-column: 2;
-    grid-row: 1 / -1;
+    display: contents;
+
+    > .split-head {
+      grid-column: 2;
+      grid-row: 1;
+    }
+
+    > .split__body {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      container-type: inline-size;
+    }
   }
 }
 

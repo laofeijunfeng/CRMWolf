@@ -2,8 +2,8 @@
 /**
  * PaymentRecordDetailContent - 回款记录详情正文（抽屉 / 内嵌 / 只读下钻共用）
  *
- * 桌面为纸面抽屉：顶栏 DetailSheetHead + DetailHero（阶段名 / 可复制编号 / 确认与审批状态 /
- * 客户 · 合同 · 回款日期 / 所属旅程链接 / 回款金额）→ 信息条 → 单栏分组（基本信息 · 审批进度 · 凭证 · 档案）。
+ * 电脑端只讲这一笔回款自己：抬头（阶段名 / 可复制编号 / 客户 / 所属旅程 / 回款金额）→ 摘要四格 →
+ * 凭证 → 回款信息 → 审批进度 → 登记人与时间。
  * 移动端（< 768px）沿用 MobileDetailBar + 移动 Hero + MobileAttributeCard，皮肤与交互不变。
  *
  * Design: shadcn-vue + base.css 设计令牌.
@@ -18,7 +18,6 @@ import {
   FileText,
   Hash,
   Layers,
-  ListChecks,
   Receipt,
   RefreshCw,
   ShieldCheck,
@@ -33,11 +32,12 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailRecordMeta,
+  DetailRecordRow,
+  DetailSheetCanvas,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
   DetailSheetSkeleton,
-  FileRow,
   MobileDetailBar,
   type DetailInfoItem,
   type SpecTableItem
@@ -46,8 +46,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalProgressCard from '@/components/ApprovalProgressCard.vue'
 import ApprovalStatusBadge from '@/components/crmwolf/ApprovalStatusBadge.vue'
 import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import StatusBadge from '@/components/crmwolf/StatusBadge.vue'
@@ -71,6 +71,8 @@ import paymentApi, {
 import { usePermissionStore } from '@/stores/permissions'
 import { useUserStore } from '@/stores/user'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
+import { resolvePaymentProofFile } from '@/utils/paymentProof'
+import { getStatusPresentation, type StatusPresentation } from '@/utils/statusPresentation'
 import { toFeedbackError, type FeedbackError } from '@/types/feedback'
 import { toDealJourneyLink, type DealJourneyLink } from '@/components/panels/journeyLink'
 
@@ -163,25 +165,16 @@ const proofAttachmentUrl = computed<string>(() => {
   return detailRecord.value?.proof_attachment?.trim() ?? ''
 })
 
-/** The voucher is an external URL; its last path segment is the best available file name. */
-const proofFile = computed<FileAttachmentItem | null>(() => {
-  const url = proofAttachmentUrl.value
-  if (url === '') return null
-  const segment = url.split(/[?#]/)[0]?.split('/').pop() ?? ''
-  let name = segment
-  try {
-    name = decodeURIComponent(segment)
-  } catch {
-    // Keep the raw segment when it is not valid percent-encoding.
-  }
-  return { id: 'proof', name: name !== '' ? name : '凭证附件', url }
-})
+const proofFile = computed<FileAttachmentItem | null>(() => resolvePaymentProofFile(detailRecord.value?.proof_attachment))
 
 const isImageAttachment = computed<boolean>(() =>
   proofFile.value !== null && getFilePreviewKind(proofFile.value) === 'image'
 )
 
 const proofPreviewOpen = ref<boolean>(false)
+/** 凭证是外部链接，缩略图可能打不开：退回文件图标 */
+const proofThumbFailed = ref<boolean>(false)
+watch(proofAttachmentUrl, () => { proofThumbFailed.value = false })
 
 const recordEntityId = computed<number | null>(() => detailRecord.value?.id ?? props.recordId)
 
@@ -395,7 +388,7 @@ const paymentPlanMobileItems = computed<MobileAttributeItem[]>(() => {
   ]
 })
 
-// ==================== 纸面抽屉（桌面）====================
+// ==================== 电脑端 ====================
 /** 回款阶段：优先详情自带的 stage_name，其次父级传入的 stageName */
 const recordStageName = computed<string>(() => {
   const own = detailRecord.value?.stage_name?.trim() ?? ''
@@ -406,43 +399,37 @@ const recordNumber = computed<string>(() => detailRecord.value?.record_number?.t
 
 const heroTitle = computed<string>(() => recordStageName.value || HERO_FALLBACK_TITLE)
 
-/** 事实行（v2 图 79）只放客户；编号走 #facts（等宽、可复制），合同与日期在「回款信息」 */
+/** 事实行只放客户；编号是前面的可复制胶囊 */
 const heroFacts = computed<string[]>(() => {
   const record = detailRecord.value
   if (record === null) return []
   return [record.customer_name?.trim() ?? ''].filter((fact) => fact !== '')
 })
 
-const APPROVAL_STATUS_LABELS: Record<string, string> = {
-  PENDING: '审批中',
-  APPROVED: '已通过',
-  REJECTED: '已驳回',
-  CANCELLED: '已撤回',
-}
+/** 审批那一格：确认后写「已确认」，之前写审批走到哪一步；还没有审批时为空 */
+const approvalCell = computed<StatusPresentation | null>(() => {
+  if (detailRecord.value?.confirmation_status === 'CONFIRMED') return getStatusPresentation('paymentConfirmation', 'CONFIRMED')
+  if (isDraftApprovalPhase.value) return getStatusPresentation('approvalPhase', 'draft')
+  return approvalStatus.value === undefined ? null : getStatusPresentation('approval', approvalStatus.value)
+})
 
-/** 信息条（v2 图 79）：实付方 / 回款日期 / 所属计划 / 审批；回款金额已是抬头关键数字 */
+/** 摘要四格都是这笔回款自己的字段；回款金额已在抬头 */
 const recordInfoItems = computed<DetailInfoItem[]>(() => {
   const record = detailRecord.value
   if (record === null) return []
-  const plan = record.payment_plan
   const approvalInfo = detailApproval.value
   const approvedTime = approvalInfo !== null && 'approved_time' in approvalInfo
     ? String((approvalInfo as { approved_time?: string }).approved_time ?? '')
     : undefined
-  const confirmed = record.confirmation_status === 'CONFIRMED'
   return [
     { key: 'payer', label: '实付方', value: record.actual_payer_name?.trim() ?? '-' },
     { key: 'payment_date', label: '回款日期', value: formatDate(record.payment_date) },
-    {
-      key: 'plan',
-      label: '所属计划',
-      value: plan !== undefined && plan !== null ? (plan.stage_name?.trim() || '-') : '-',
-      sub: plan !== undefined && plan !== null ? `计划 ${formatAmount(plan.planned_amount)}` : undefined,
-    },
+    { key: 'creator', label: '登记人', value: formatCreator(record) },
     {
       key: 'approval',
       label: '审批',
-      value: confirmed ? '已确认' : approvalStatus.value === undefined ? '-' : (APPROVAL_STATUS_LABELS[approvalStatus.value] ?? approvalStatus.value),
+      value: approvalCell.value?.label,
+      tone: approvalCell.value?.tone,
       sub: approvedTime !== undefined && approvedTime !== null && approvedTime !== '' ? formatDate(approvedTime) : undefined,
     },
   ]
@@ -473,34 +460,19 @@ const formatComposition = (composition: PaymentComposition): string => {
     .join(' · ')
 }
 
-// 自己的信息：v2 字段网格（构成、实付方、备注是长值，独占一行）
+// 构成、实付方、备注是长值，独占一行
 const recordFieldItems = computed<SpecTableItem[]>(() => {
   const record = detailRecord.value
   if (record === null) return []
-  const planNumber = record.payment_plan?.plan_number?.trim() ?? ''
-  const planStageName = record.payment_plan?.stage_name?.trim() ?? ''
-  const stageName = record.stage_name?.trim() ?? ''
-  const planStage = planStageName !== '' ? planStageName : stageName
   const composition = record.composition
   const notes = record.notes?.trim() ?? ''
-  const contractName = record.contract_name?.trim() ?? ''
   return [
     { key: 'amount', label: '金额', value: formatCurrency(record.actual_amount) },
-    // 付款方式暂无数据源，按约定退化为 -
-    { key: 'payment_method', label: '付款方式' },
-    { key: 'payment_date', label: '日期', value: formatDate(record.payment_date), mono: true },
-    {
-      key: 'plan',
-      label: '所属计划',
-      value: planNumber !== '' ? planNumber : planStage,
-      mono: planNumber !== ''
-    },
+    { key: 'payment_date', label: '日期', value: formatDate(record.payment_date) },
     ...(composition !== null && composition !== undefined
       ? [{ key: 'composition', label: '构成', value: formatComposition(composition), wide: true }]
       : []),
     { key: 'payer', label: '实付方', value: record.actual_payer_name?.trim(), wide: true },
-    // 抬头事实行不再放合同名，这笔回款属于哪份合同在字段网格里看
-    ...(contractName !== '' ? [{ key: 'contract_name', label: '合同', value: contractName, wide: true }] : []),
     ...(notes !== '' ? [{ key: 'notes', label: '备注', value: notes, wide: true }] : [])
   ]
 })
@@ -625,9 +597,9 @@ defineExpose({
         @back="emit('close')"
       />
 
-      <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+      <!-- 桌面顶栏：名称、回款金额与摘要四格（< 768px 由移动顶栏与移动摘要卡承担） -->
       <DetailSheetHead>
-        <DetailHero :title="heroTitle" :initial="recordStageName.charAt(0) || '款'">
+        <DetailHero :title="heroTitle" initial="收" tone="success" :facts="heroFacts">
           <template v-if="hasRecord" #badge>
             <StatusBadge
               type="paymentConfirmation"
@@ -640,21 +612,20 @@ defineExpose({
               size="small"
               aria-label="审批状态：待提交"
             />
+            <!-- 已确认就是审批通过，不再并排写两遍 -->
             <ApprovalStatusBadge
-              v-else-if="approvalStatus"
+              v-else-if="approvalStatus && detailRecord?.confirmation_status !== 'CONFIRMED'"
               :status="approvalStatus ?? ''"
               size="small"
             />
           </template>
-          <template v-if="hasRecord" #facts>
-            <span v-if="recordNumber !== ''" class="contents">
-              <CopyableText :value="recordNumber" label="回款记录编号" />
-            </span>
-            <span v-for="fact in heroFacts" :key="fact">{{ fact }}</span>
+          <template v-if="recordNumber !== ''" #number>
+            <CopyableText variant="chip" :value="recordNumber" label="回款记录编号" />
           </template>
           <template v-if="journeyLink && !readonly && !hideJourneyLink" #journey>
             <Button
               variant="link"
+              class="px-0"
               type="button"
               data-testid="payment-record-journey-link"
               :aria-label="journeyLinkLabel"
@@ -670,12 +641,13 @@ defineExpose({
             />
           </template>
         </DetailHero>
+        <DetailInfoStrip v-if="!isMobile && hasRecord" :items="recordInfoItems" />
       </DetailSheetHead>
 
-      <ScrollArea class="flex-1">
-        <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+      <DetailSheetCanvas>
+        <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与第一张卡之间不留空 -->
         <RefreshProgressBar :active="loading && hasRecord" label="正在刷新回款详情…" />
-        <div class="sheet-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
+        <div class="sheet-body sheet-canvas__body relative flex h-full flex-col">
           <template v-if="loading && !hasRecord">
             <DetailSheetSkeleton :cards="2" aria-live="polite" aria-busy="true" />
           </template>
@@ -760,7 +732,7 @@ defineExpose({
               </div>
             </section>
 
-            <!-- 移动端属性卡（桌面由信息条与分组承担） -->
+            <!-- 移动端属性卡（桌面由摘要四格与白卡承担） -->
             <MobileAttributeCard
               v-if="isMobile"
               title="基本信息"
@@ -840,97 +812,72 @@ defineExpose({
               </MobileAttributeCard>
             </template>
 
-            <!-- 桌面纸面骨架：信息条 + 单栏分组（基本信息 · 审批进度 · 凭证 · 档案） -->
+            <!-- 桌面单列白卡 -->
             <template v-if="!isMobile">
-              <DetailInfoStrip :items="recordInfoItems">
-                <template #value-creator>
-                  <PersonAvatar
-                    :name="detailRecord?.creator_name"
-                    :seed="detailRecord?.creator_id ?? detailRecord?.creator_name"
-                    empty-text="未知登记人"
-                  />
-                </template>
-              </DetailInfoStrip>
-
               <Alert v-if="approvalStatus === 'REJECTED' && rejectionReason" variant="destructive">
                 <AlertCircle aria-hidden="true" />
                 <AlertTitle>审批被驳回</AlertTitle>
                 <AlertDescription>{{ rejectionReason }}</AlertDescription>
               </Alert>
 
-              <div class="payment-detail-columns flex min-w-0 flex-col">
-                <DetailGroup title="回款信息" :icon="Wallet" tone="info">
-                  <DetailFieldTable :items="recordFieldItems">
-                    <!-- 备注是自由文本：字段网格的值默认单行截断，这里放行换行 -->
-                    <template #value-notes>
-                      <span class="whitespace-normal">{{ detailRecord?.notes?.trim() }}</span>
-                    </template>
-                  </DetailFieldTable>
-                </DetailGroup>
-
-                <!-- 审批进度：紧凑形态只读进度点，提交 / 撤回 / 同意 / 驳回等操作不变 -->
-                <DetailGroup v-if="!readonly && recordEntityId !== null" title="审批进度" :icon="ListChecks" tone="info">
-                  <ApprovalProcessGeneric
-                    entity-type="PAYMENT"
-                    :entity-id="recordEntityId"
-                    :is-submitter="isSubmitterGeneric"
-                    @submitted="handleApprovalChanged"
-                    @approved="handleApprovalChanged"
-                    @rejected="handleApprovalChanged"
-                    @withdrawn="handleApprovalChanged"
-                    @resubmit="handleApprovalResubmit"
-                  />
-                </DetailGroup>
-
-                <!-- 凭证：图片保留 240px 缩略图块，其余文件走 FileRow -->
-                <DetailGroup
-                  v-if="hasProofAttachment && proofFile !== null"
-                  title="凭证"
-                  :icon="Receipt"
-                  tone="neutral"
-                  action-label="预览凭证"
-                  action-aria-label="预览凭证附件"
-                  @action="openProofPreview"
+              <DetailGroup v-if="proofFile !== null" title="凭证" :icon="Receipt" tone="neutral">
+                <DetailRecordRow
+                  :name="proofFile.name"
+                  :sub="isImageAttachment ? '图片凭证' : getFileTypeLabel(proofFile)"
+                  :icon="getFileIcon(proofFile)"
+                  tone="brand"
                 >
-                  <div v-if="isImageAttachment" class="voucher-preview">
-                    <button
-                      type="button"
-                      class="voucher-thumb"
-                      aria-label="放大预览凭证附件"
-                      @click="openProofPreview"
-                    >
+                  <template v-if="isImageAttachment && !proofThumbFailed" #avatar>
+                    <button type="button" class="voucher-thumb" aria-label="放大预览凭证附件" @click="openProofPreview">
                       <img
                         :src="proofAttachmentUrl"
-                        alt="凭证附件预览"
+                        alt=""
                         loading="lazy"
-                        class="voucher-image"
+                        class="voucher-image voucher-image--row"
+                        @error="proofThumbFailed = true"
                       />
                     </button>
-                  </div>
-                  <FileRow v-else :name="proofFile.name" :meta="getFileTypeLabel(proofFile)">
-                    <template #icon>
-                      <component :is="getFileIcon(proofFile)" aria-hidden="true" />
-                    </template>
-                  </FileRow>
-                </DetailGroup>
+                  </template>
+                  <template #actions>
+                    <Button type="button" variant="soft" size="sm" aria-label="预览凭证附件" @click="openProofPreview">
+                      <Eye aria-hidden="true" />
+                      预览凭证
+                    </Button>
+                  </template>
+                </DetailRecordRow>
+              </DetailGroup>
 
-                <!-- 档案：谁登记、什么时候——字段表底下一行，不再单独成组 -->
-                <DetailRecordMeta v-if="detailRecord">
-                  <span class="record-meta__who">
-                    <PersonAvatar
-                      :name="detailRecord.creator_name"
-                      :seed="detailRecord.creator_id ?? detailRecord.creator_name"
-                      empty-text="未知登记人"
-                    />
-                  </span>
-                  <span>登记 · {{ formatDateTime(detailRecord.created_time) }}</span>
-                  <span class="record-meta__sep" aria-hidden="true">·</span>
-                  <span>最后修改 {{ formatDateTime(detailRecord.updated_time) }}</span>
-                </DetailRecordMeta>
-              </div>
+              <DetailGroup title="回款信息" :icon="Wallet" tone="info">
+                <DetailFieldTable :items="recordFieldItems" />
+              </DetailGroup>
+
+              <ApprovalProgressCard
+                v-if="!readonly && recordEntityId !== null"
+                entity-type="PAYMENT"
+                :entity-id="recordEntityId"
+                :is-submitter="isSubmitterGeneric"
+                @submitted="handleApprovalChanged"
+                @approved="handleApprovalChanged"
+                @rejected="handleApprovalChanged"
+                @withdrawn="handleApprovalChanged"
+                @resubmit="handleApprovalResubmit"
+              />
+
+              <DetailRecordMeta v-if="detailRecord">
+                <span class="record-meta__who">
+                  <PersonAvatar
+                    :name="detailRecord.creator_name"
+                    :seed="detailRecord.creator_id ?? detailRecord.creator_name"
+                    empty-text="未知登记人"
+                  />
+                </span>
+                <span>登记 · {{ formatDateTime(detailRecord.created_time) }}</span>
+                <span class="record-meta__sep" aria-hidden="true">·</span>
+                <span>最后修改 {{ formatDateTime(detailRecord.updated_time) }}</span>
+              </DetailRecordMeta>
             </template>
 
-            <!-- 移动端卡片（桌面由「档案」「审批进度」分组承担） -->
+            <!-- 移动端卡片（桌面由上面的白卡承担） -->
             <template v-else>
               <!-- Notes Card -->
               <Card v-if="detailRecord?.notes" class="notes-card">
@@ -984,7 +931,7 @@ defineExpose({
             </div>
           </div>
         </div>
-      </ScrollArea>
+      </DetailSheetCanvas>
 
       <DetailSheetFooter
         v-if="!readonly && canEditRecord && !hideFooter"
@@ -1022,11 +969,6 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   min-height: 0;
   height: 100%;
   background: hsl(var(--card));
-}
-
-// 字段网格的 @container 断点要就近的尺寸容器；内嵌面（审批中心下钻没有 DetailSheetContent）由这一层承担
-.payment-detail-columns {
-  container-type: inline-size;
 }
 
 .readonly-error-state {
@@ -1100,6 +1042,13 @@ $record-empty-min-height: calc(#{var(--touch-target)} * 6 + #{$space-4});
   .voucher-thumb:hover & {
     transform: scale(1.02);
   }
+}
+
+// 桌面凭证行左侧的缩略图，看大图走行尾「预览凭证」
+.voucher-image--row {
+  width: 56px;
+  height: 40px;
+  object-fit: cover;
 }
 
 .voucher-link {

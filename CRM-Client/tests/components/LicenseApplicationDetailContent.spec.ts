@@ -110,7 +110,7 @@ describe('LicenseApplicationDetailContent', () => {
   it('follows the footer recipe: issued → 下载 only; draft with billing right → 删除 only; otherwise no footer', async () => {
     const footerButtons = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('.license-sheet-footer button').map((b) => b.text())
     const issued = await mountDetail()
-    expect(footerButtons(issued)).toEqual(['下载 License'])
+    expect(footerButtons(issued)).toEqual(['下载授权'])
     expect(issued.text()).toContain('永久')
 
     const draftMine = await mountDetail({ application: application({ status: 'DRAFT' }), canDelete: true })
@@ -165,7 +165,7 @@ describe('LicenseApplicationDetailContent', () => {
 
     expect(licenseApplicationApi.exportDocument).toHaveBeenCalledWith(7)
     expect(downloadBlob).toHaveBeenCalledWith(blob, '私有化部署License-星云制造科技有限公司_20261229.docx')
-    expect(toast.success).toHaveBeenCalledWith('License 文件已开始下载')
+    expect(toast.success).toHaveBeenCalledWith('授权文件已开始下载')
   })
 
   it('falls back to sanitized customer name or 客户 when Content-Disposition is absent', async () => {

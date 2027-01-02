@@ -39,7 +39,7 @@ vi.mock('@/components/panels/DealJourneyDetailContent.vue', () => ({
       showBreadcrumb: Boolean,
       activeRecord: { type: Object as PropType<{ kind: string; id: string | number } | null>, default: null },
     },
-    emits: ['close', 'refresh', 'view-contract', 'view-payment-plan', 'view-invoice', 'view-license', 'view-opportunity'],
+    emits: ['close', 'refresh', 'view-contract', 'view-payment-plan', 'view-payment-record', 'view-invoice', 'view-license', 'view-opportunity'],
     setup(props, { expose }) {
       expose({ refresh: journeyRefresh, canDeleteLicenseApplication: true })
       return () => h('div', {
@@ -150,8 +150,6 @@ vi.mock('@/components/dialogs/EditRecordDialog.vue', () => ({
 import DealJourneyDetailHost from '@/components/business-journey/DealJourneyDetailHost.vue'
 import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailContent.vue'
 import ContractDetailContent from '@/components/panels/ContractDetailContent.vue'
-import PaymentPlanDetailContent from '@/components/panels/PaymentPlanDetailContent.vue'
-import PaymentRecordDetailContent from '@/components/panels/PaymentRecordDetailContent.vue'
 import InvoiceDetailSheet from '@/components/panels/InvoiceDetailSheet.vue'
 import OpportunityDetailContent from '@/components/panels/OpportunityDetailContent.vue'
 
@@ -214,7 +212,7 @@ describe('DealJourneyDetailHost as the split pane', () => {
     // 路径末段是记录名（v3 图 75：客户 › 旅程 › 年度授权合同），不写泛称
     expect(labels(wrapper)).toEqual(['华东续约旅程', '旅程合同'])
     expect(wrapper.get('[data-testid="contract-content"]').attributes('data-contract-id')).toBe('31')
-    // 打开的记录回传给旅程内容：‹ 回旅程时它的入口行保持展开、那行高亮
+    // 打开的记录回传给旅程内容：‹ 回旅程时那一行高亮
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('contract:31')
 
     wrapper.findComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
@@ -234,11 +232,11 @@ describe('DealJourneyDetailHost as the split pane', () => {
 
     await pane(wrapper).back()
     expect(labels(wrapper)).toEqual(['华东续约旅程'])
-    // 回到旅程：刚打开的那条仍是当前记录（那一行高亮、展开块保持）
+    // 回到旅程：刚打开的那条仍是当前记录（那一行高亮）
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('invoice:77')
   })
 
-  it('the opportunity entry row opens the opportunity as the record of the pane', async () => {
+  it('the opportunity row opens the opportunity as the record of the pane', async () => {
     const wrapper = mountPane()
     wrapper.findComponent(DealJourneyDetailContent).vm.$emit('view-opportunity', { id: 'opp_test_88', opportunity_name: 'CRM 升级项目' })
     await flushPromises()
@@ -307,20 +305,21 @@ describe('DealJourneyDetailHost as the split pane', () => {
 
     await wrapper.setProps({ journeyId: 'djy_other', journeyName: '另一条旅程' })
     await flushPromises()
-    // 换到别的旅程：全部收起，不再有当前记录
+    // 换到别的旅程：不再有当前记录
     expect(wrapper.get('[data-testid="journey-content"]').attributes('data-active-record')).toBe('')
   })
 
-  it('stops at two segments: a payment record stays a row action inside the plan', async () => {
+  it('a payment record picked from the journey is the second segment too, replacing its plan (CRM-340)', async () => {
     const wrapper = mountPane()
     wrapper.findComponent(DealJourneyDetailContent).vm.$emit('view-payment-plan', plan.id, plan)
     await flushPromises()
 
-    wrapper.findComponent(PaymentPlanDetailContent).vm.$emit('record-click', record)
+    wrapper.findComponent(DealJourneyDetailContent).vm.$emit('view-payment-record', record, plan)
     await flushPromises()
 
-    expect(labels(wrapper)).toEqual(['华东续约旅程', '首款'])
-    expect(wrapper.find('[data-testid="record-content"]').exists()).toBe(false)
+    expect(labels(wrapper)).toEqual(['华东续约旅程', '回款记录 #51'])
+    expect(wrapper.find('[data-testid="record-content"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="plan-content"]').exists()).toBe(false)
   })
 
   it('back and navigate walk the path one segment at a time and the hero journey link returns to the journey', async () => {

@@ -289,7 +289,7 @@ function validateForm(): boolean {
   }
 
   if (form.licenseType === 'OFFICIAL' && form.contractId === '') {
-    errors.contractId = '正式 License 必须关联合同'
+    errors.contractId = '正式授权必须关联合同'
   }
 
   if (form.productPublicId === '' && !productBlocked.value) {
@@ -342,12 +342,12 @@ async function handleSubmit(): Promise<void> {
   try {
     const created = await licenseApplicationApi.create(payload)
     await licenseApplicationApi.submitApplication(created.id)
-    toast.success('License 申请已提交')
+    toast.success('授权申请已提交')
     closeGuard.approveClose()
     visible.value = false
     emit('success')
   } catch (error: unknown) {
-    handleApiError(error, '提交 License 申请')
+    handleApiError(error, '提交授权申请')
   } finally {
     submitting.value = false
   }
@@ -481,8 +481,8 @@ watch(
   <Dialog :open="props.open" @update:open="handleOpenChange">
     <DialogContent size="lg" v-bind="elevated ? { elevated: true } : {}" class="license-application-form-dialog license-application-dialog">
       <DialogHeader>
-        <DialogTitle>申请 License</DialogTitle>
-        <DialogDescription>选择部署信息、License 类型和有效期，提交后进入审批流程。</DialogDescription>
+        <DialogTitle>申请授权</DialogTitle>
+        <DialogDescription>选择部署信息、授权类型和有效期，提交后进入审批流程。</DialogDescription>
       </DialogHeader>
 
       <div class="license-application-form-dialog__body">
@@ -506,7 +506,7 @@ watch(
 
           <div class="license-application-dialog__field">
             <p id="license-type-label" class="license-application-dialog__label license-application-dialog__label-row">
-              License 类型
+              授权类型
               <span class="license-application-dialog__required" aria-hidden="true">*</span>
             </p>
             <SegmentedChoiceControl

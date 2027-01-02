@@ -11,9 +11,10 @@ import {
   XCircle,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { DetailGroup } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailRecordRow, DetailRowList, type DetailGroupState } from '@/components/ui/detail-sheet'
 import { DatePicker } from '@/components/ui/date-picker'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
@@ -80,6 +81,7 @@ const userStore = hasPinia ? useUserStore() : null
 const confirmationStore = hasPinia ? useFollowUpConfirmationStore() : null
 
 const loading = ref(false)
+const loadFailed = ref(false)
 const items = ref<FollowUpTaskItem[]>([])
 const showCompleted = ref(false)
 const completingIds = ref<Set<string>>(new Set())
@@ -138,6 +140,19 @@ const lockedEntityForDialog = computed<TodoEntityOption | null>(() => {
 const openItems = computed(() => items.value.filter((item) => item.status === 'OPEN'))
 const closedItems = computed(() => items.value.filter((item) => item.status !== 'OPEN'))
 const visibleItems = computed(() => (showCompleted.value ? items.value : openItems.value))
+const visibleRows = computed<(FollowUpTaskItem & { id: string })[]>(() =>
+  visibleItems.value.map((item) => ({ ...item, id: item.public_id })),
+)
+
+const groupState = computed<DetailGroupState>(() => {
+  if (loading.value && items.value.length === 0) return 'loading'
+  return loadFailed.value ? 'error' : 'ready'
+})
+/** 一条都没有、也没在新建时压成一行；只剩已收口的，卡头说明一句，列表照样能展开 */
+const isGroupEmpty = computed<boolean>(() => items.value.length === 0 && !inlineCreateOpen.value)
+const groupSummary = computed<string | undefined>(() =>
+  openItems.value.length === 0 && closedItems.value.length > 0 ? '没有未完成的待办' : undefined,
+)
 
 const overdueCount = computed(() =>
   openItems.value.filter((item) => formatRelativeTodoDue(item).tone === 'overdue').length,
@@ -181,6 +196,7 @@ async function loadTodos(): Promise<void> {
     )
     if (currentSeq !== fetchSeq) return
     items.value = response.items
+    loadFailed.value = false
     emit('count-change', {
       openCount: openItems.value.length,
       overdueCount: overdueCount.value,
@@ -188,6 +204,7 @@ async function loadTodos(): Promise<void> {
   } catch {
     if (currentSeq === fetchSeq) {
       items.value = []
+      loadFailed.value = true
     }
   } finally {
     if (currentSeq === fetchSeq) {
@@ -446,33 +463,27 @@ defineExpose({
     />
   </section>
 
-  <!-- 桌面端纸面 DetailGroup 形态（严格对齐设计稿图 2） -->
+  <!-- 桌面端：抽屉里的一张白卡，1 行 = 1 条待办 -->
   <DetailGroup
     v-else
     :title="resolvedTitle"
     :icon="CheckSquare"
     tone="brand"
     :count="openItems.length"
+    :state="groupState"
+    :summary="groupSummary"
+    :empty-text="isGroupEmpty ? '还没有协作待办' : undefined"
+    :action-label="readonly ? undefined : inlineCreateOpen ? '收起' : '新建待办'"
+    :action-icon="inlineCreateOpen ? undefined : Plus"
+    flush
     data-testid="entity-collaboration-todos-desktop"
+    @action="toggleInlineCreate"
+    @retry="loadTodos"
   >
-    <template v-if="!readonly" #action>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        class="h-control-sm gap-1 px-2 text-caption text-brand hover:bg-brand/10 hover:text-brand"
-        data-testid="entity-todo-inline-toggle"
-        @click="toggleInlineCreate"
-      >
-        <Plus class="size-3.5" aria-hidden="true" />
-        {{ inlineCreateOpen ? '收起' : '新建待办' }}
-      </Button>
-    </template>
-
     <!-- 原地展开紧凑录入区 (T4) -->
     <div
       v-if="inlineCreateOpen"
-      class="mb-3 rounded-xl border border-brand/40 bg-card p-3 shadow-1"
+      class="m-space-4 rounded-lg border border-brand/40 bg-card p-3 shadow-1"
       data-testid="entity-todo-inline-form"
     >
       <input
@@ -568,107 +579,68 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 任务列表 -->
-    <div v-if="loading && items.length === 0" class="py-4 text-xs text-muted-foreground">
-      正在加载协作待办…
-    </div>
-
-    <div
-      v-else-if="visibleItems.length === 0"
-      class="py-space-3 text-caption text-muted-foreground"
-    >
-      暂无协作待办{{ readonly ? '' : '，点击右上角「+ 新建待办」即可创建并指派同事' }}
-    </div>
-
-    <ul v-else class="divide-y divide-border/60">
-      <li
-        v-for="item in visibleItems"
-        :key="item.public_id"
-        class="group flex items-start gap-2.5 py-2.5 first:pt-1"
-        :data-testid="`entity-todo-row-${item.public_id}`"
-      >
-        <Checkbox
-          :checked="item.status === 'COMPLETED'"
-          :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
-          :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
-          :data-testid="`entity-todo-check-${item.public_id}`"
-          class="mt-0.5 shrink-0"
-          @update:checked="handleCompleteTask(item)"
-        />
-
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span
-              v-if="isJourneyChainMode && item.linked_entity"
-              class="rounded border border-border bg-muted/60 px-1.5 py-0.5 text-caption font-medium text-muted-foreground"
-            >
+    <DetailRowList v-if="visibleRows.length > 0" :items="visibleRows" unit="条待办">
+      <template #itemMain="{ item }">
+        <DetailRecordRow
+          :name="item.title"
+          :muted="item.status !== 'OPEN'"
+          :data-testid="`entity-todo-row-${item.public_id}`"
+        >
+          <template #avatar>
+            <Checkbox
+              :checked="item.status === 'COMPLETED'"
+              :disabled="item.status !== 'OPEN' || item.can_operate === false || completingIds.has(item.public_id)"
+              :aria-label="item.status === 'OPEN' ? `勾选完成：${item.title}` : item.title"
+              :data-testid="`entity-todo-check-${item.public_id}`"
+              @update:checked="handleCompleteTask(item)"
+            />
+          </template>
+          <template #badges>
+            <Badge v-if="isJourneyChainMode && item.linked_entity" variant="status" data-tone="neutral">
               {{ item.linked_entity.entity_type_label }}
-            </span>
-            <span
-              class="text-sm font-medium leading-snug text-foreground"
-              :class="item.status !== 'OPEN' ? 'line-through text-muted-foreground' : ''"
-            >
-              {{ item.title }}
-            </span>
-          </div>
-
-          <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            </Badge>
+            <Badge v-if="item.linked_entity?.entity_status_warning" variant="status" data-tone="warning">
+              {{ item.linked_entity.entity_status_warning }}
+            </Badge>
+          </template>
+          <template #sub>
             <span>{{ item.owner_info?.name || '未指派' }}</span>
             <span aria-hidden="true">·</span>
-            <span
-              class="tabular-nums"
-              :class="dueToneClass(formatRelativeTodoDue(item).tone)"
-            >
+            <span :class="dueToneClass(formatRelativeTodoDue(item).tone)">
               {{ formatRelativeTodoDue(item).label }}
             </span>
             <template v-if="chainLinkedMeta(item)">
               <span aria-hidden="true">·</span>
-              <span class="tabular-nums">{{ chainLinkedMeta(item) }}</span>
+              <span>{{ chainLinkedMeta(item) }}</span>
             </template>
-            <span
-              v-if="item.linked_entity?.entity_status_warning"
-              class="inline-flex items-center gap-1 rounded bg-tone-warning/10 px-1.5 py-0.5 text-caption text-tone-warning"
-            >
-              <AlertTriangle class="size-3" aria-hidden="true" />
-              {{ item.linked_entity.entity_status_warning }}
-            </span>
-          </div>
-        </div>
+          </template>
+          <template v-if="item.status === 'OPEN' && item.can_operate !== false && !readonly" #actions>
+            <DropdownMenu>
+              <DropdownMenuTrigger as-child>
+                <Button type="button" variant="outline" size="icon-sm" class="bg-card" :aria-label="`待办更多操作：${item.title}`">
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="min-w-menu">
+                <DropdownMenuItem @click="openEditTask(item)">
+                  <Pencil class="size-3.5" aria-hidden="true" />
+                  编辑 / 改派执行人
+                </DropdownMenuItem>
+                <DropdownMenuItem class="text-tone-danger focus:text-tone-danger" @click="handleCancelTask(item)">
+                  <XCircle class="size-3.5" aria-hidden="true" />
+                  关闭待办
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </template>
+        </DetailRecordRow>
+      </template>
+    </DetailRowList>
 
-        <DropdownMenu v-if="item.status === 'OPEN' && item.can_operate !== false && !readonly">
-          <DropdownMenuTrigger as-child>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              class="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label="待办更多操作"
-            >
-              <MoreHorizontal class="size-4" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" class="min-w-menu">
-            <DropdownMenuItem @click="openEditTask(item)">
-              <Pencil class="size-3.5" aria-hidden="true" />
-              编辑 / 改派执行人
-            </DropdownMenuItem>
-            <DropdownMenuItem class="text-tone-danger focus:text-tone-danger" @click="handleCancelTask(item)">
-              <XCircle class="size-3.5" aria-hidden="true" />
-              关闭待办
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </li>
-    </ul>
-
-    <div v-if="closedItems.length > 0" class="mt-2 flex justify-start">
-      <button
-        type="button"
-        class="text-xs text-muted-foreground transition-colors hover:text-foreground"
-        @click="showCompleted = !showCompleted"
-      >
+    <div v-if="closedItems.length > 0" class="flex border-t border-hairline px-space-4 py-space-2 first:border-t-0">
+      <Button type="button" variant="link" size="sm" class="h-auto p-0 text-muted-foreground" @click="showCompleted = !showCompleted">
         {{ showCompleted ? '隐藏已收口待办' : `展开已收口待办（${closedItems.length}）` }}
-      </button>
+      </Button>
     </div>
 
     <CollaborationTodoCreateDialog

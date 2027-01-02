@@ -109,7 +109,7 @@ const businessTypeLabels: Record<string, string> = {
   PAYMENT: '回款登记',
   INVOICE: '发票申请',
   INVOICE_REISSUE: '发票重开申请',
-  LICENSE: 'License申请',
+  LICENSE: '授权申请',
   OPPORTUNITY: '商机'
 }
 

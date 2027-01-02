@@ -3,10 +3,10 @@
  * OpportunityDetailContent.vue - 可复用商机详情内容组件
  *
  * 仅负责商机自己的基本信息、审批进度、商机进度与编辑 / 赢 / 输。
- * 合同 / 回款 / 发票 / License 在客户 → 业务旅程里操作。
+ * 合同 / 回款 / 发票 / 授权在客户 → 业务旅程里操作。
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import {
   AlertCircle,
   Box,
@@ -17,7 +17,6 @@ import {
   Handshake,
   KeyRound,
   Layers,
-  ListChecks,
   RefreshCw,
   Route,
   ShieldCheck,
@@ -40,6 +39,7 @@ import {
   DetailHero,
   DetailInfoStrip,
   DetailRecordMeta,
+  DetailSheetCanvas,
   DetailSheetFooter,
   DetailSheetHead,
   DetailSheetKpiBox,
@@ -61,7 +61,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator
 } from '@/components/ui/breadcrumb'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import ErrorState from '@/components/crmwolf/ErrorState.vue'
 import RefreshProgressBar from '@/components/crmwolf/RefreshProgressBar.vue'
 import OpportunityStageStepper from '@/components/OpportunityStageStepper.vue'
@@ -69,6 +68,7 @@ import OpportunityFormDialog from '@/components/dialogs/OpportunityFormDialog.vu
 import OpportunityWinDialog from '@/components/dialogs/OpportunityWinDialog.vue'
 import OpportunityLoseDialog from '@/components/dialogs/OpportunityLoseDialog.vue'
 import ApprovalProcessGeneric from '@/components/ApprovalProcessGeneric.vue'
+import ApprovalProgressCard from '@/components/ApprovalProgressCard.vue'
 import { opportunityApi, type Opportunity } from '@/api/opportunity'
 import approvalGenericApi from '@/api/approvalGeneric'
 import { usePermissionStore } from '@/stores/permissions'
@@ -126,6 +126,7 @@ const emit = defineEmits<{
   'view-journey': [link: DealJourneyLink]
 }>()
 
+const router = useRouter()
 const permissionStore = usePermissionStore()
 const userStore = useUserStore()
 
@@ -235,6 +236,15 @@ const stashOpportunityRecord = (): void => {
   const current = opportunity.value
   if (current === null) return
   stashContextRecord({ kind: 'opportunity', id: current.public_id, name: current.opportunity_name })
+}
+
+/** 抽屉级动作由宿主放在关闭行行尾（手机仍在移动顶栏） */
+const canAskAssistant = computed<boolean>(() => !props.readonly && opportunity.value !== null)
+const askAssistant = (): void => {
+  const target = askAssistantTarget.value
+  if (target === null) return
+  stashOpportunityRecord()
+  void router.push(target)
 }
 
 function firstNonEmpty(...values: (string | null | undefined)[]): string {
@@ -429,7 +439,9 @@ const title = computed<string>(() => opportunity.value?.opportunity_name?.trim()
 
 defineExpose({
   refresh: fetchOpportunityDetail,
-  title
+  title,
+  askAssistant,
+  canAskAssistant
 })
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -560,18 +572,19 @@ const opportunityStageName = computed<string>(() =>
   firstNonEmpty(opportunity.value?.current_stage_snapshot?.stage_name, opportunity.value?.stage_name)
 )
 
-/** 事实行（v2 图 77）只放客户；阶段、赢率、审批、预计成交在信息条 */
+/** 事实行只放客户；阶段、赢率、审批、预计成交在摘要托盘 */
 const opportunityFacts = computed<string[]>(() => {
   if (!opportunity.value) return []
   return [displayCustomerName.value]
 })
 
-/** 信息条（v2 图 77）：阶段 / 赢率 / 审批 / 预计成交；预计金额已是抬头关键数字 */
+/** 摘要四格：阶段 / 赢率 / 审批 / 预计成交；预计金额已是抬头关键数字 */
 const opportunityInfoItems = computed<DetailInfoItem[]>(() => {
   const current = opportunity.value
   if (!current) return []
   const expectedClosingDate = formatDate(current.expected_closing_date)
   const phase = current.approval_phase ?? null
+  const approval = phase === null ? null : getStatusPresentation('approvalPhase', phase)
   return [
     {
       key: 'stage',
@@ -579,13 +592,8 @@ const opportunityInfoItems = computed<DetailInfoItem[]>(() => {
       value: opportunityStageName.value,
       sub: current.current_stage_snapshot?.procurement_method?.name,
     },
-    {
-      key: 'win_rate',
-      label: '赢率',
-      value: stageProgressText.value,
-      progress: stageWinProbability.value,
-    },
-    { key: 'approval', label: '审批', value: phase === null ? '-' : getStatusPresentation('approvalPhase', phase).label },
+    { key: 'win_rate', label: '赢率', value: stageProgressText.value },
+    { key: 'approval', label: '审批', value: approval?.label, tone: approval?.tone },
     {
       key: 'expected_closing',
       label: '预计成交',
@@ -611,6 +619,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       value: (current.subscription_years ?? 0) > 0 ? `${current.subscription_years} 年` : '-',
     },
     { key: 'procurement', label: '采购方式' },
+    { key: 'owner', label: '负责人' },
     {
       key: 'modules',
       label: '产品模块',
@@ -618,9 +627,8 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       wide: true,
     },
     { key: 'trade_party', label: '交易主体', wide: true },
-    { key: 'owner', label: '负责人' },
     ...(current.status === 1
-      ? [{ key: 'actual_closing_date', label: '实际成交日期', value: formatDate(current.actual_closing_date), mono: true }]
+      ? [{ key: 'actual_closing_date', label: '实际成交日期', value: formatDate(current.actual_closing_date) }]
       : []),
     ...(current.status === 2
       ? [{ key: 'loss_reason', label: '输单原因', value: firstNonEmpty(current.loss_reason), wide: true }]
@@ -656,7 +664,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
       </template>
     </MobileDetailBar>
 
-    <!-- 桌面顶栏：抽屉本体即唯一白卡，顶栏不再叠卡（< 768px 由移动顶栏与移动摘要卡承担） -->
+    <!-- 桌面顶栏：名称、金额与摘要四格（< 768px 由移动顶栏与移动摘要卡承担） -->
     <DetailSheetHead>
       <Breadcrumb v-if="embedded && showBreadcrumb">
         <BreadcrumbList>
@@ -682,7 +690,8 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
 
       <DetailHero
         :title="opportunity?.opportunity_name || '商机详情'"
-        :initial="opportunity?.opportunity_name?.charAt(0) || '商'"
+        initial="商"
+        tone="success"
         :facts="opportunityFacts"
       >
         <template v-if="opportunity" #badge>
@@ -690,17 +699,11 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
           <StatusBadge type="approvalPhase" :status="opportunity.approval_phase" />
           <StatusBadge type="procurementType" :status="opportunity.purchase_type" />
         </template>
-        <template v-if="!readonly && opportunity" #journey>
-          <Button v-if="askAssistantTarget !== null" as-child variant="outline" data-ask-assistant>
-            <RouterLink :to="askAssistantTarget" @click="stashOpportunityRecord">
-              <Sparkles aria-hidden="true" />
-              问助手
-            </RouterLink>
-          </Button>
+        <template v-if="canViewDealJourney && !readonly && !hideJourneyLink" #journey>
           <Button
-            v-if="canViewDealJourney && !hideJourneyLink"
             type="button"
             variant="link"
+            class="px-0"
             data-testid="view-deal-journey"
             aria-label="所属旅程"
             @click="handleViewJourney"
@@ -712,12 +715,13 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
           <DetailSheetKpiBox label="预计金额" :value="formatCurrency(opportunity.total_amount)" />
         </template>
       </DetailHero>
+      <DetailInfoStrip v-if="!isMobile && opportunity" :items="opportunityInfoItems" />
     </DetailSheetHead>
 
-    <ScrollArea class="flex-1">
-      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap，抬头与信息条之间不留空 -->
+    <DetailSheetCanvas>
+      <!-- 刷新条挂在滚动区最外层：高 0 的锚点不进主体的 flex gap -->
       <RefreshProgressBar :active="loading && Boolean(opportunity)" label="正在刷新商机详情…" />
-      <div class="opportunity-detail-body relative flex h-full flex-col gap-space-6 max-sm:gap-space-4 p-space-6">
+      <div class="opportunity-detail-body sheet-canvas__body relative flex h-full flex-col">
         <div v-if="loading && !opportunity" role="status" aria-live="polite" aria-busy="true">
           <span class="sr-only">正在加载商机详情，加载中...</span>
           <DetailSheetSkeleton :cards="2" />
@@ -862,93 +866,85 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
               <template v-else>未填写</template>
             </template>
           </MobileAttributeCard>
-          <!-- 桌面纸面骨架：信息条 + 单栏分组（基本信息 → 阶段进度 → 审批进度 → 档案），分组直接相邻靠发丝线分隔 -->
+          <!-- 桌面单列白卡：商机信息 → 阶段进度 → 审批进度，创建记录压在最后一行 -->
           <template v-if="!isMobile">
-            <DetailInfoStrip :items="opportunityInfoItems" />
-
-            <div class="flex min-w-0 flex-col">
-              <DetailGroup title="商机信息" :icon="Target" tone="success">
-                <DetailFieldTable :items="opportunitySpecItems">
-                  <template #value-trade_party>
-                    <RouterLink
-                      v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
-                      :to="customerDetailRoute(opportunity.trade_party_customer_id)"
-                      class="link-text"
-                      @click="emit('close')"
-                    >
-                      {{ opportunity.trade_party_name || '-' }}
-                    </RouterLink>
-                    <template v-else>{{ displayTradePartyName }}</template>
-                  </template>
-                  <template #value-owner>
-                    <PersonAvatar
-                      :name="opportunity.owner_info?.name"
-                      :avatar-url="opportunity.owner_info?.avatar_url"
-                      :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
-                      empty-text="待分配"
-                    />
-                  </template>
-                  <template #value-unit_price>
-                    <span class="tabular-nums">{{ formatCurrency(opportunity.unit_price) }}</span>
-                  </template>
-                  <template #value-procurement>
-                    <Badge
-                      v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
-                      variant="status"
-                      class="status-badge"
-                      data-tone="info"
-                    >
-                      {{ opportunity.current_stage_snapshot.procurement_method.name }}
-                    </Badge>
-                    <span v-else class="font-normal text-muted-foreground">-</span>
-                  </template>
-                </DetailFieldTable>
-              </DetailGroup>
-
-
-              <DetailGroup v-if="isApprovalApproved" title="阶段进度" :icon="Route" tone="neutral">
-                <template #headerExtra>
-                  <span class="text-caption leading-4 text-muted-foreground tabular-nums">{{ stageProgressText }}</span>
+            <DetailGroup title="商机信息" :icon="Target" tone="success">
+              <DetailFieldTable :items="opportunitySpecItems">
+                <template #value-trade_party>
+                  <RouterLink
+                    v-if="opportunity.trade_party_customer_id && !embedded && !readonly"
+                    :to="customerDetailRoute(opportunity.trade_party_customer_id)"
+                    class="link-text"
+                    @click="emit('close')"
+                  >
+                    {{ opportunity.trade_party_name || '-' }}
+                  </RouterLink>
+                  <template v-else>{{ displayTradePartyName }}</template>
                 </template>
-                <OpportunityStageStepper
-                  ref="stageStepperRef"
-                  :opportunity-id="opportunity.id"
-                  embedded
-                  :can-advance="canAdvanceOpportunityStage && !readonly"
-                  @advanced="handleStageAdvanced"
-                  @stage-status-change="handleStageStatusChange"
-                />
-              </DetailGroup>
-
-
-              <DetailGroup v-if="!readonly" title="审批进度" :icon="ListChecks" tone="info">
-                <ApprovalProcessGeneric
-                  :key="`${opportunity.id}-${approvalProcessReloadKey}`"
-                  entity-type="OPPORTUNITY"
-                  :entity-id="opportunity.id"
-                  :is-submitter="canSubmitApproval"
-                  @submitted="fetchOpportunityDetail"
-                  @approved="fetchOpportunityDetail"
-                  @rejected="fetchOpportunityDetail"
-                  @withdrawn="fetchOpportunityDetail"
-                  @resubmit="handleResubmitEdit"
-                />
-              </DetailGroup>
-
-              <!-- 档案：谁创建、什么时候——字段表底下一行，不再单独成组 -->
-              <DetailRecordMeta v-if="opportunity">
-                <span class="record-meta__who">
+                <template #value-owner>
                   <PersonAvatar
-                    :name="opportunity.creator_info?.name"
-                    :avatar-url="opportunity.creator_info?.avatar_url"
-                    :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
+                    :name="opportunity.owner_info?.name"
+                    :avatar-url="opportunity.owner_info?.avatar_url"
+                    :seed="opportunity.owner_info?.id ?? opportunity.owner_id"
+                    empty-text="待分配"
                   />
-                </span>
-                <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
-                <span class="record-meta__sep" aria-hidden="true">·</span>
-                <span>最后修改 {{ formatDateTime(opportunity.updated_time) }}</span>
-              </DetailRecordMeta>
-            </div>
+                </template>
+                <template #value-unit_price>
+                  <span class="tabular-nums">{{ formatCurrency(opportunity.unit_price) }}</span>
+                </template>
+                <template #value-procurement>
+                  <Badge
+                    v-if="opportunity.current_stage_snapshot?.procurement_method?.name"
+                    variant="status"
+                    class="status-badge"
+                    data-tone="info"
+                  >
+                    {{ opportunity.current_stage_snapshot.procurement_method.name }}
+                  </Badge>
+                  <span v-else class="font-normal text-muted-foreground">-</span>
+                </template>
+              </DetailFieldTable>
+            </DetailGroup>
+
+            <DetailGroup v-if="isApprovalApproved" title="阶段进度" :icon="Route" tone="neutral">
+              <template #headerExtra>
+                <span class="text-caption leading-4 text-muted-foreground tabular-nums">{{ stageProgressText }}</span>
+              </template>
+              <OpportunityStageStepper
+                ref="stageStepperRef"
+                :opportunity-id="opportunity.id"
+                embedded
+                :can-advance="canAdvanceOpportunityStage && !readonly"
+                @advanced="handleStageAdvanced"
+                @stage-status-change="handleStageStatusChange"
+              />
+            </DetailGroup>
+
+            <ApprovalProgressCard
+              v-if="!readonly"
+              :key="`${opportunity.id}-${approvalProcessReloadKey}`"
+              entity-type="OPPORTUNITY"
+              :entity-id="opportunity.id"
+              :is-submitter="canSubmitApproval"
+              @submitted="fetchOpportunityDetail"
+              @approved="fetchOpportunityDetail"
+              @rejected="fetchOpportunityDetail"
+              @withdrawn="fetchOpportunityDetail"
+              @resubmit="handleResubmitEdit"
+            />
+
+            <DetailRecordMeta>
+              <span class="record-meta__who">
+                <PersonAvatar
+                  :name="opportunity.creator_info?.name"
+                  :avatar-url="opportunity.creator_info?.avatar_url"
+                  :seed="opportunity.creator_info?.id ?? opportunity.creator_id"
+                />
+              </span>
+              <span>创建 · {{ formatDateTime(opportunity.created_time) }}</span>
+              <span class="record-meta__sep" aria-hidden="true">·</span>
+              <span>最后修改 {{ formatDateTime(opportunity.updated_time) }}</span>
+            </DetailRecordMeta>
           </template>
 
           <!-- 移动端进度卡（桌面由「审批进度」「阶段进度」分组承担） -->
@@ -998,7 +994,7 @@ const opportunitySpecItems = computed<SpecTableItem[]>(() => {
           </template>
         </template>
       </div>
-    </ScrollArea>
+    </DetailSheetCanvas>
 
     <!-- 底栏配方：左 推进阶段（黑，至多一个）→ 复制 / 赢单（描边）→ 输单（描边红字）；右 编辑。纯文字，无权限即隐藏 -->
     <DetailSheetFooter

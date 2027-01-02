@@ -1,18 +1,17 @@
 <script setup lang="ts">
 /**
- * LicensePanel.vue - 许可证面板组件
+ * LicensePanel.vue - 「部署环境」卡片（客户详情）与「授权」卡片（业务旅程）
  *
- * 纸面抽屉骨架：DetailGroup（标题 · 计数 + 入口）+ DetailRowList；部署信息用 EnvRow，许可证申请用 EntityRow。
+ * 桌面：一行一个部署环境——名称 + 默认徽标，第二行服务器地址点一下复制、授权人数；
+ * 一行一份授权——申请单号 + 状态，第二行产品 · 到期日，已签发的行尾直接「下载授权」，草稿可删。
  * 移动端（< 768px）沿用分行皮肤与「···」行菜单。
- * 技术栈：shadcn-vue + base.css 设计令牌
- * 无障碍：所有图标按钮均有 aria-label
  */
 import { ref } from 'vue'
-import { Server, FileText, Download, Calendar, Hash, Loader2, Trash2 } from 'lucide-vue-next'
+import { Server, FileText, Download, Calendar, Hash, KeyRound, Plus, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { DetailGroup, DetailRowList, EntityRow, EnvRow } from '@/components/ui/detail-sheet'
+import { DetailGroup, DetailIconButton, DetailRecordRow, DetailRowList, type DetailGroupState, type DetailTone } from '@/components/ui/detail-sheet'
+import CopyableText from '@/components/crmwolf/CopyableText.vue'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 import type { ActionConfig } from '@/components/crmwolf/tableRowActionTypes'
 import { StatusBadge } from '@/components/crmwolf'
@@ -21,9 +20,9 @@ import { downloadLicenseApplication } from '@/utils/licenseDownload'
 import type { DeploymentInfoResponse } from '@/api/deployment'
 import { toast } from 'vue-sonner'
 import { handleApiError } from '@/utils/errorHandler'
-import { getTodayLocalDate } from '@/utils/format'
+import { formatLocalDate, getTodayLocalDate } from '@/utils/format'
 import { LICENSE_PERMANENT_TEXT } from '@/utils/licenseStatus'
-import type { StatusTone } from '@/utils/statusPresentation'
+import { getStatusPresentation, type StatusTone } from '@/utils/statusPresentation'
 
 // ==================== Props & Emits ====================
 interface Props {
@@ -31,7 +30,9 @@ interface Props {
   customerName?: string | null
   licenseApplications: LicenseApplicationResponse[]
   deployments: DeploymentInfoResponse[]
-  loadError?: boolean
+  state?: DetailGroupState
+  /** 右栏正打开的那份授权（桌面行高亮） */
+  activeApplicationId?: number | string | null
   showDeployments?: boolean
   showLicenseApplications?: boolean
   showAddDeployment?: boolean
@@ -42,7 +43,8 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   customerName: null,
-  loadError: false,
+  state: 'ready',
+  activeApplicationId: null,
   showDeployments: true,
   showLicenseApplications: true,
   showAddDeployment: true,
@@ -55,7 +57,9 @@ const emit = defineEmits<{
   'add-deployment': []
   'delete-deployment': [deploymentId: number]
   'delete-application': [applicationId: number]
+  'view-application': [application: LicenseApplicationResponse]
   'apply': []
+  'retry': []
 }>()
 
 const isMobile = useMobileViewport()
@@ -87,9 +91,9 @@ const handleDownload = async (item: LicenseApplicationResponse): Promise<void> =
   downloadingApplicationId.value = item.id
   try {
     await downloadLicenseApplication(item, { fallbackCustomerName: props.customerName })
-    toast.success('License 文件已开始下载')
+    toast.success('授权文件已开始下载')
   } catch (error) {
-    handleApiError(error, '下载 License 文件')
+    handleApiError(error, '下载授权文件')
   } finally {
     downloadingApplicationId.value = null
   }
@@ -109,7 +113,7 @@ const deploymentRowActions = (deployment: DeploymentInfoResponse): ActionConfig[
 const licenseApplicationRowActions = (application: LicenseApplicationResponse): ActionConfig[] => [
   {
     id: 'download',
-    label: '下载 License',
+    label: '下载授权',
     icon: Download,
     visible: application.status === 'ISSUED',
     disabled: downloadingApplicationId.value !== null,
@@ -126,7 +130,7 @@ const licenseApplicationRowActions = (application: LicenseApplicationResponse): 
   }
 ]
 
-// 永久 License 没有到期日期，不会过期。
+// 永久授权没有到期日期，不会过期。
 const isExpired = (expiryDate: string | null): boolean => expiryDate !== null && expiryDate < getTodayLocalDate()
 
 const formatExpiry = (item: LicenseApplicationResponse): string => {
@@ -139,6 +143,22 @@ const formatExpiry = (item: LicenseApplicationResponse): string => {
   return date.toLocaleDateString('zh-CN')
 }
 
+/** 桌面授权行次行：产品（没有就写部署）· 到期日 */
+const applicationMeta = (item: LicenseApplicationResponse): string => {
+  const subject = [item.product_name, item.deployment_name]
+    .map(name => name?.trim() ?? '')
+    .find(name => name !== '') ?? getDeploymentName(item.deployment_info_id, props.deployments)
+  const expiry = item.expiry_date === null || item.expiry_date === '' ? null : new Date(`${item.expiry_date}T00:00:00`)
+  const expiryText = item.is_permanent
+    ? LICENSE_PERMANENT_TEXT
+    : expiry === null || Number.isNaN(expiry.getTime()) ? '-' : formatLocalDate(expiry)
+  return `${subject} · ${expiryText}`
+}
+
+const applicationTone = (item: LicenseApplicationResponse): DetailTone => {
+  if (item.status === 'ISSUED' || item.status === 'APPROVED') return 'success'
+  return getStatusPresentation('licenseApplication', item.status).tone
+}
 
 // License types are categories, separate from the application workflow.
 const getLicenseTypeInfo = (type: LicenseType | string): { label: string; tone: StatusTone } => {
@@ -159,43 +179,44 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
 
 <template>
   <div class="license-panel">
-    <!-- Deployments Section -->
     <DetailGroup
       v-if="showDeployments"
       title="部署环境"
       :count="deployments.length"
+      :icon="Server"
+      tone="info"
+      :state="state"
       mobile-card
-      :action-label="showAddDeployment ? '新增部署' : undefined"
+      empty-text="还没有部署环境"
+      :action-label="showAddDeployment ? '添加部署环境' : undefined"
+      :action-icon="Plus"
       @action="handleAddDeployment"
+      @retry="emit('retry')"
     >
       <DetailRowList
         :items="deployments"
         empty-text="还没有部署环境"
-        plain-rows
+        unit="个部署环境"
         :row-actions="deploymentRowActions"
       >
         <template #itemMain="{ item }">
-          <EnvRow
-            v-if="!isMobile"
-            :name="item.deployment_name"
-            :ip="item.server_address || null"
-            :flag="item.is_default ? '默认' : null"
-          >
-            <template #icon>
-              <Server aria-hidden="true" />
+          <DetailRecordRow v-if="!isMobile" :name="item.deployment_name" :icon="Server" tone="info">
+            <template #badges>
+              <Badge v-if="item.is_default" variant="status" data-tone="neutral">默认</Badge>
+            </template>
+            <template v-if="item.server_address || item.authorized_users != null" #sub>
+              <CopyableText v-if="item.server_address" variant="chip" :value="item.server_address" label="部署地址" />
+              <span v-if="item.authorized_users != null">授权人数 {{ item.authorized_users }} 人</span>
             </template>
             <template v-if="canDeleteDeployment" #actions>
-              <Button
-                variant="ghost"
-                size="icon"
-                class="h-7 w-7"
-                :aria-label="`删除部署信息 ${item.deployment_name}`"
+              <DetailIconButton
+                :icon="Trash2"
+                :label="`删除部署信息 ${item.deployment_name}`"
+                tip="删除"
                 @click="handleDeleteDeployment(item.id)"
-              >
-                <Trash2 class="w-4 h-4" aria-hidden="true" />
-              </Button>
+              />
             </template>
-          </EnvRow>
+          </DetailRecordRow>
           <span v-else class="font-medium text-foreground truncate">{{ item.deployment_name }}</span>
         </template>
 
@@ -219,86 +240,72 @@ const getDeploymentName = (deploymentId: number | null, deployments: DeploymentI
       </DetailRowList>
     </DetailGroup>
 
-    <!-- License Applications Section -->
     <DetailGroup
       v-if="showLicenseApplications"
-      title="许可证申请"
+      title="授权"
       :count="licenseApplications.length"
+      :icon="KeyRound"
+      tone="success"
+      :state="state"
       mobile-card
-      :action-label="showApply ? '新建申请' : undefined"
+      empty-text="还没有授权"
+      :action-label="showApply ? '添加授权' : undefined"
+      :action-icon="Plus"
       @action="handleApply"
+      @retry="emit('retry')"
     >
       <DetailRowList
         :items="licenseApplications"
-        empty-text="还没有许可证申请"
-        plain-rows
+        empty-text="还没有授权"
+        unit="份授权"
+        :row-interactive="!isMobile"
+        :highlighted-item-id="activeApplicationId"
         :row-actions="licenseApplicationRowActions"
+        @row-click="emit('view-application', $event)"
       >
-        <template v-if="loadError" #empty>
+        <template v-if="state === 'error'" #empty>
           <div class="license-applications-error" role="alert">
-            许可证申请加载失败
+            授权加载失败
           </div>
         </template>
 
         <template #itemMain="{ item }">
-          <EntityRow v-if="!isMobile" :name="item.application_number">
-            <!-- 申请单号 + 部署 · 到期 · 使用人数 · 合同 · 备注 -->
-            <template #name>
-              <div class="flex min-w-0 flex-col">
-                <span class="flex min-w-0 items-center gap-space-2">
-                  <span class="truncate text-body font-medium text-foreground">{{ item.application_number }}</span>
-                </span>
-                <!-- 桌面（v2）：一行短摘要「部署 · 到期日期 · 人数」，不带图标和字段名 -->
-                <span class="block min-w-0 truncate text-caption text-muted-foreground">
-                  {{ getDeploymentName(item.deployment_info_id, deployments) }}
-                  <span> · </span>
-                  <span :class="{ 'text-danger': isExpired(item.expiry_date) }">{{ formatExpiry(item) }}</span>
-                  <span> · {{ item.authorized_users }} 人</span>
-                </span>
-              </div>
-            </template>
+          <DetailRecordRow
+            v-if="!isMobile"
+            :name="item.application_number"
+            mono
+            :icon="KeyRound"
+            :tone="applicationTone(item)"
+            :sub="applicationMeta(item)"
+            chevron
+          >
             <template #badges>
-              <Badge variant="status" :data-tone="getLicenseTypeInfo(item.license_type).tone" class="text-xs">
-                {{ getLicenseTypeInfo(item.license_type).label }}
-              </Badge>
               <StatusBadge type="licenseApplication" :status="item.status ?? ''" size="small" />
-              <StatusBadge
-                v-if="isExpired(item.expiry_date)"
-                type="licenseStatus"
-                status="expired"
-                label="已过期"
-                size="small"
-              />
+              <StatusBadge v-if="isExpired(item.expiry_date)" type="licenseStatus" status="expired" label="已过期" size="small" />
             </template>
             <template v-if="item.status === 'ISSUED' || (canDeleteApplication && item.status === 'DRAFT')" #actions>
-              <Tooltip v-if="item.status === 'ISSUED'">
-                <TooltipTrigger as-child>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    class="h-7 w-7"
-                    :aria-label="`下载申请 ${item.application_number} License 文件`"
-                    :disabled="downloadingApplicationId !== null"
-                    @click="handleDownload(item)"
-                  >
-                    <Loader2 v-if="downloadingApplicationId === item.id" class="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <Download v-else class="w-4 h-4" aria-hidden="true" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top" align="center">下载 License</TooltipContent>
-              </Tooltip>
               <Button
-                v-if="canDeleteApplication && item.status === 'DRAFT'"
-                variant="ghost"
-                size="icon"
-                class="h-7 w-7"
-                :aria-label="`删除许可证申请 ${item.application_number}`"
-                @click="handleDeleteApplication(item.id)"
+                v-if="item.status === 'ISSUED'"
+                type="button"
+                variant="soft"
+                size="sm"
+                :aria-label="`下载授权 ${item.application_number}`"
+                :loading="downloadingApplicationId === item.id"
+                :disabled="downloadingApplicationId !== null"
+                @click="handleDownload(item)"
               >
-                <Trash2 class="w-4 h-4" aria-hidden="true" />
+                <Download aria-hidden="true" />
+                下载授权
               </Button>
+              <DetailIconButton
+                v-if="canDeleteApplication && item.status === 'DRAFT'"
+                :icon="Trash2"
+                :label="`删除授权申请 ${item.application_number}`"
+                tip="删除"
+                @click="handleDeleteApplication(item.id)"
+              />
             </template>
-          </EntityRow>
+          </DetailRecordRow>
           <div v-else class="flex items-center gap-2 min-w-0">
             <Hash class="w-3 h-3 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span class="font-medium text-foreground truncate">{{ item.application_number }}</span>

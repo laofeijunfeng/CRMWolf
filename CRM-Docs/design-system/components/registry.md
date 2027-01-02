@@ -53,16 +53,16 @@
 | ListViewStateSummary、ListAdvancedTools | crmwolf | candidate | 无框筛选/排序激活状态条；列表高级工具容器 | — | 待补 |
 | TableRowContextMenuContent | crmwolf | candidate | 表格行右键与 Shift+F10 菜单 | — | 待补 |
 | MultiSelect | crmwolf | candidate | 多选 | — | 待补 |
-| ListCard | crmwolf | restricted | 列表卡片（仅非抽屉页面；详情抽屉内改用行型库） | DetailRowList | [列表卡片](list-card.md) |
+| ListCard | crmwolf | restricted | 列表卡片（仅非抽屉页面；详情抽屉内用记录行） | DetailRowList | [列表卡片](list-card.md) |
 | AmountText | crmwolf | candidate | 金额文本 | — | 待补 |
 | CopyableText | crmwolf | candidate | 可复制文本 | — | 待补 |
-| FileAttachment | crmwolf | candidate | 附件 | — | 待补 |
-| FilePreviewDialog | crmwolf | candidate | 文件预览 | — | 待补 |
+| FileAttachment、FilePreviewDialog | crmwolf | candidate | 附件（非抽屉场景与手机端）；文件预览 | — | 待补 |
 | HoverInfo | crmwolf | candidate | 悬停说明 | — | 待补 |
 | StatusBadge | crmwolf | candidate | 业务状态 | — | [状态徽标](status-badge.md) |
 | ApprovalStatusBadge | crmwolf | candidate | 审批状态（带图标） | — | [状态徽标](status-badge.md) |
 | DetailSheet | ui | candidate | 详情抽屉（`ui/detail-sheet`），页面可直接使用 | `ui/sheet` | [详情抽屉](detail-sheet.md) |
-| DetailSheetHead、DetailHero、DetailInfoStrip、DetailSplitSheet、DetailSplitHeader、EntryRow、EntryRecordRow、PaperList、DetailGroup、DetailRowList、PersonRow、EntityRow、PlanRow、FileRow、EventRow、EnvRow、RelationRow、ProgressDots、TitleCard、SpecTable、InfoRow | ui | candidate | 纸面抽屉骨架（单栏 + 两级并排）、入口行、纸面清单与行型库（`ui/detail-sheet`） | DetailColumns（两等栏容器，已删除）、DetailSheetSectionCard、抽屉内 ListCard | [纸面骨架与行型库](detail-sheet-rows.md) |
+| DetailSheetHead、DetailHero、DetailInfoStrip、DetailSheetCanvas、DetailGroup、DetailRowList、DetailRecordRow、DetailMoreBar、DetailIconButton、DetailFieldTable、DetailRecordMeta、ProgressDots、StageSegments、DetailSplitSheet、DetailSplitHeader、PaperList、SpecTable | ui | candidate | 详情抽屉骨架（白顶栏 + 灰画布 + 白卡、两级并排）与卡内唯一的记录行（`ui/detail-sheet`） | 入口行与按对象分的行型（已删除）、DetailSheetSectionCard、抽屉内 ListCard | [抽屉骨架与记录行](detail-sheet-rows.md) |
+| FileRecordRow、ClampedText；ApprovalProgressCard | crmwolf；components | candidate | 抽屉里的一行文件（预览 / 下载常显）、长文字两行展开；「审批进度」白卡 | 抽屉内 FileAttachment | [抽屉骨架与记录行](detail-sheet-rows.md#记录行) |
 | MobileMonogram、MobileStatusDot、MobileAttributeCard、MobileInfiniteSentinel | crmwolf | candidate | 仅窄视口：软渐变首字头像 / 单焦点状态圆点 / 详情属性卡片 / 无限滚动哨兵 | — | 待补 |
 ## 反馈
 
@@ -97,4 +97,4 @@
 ## 已知问题
 - `crmwolf/index.ts` 导出通用 crmwolf 组件；`ui` 原件从 `@/components/ui/*` 直接引用；`crmwolf/chart/*` 为图表分析专用原语，按需直接引用。
 ## 删除清单
-以下组件已在阶段 3 与纸面抽屉改造后删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`、`DetailSheetSectionCard`。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）。
+以下组件已删除（状态 `removed`），删除前已确认无动态导入与全局注册；不得重新引入。crmwolf：TouchInput、TouchCard。ui：`app-drawer`、`toggle-group`、`table`、`drawer`、`bubble`、`message`、`message-scroller`、`combobox/ComboboxEmpty`、`DetailSheetSectionCard`、`DetailColumns`、`EntryRow`、`EntryRecordRow`、按对象分的行型（`PersonRow`、`EntityRow`、`PlanRow`、`FileRow`、`EventRow`、`EnvRow`、`RelationRow`、`TitleCard`、`InfoRow`）。业务组件：CustomerDetailSidebar、HoverPreviewTooltip、`panels/PaymentRecordsPanel`、BusinessJourneyListTools、`agent/CRMAgentChat`（已由销售助手替代）、CustomerInfoEntryList 与客户右栏清单（联系人 / 开票信息 / 交易主体 / 部署环境 / 关联客户，已改为客户信息里的白卡）。

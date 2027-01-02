@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * DetailInfoStrip - 纸面抽屉信息条
+ * DetailInfoStrip - 详情抽屉的摘要托盘（4 格关键信息）
  *
- * 一行四等分格：标签 12/16 muted + 值 16/24 600 tabular + 次行 12/16 muted（可带 88×4 进度条）。
- * 格间发丝线由 DetailInfoCell 的相邻 border-left 提供，首格无左内边距。
- * 容器 < 680px 或视口 < 768px 时两列。
+ * 桌面：浅灰圆角托盘，格子等宽一行（几项就几列，审批中心有 3 格的单据）；
+ * 容器 < 680px（并排的半宽栏、窄抽屉）收成两列。格间发丝线由 DetailInfoCell 提供。
+ * < 768px：沿用旧信息条——无托盘、两列、底部一条发丝线。
  */
 import { cn } from '@/lib/utils'
 import DetailInfoCell from './DetailInfoCell.vue'
@@ -40,30 +40,36 @@ const props = withDefaults(defineProps<Props>(), {
 
 .strip {
   container-type: inline-size;
-  padding: 4px 0 16px;
-  border-bottom: 1px solid var(--hairline);
 }
 
 .strip__grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-// 桌面（v2）：宿主主体自带 16px 分段间距，信息条到下一组合计 24px（设计稿：摘要 → 字段网格 24px）
 @media (min-width: $bp-sm) {
-  .strip {
-    padding-bottom: 8px;
-  }
-}
-
-@container (max-width: 679px) {
   .strip__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 12px;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--surface-inset);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+  }
+
+  @container (max-width: 679px) {
+    .strip__grid {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 }
 
 @media (max-width: $bp-sm - 1) {
+  .strip {
+    padding: 4px 0 16px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
   .strip__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     row-gap: 12px;

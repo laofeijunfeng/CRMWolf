@@ -12,11 +12,14 @@ import { SPLIT_DRAWER_QUERY, type DetailSplitMode, type DetailSplitPathSegment }
 import type { DetailContextNode } from '@/types/detailContext'
 import { useMobileViewport } from '@/composables/useMobileViewport'
 
-/** 右栏里还能下钻的宿主（DealJourneyDetailHost 暴露的三样）：节点栈即路径段 */
+/** 右栏里还能下钻的宿主（DealJourneyDetailHost 暴露的）：节点栈即路径段 */
 export interface SplitFocusHost {
   nodes: readonly DetailContextNode[]
   back: () => Promise<void> | void
   navigate: (index: number) => Promise<void> | void
+  /** 右栏正停在商机 / 合同上：抬头行尾放「问助手」 */
+  canAskAssistant?: boolean
+  askAssistant?: () => void
 }
 
 /** 右栏的抬头路径与下钻宿主：第一段是一级对象（可点，关右栏），末段是当前 */

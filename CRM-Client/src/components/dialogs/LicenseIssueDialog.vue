@@ -30,8 +30,8 @@ const schema = toTypedSchema(
   z.object({
     license_info: z
       .string()
-      .min(1, '请输入 License 信息')
-      .max(10000, 'License 信息不能超过10000个字符'),
+      .min(1, '请输入授权信息')
+      .max(10000, '授权信息不能超过10000个字符'),
     comment: z
       .string()
       .max(500, '备注不能超过500个字符')
@@ -119,12 +119,12 @@ const onSubmit = handleSubmit(async (formValues) => {
     }
     await licenseApplicationApi.issueLicense(props.applicationId, payload)
 
-    toast.success('已发放 License，License 信息已写入')
+    toast.success('已发放授权，授权信息已写入')
     emit('issued')
     emit('update:open', false)
   } catch (error) {
-    submitError.value = toFeedbackError(error, '发放 License', { operation: 'write' })
-    handleApiError(error, '发放 License')
+    submitError.value = toFeedbackError(error, '发放授权', { operation: 'write' })
+    handleApiError(error, '发放授权')
   } finally {
     submitting.value = false
   }
@@ -135,8 +135,8 @@ const onSubmit = handleSubmit(async (formValues) => {
   <Dialog :open="props.open" @update:open="handleDialogOpenChange">
     <DialogContent v-bind="elevated ? { elevated: true } : {}">
       <DialogHeader>
-        <DialogTitle>发放 License</DialogTitle>
-        <DialogDescription>请输入 License 信息完成发放</DialogDescription>
+        <DialogTitle>发放授权</DialogTitle>
+        <DialogDescription>请输入授权信息完成发放</DialogDescription>
       </DialogHeader>
 
       <div
@@ -159,10 +159,10 @@ const onSubmit = handleSubmit(async (formValues) => {
             <TextareaField
               id="license-issue-info"
               :model-value="String(value ?? '')"
-              label="License 信息"
+              label="授权信息"
               required
               :rows="8"
-              placeholder="请输入 License 信息"
+              placeholder="请输入授权信息"
               :disabled="submitting || closeGuardPending"
               :error="errorMessage ?? ''"
               maxlength="10000"

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick, ref } from 'vue'
+import ContractsPanel from '@/components/panels/ContractsPanel.vue'
 import DealJourneyDetailContent from '@/components/panels/DealJourneyDetailContent.vue'
 import { LicenseType, OpportunityStatus, PurchaseType, type Opportunity } from '@/api/opportunity'
 import type { DealJourney } from '@/api/dealJourney'
@@ -25,6 +26,7 @@ const customerApi = vi.hoisted(() => ({
 }))
 const paymentApi = vi.hoisted(() => ({
   getPaymentPlans: vi.fn(),
+  deletePaymentPlan: vi.fn(),
 }))
 const invoiceApi = vi.hoisted(() => ({
   getInvoiceApplications: vi.fn(),
@@ -46,6 +48,9 @@ const customerTimelineApi = vi.hoisted(() => ({
   getJourneyTimeline: vi.fn(),
 }))
 const handleApiError = vi.hoisted(() => vi.fn())
+const confirmDelete = vi.hoisted(() => vi.fn())
+const downloadResolvedInvoice = vi.hoisted(() => vi.fn())
+const downloadLicenseApplication = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -83,21 +88,36 @@ vi.mock('@/api/followUpTask', () => ({ followUpTaskApi }))
 vi.mock('@/api/collaborationNote', () => ({ collaborationNoteApi }))
 vi.mock('@/api/customerTimeline', () => ({ default: customerTimelineApi }))
 vi.mock('@/utils/errorHandler', () => ({ handleApiError }))
+vi.mock('@/utils/confirmDialog', () => ({ confirmDelete }))
+vi.mock('@/utils/licenseDownload', () => ({ downloadLicenseApplication }))
+vi.mock('@/utils/invoiceDownload', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  downloadResolvedInvoice,
+}))
 vi.mock('vue-sonner', () => ({ toast }))
 /** 权限码集合按用例可变：缺省「全有」，CRM-302 的协作成员用例按角色收窄 */
-const permissionState = vi.hoisted(() => ({ codes: null as string[] | null }))
+const permissionState = vi.hoisted(() => ({
+  codes: null as string[] | null,
+  loadState: 'ready',
+  fetchPermissions: vi.fn(),
+}))
 vi.mock('@/stores/permissions', () => ({
   usePermissionStore: () => ({
-    hasPermission: (code: string): boolean => permissionState.codes === null || permissionState.codes.includes(code),
+    get loadState(): string { return permissionState.loadState },
+    fetchPermissions: permissionState.fetchPermissions,
+    hasPermission: (code: string): boolean =>
+      permissionState.loadState === 'ready' && (permissionState.codes === null || permissionState.codes.includes(code)),
     hasAnyPermission: (codes: string[]): boolean =>
-      permissionState.codes === null || codes.some((code) => permissionState.codes?.includes(code)),
+      permissionState.loadState === 'ready'
+        && (permissionState.codes === null || codes.some((code) => permissionState.codes?.includes(code))),
   }),
 }))
 vi.mock('@/stores/user', () => ({
   useUserStore: () => ({ userInfo: { id: '9' } }),
 }))
 
-vi.mock('@/components/crmwolf', () => ({
+vi.mock('@/components/crmwolf', async () => ({
+  StatusBadge: (await import('@/components/crmwolf/StatusBadge.vue')).default,
   AmountText: defineComponent({
     name: 'AmountText',
     props: { value: [Number, String] },
@@ -288,52 +308,11 @@ const contractViewPayload = vi.hoisted(() => ({
   created_time: '2026-09-01T00:00:00',
   last_modified_time: '2026-09-01T00:00:00',
 }))
-vi.mock('@/components/panels/ContractsPanel.vue', () => ({
+vi.mock('@/components/crmwolf/FilePreviewDialog.vue', () => ({
   default: defineComponent({
-    name: 'ContractsPanel',
-    props: {
-      contracts: { type: Array, default: () => [] },
-      showAdd: { type: Boolean, default: true },
-      canEdit: { type: Function, default: () => false },
-      canSubmitApproval: { type: Function, default: () => false },
-      canWithdrawApproval: { type: Function, default: () => false },
-      canDelete: { type: Function, default: () => false },
-    },
-    emits: ['view', 'add'],
-    setup: (props, { emit }) => () => h('div', {
-      'data-testid': 'contracts-panel',
-      'data-can-edit': String(props.contracts.some((contract: { id: number }) => props.canEdit(contract))),
-      'data-can-submit': String(props.contracts.some((contract: { id: number }) => props.canSubmitApproval(contract))),
-      'data-can-delete': String(props.contracts.some((contract: { id: number }) => props.canDelete(contract))),
-      'data-can-withdraw': String(props.contracts.some((contract: { id: number }) => props.canWithdrawApproval(contract))),
-    }, [
-      h('button', {
-        type: 'button',
-        'data-testid': 'contracts-view',
-        onClick: () => emit('view', contractViewPayload.id),
-      }, 'view contract'),
-      ...(props.showAdd ? [h('button', { type: 'button', 'data-testid': 'contracts-add', onClick: () => emit('add') }, 'add contract')] : []),
-    ]),
-  }),
-}))
-vi.mock('@/components/panels/PaymentsPanel.vue', () => ({
-  default: defineComponent({ name: 'PaymentsPanel', setup: () => () => h('div', 'payments') }),
-}))
-vi.mock('@/components/panels/InvoicesPanel.vue', () => ({
-  default: defineComponent({ name: 'InvoicesPanel', setup: () => () => h('div', 'invoices') }),
-}))
-vi.mock('@/components/panels/LicensePanel.vue', () => ({
-  default: defineComponent({
-    name: 'LicensePanel',
-    props: {
-      customerId: String,
-      licenseApplications: { type: Array, default: () => [] },
-    },
-    setup: (props) => () => h('div', {
-      'data-testid': 'journey-license-panel',
-      'data-customer-id': props.customerId ?? '',
-      'data-license-count': String(props.licenseApplications.length),
-    }, 'license'),
+    name: 'FilePreviewDialog',
+    props: { open: Boolean, file: { type: Object, default: null } },
+    setup: (props) => () => (props.open ? h('div', { 'data-testid': 'voucher-preview' }, String((props.file as { name?: string } | null)?.name ?? '')) : null),
   }),
 }))
 vi.mock('@/components/panels/CustomerTimelinePanel.vue', () => ({
@@ -432,6 +411,30 @@ const detailFixture = (journey: DealJourney = journeyFixture(), primaryOpportuni
   hidden_metrics: [] as ('contract' | 'payment')[],
 })
 
+const plan = (id: number, overrides: Record<string, unknown> = {}) => ({
+  id, contract_id: 31, stage_name: `第${id}期`, status: 'PENDING', planned_amount: 120000, paid_amount: 0,
+  due_date: '2026-12-31', payment_records: [], created_time: '', last_modified_time: '', ...overrides,
+})
+const paymentRecord = (id: number, overrides: Record<string, unknown> = {}) => ({
+  id, actual_amount: 200000, actual_payer_name: '上海测试客户', payment_date: '2026-10-08', confirmation_status: 'CONFIRMED', created_time: '', ...overrides,
+})
+const invoice = (id: number, overrides: Record<string, unknown> = {}) => ({
+  id, application_number: `INV-${id}`, invoice_number: `NO-${id}`, invoice_type: 'VAT_SPECIAL', invoice_amount: '288000', invoice_title_text: '上海测试客户',
+  status: 'ISSUED', customer_name: '上海测试客户', invoice_file_path: `invoices/${id}.pdf`, ...overrides,
+})
+const license = (id: number, overrides: Record<string, unknown> = {}) => ({
+  id, application_number: `LIC-${id}`, status: 'ISSUED', license_type: 'OFFICIAL', deployment_info_id: null, product_name: '私有化版',
+  expiry_date: null, is_permanent: true, authorized_users: 20, ...overrides,
+})
+/** 赢单 + 合同已签署：六类单据的卡片都在 */
+const signedJourney = (): void => {
+  dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
+    journeyFixture(),
+    opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
+  ))
+  contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+}
+
 async function mountDetail(props: Record<string, unknown> = {}, options: { attachTo?: boolean } = {}) {
   const wrapper = mount(DealJourneyDetailContent, {
     ...(options.attachTo ? { attachTo: document.body } : {}),
@@ -448,8 +451,32 @@ async function mountDetail(props: Record<string, unknown> = {}, options: { attac
   return wrapper
 }
 
-const addLabels = (wrapper: VueWrapper): (string | undefined)[] =>
-  wrapper.findAll('button[aria-label^="添加"]').map((button) => button.attributes('aria-label'))
+/** 桌面各张白卡的标题（不含条数与旁边的徽标） */
+const cardTitle = (section: { find: VueWrapper['find'] }): string => {
+  const title = section.find('.grp__title > span:not(.grp__icon)')
+  return title.exists() ? title.text().split(' ·')[0] ?? '' : ''
+}
+const card = (wrapper: VueWrapper, title: string) =>
+  wrapper.findAll('section.grp').find((section) => cardTitle(section) === title)
+const getCard = (wrapper: VueWrapper, title: string) => {
+  const found = card(wrapper, title)
+  if (found === undefined) throw new Error(`Expected the ${title} card`)
+  return found
+}
+/** 卡片里的记录行（1 行 = 1 条） */
+const rowsOf = (wrapper: VueWrapper, title: string) => getCard(wrapper, title).findAll('[data-list-card-row-id]')
+const rowOf = (wrapper: VueWrapper, title: string, name: string) => {
+  const row = rowsOf(wrapper, title).find((item) => item.get('.rec__name').text() === name)
+  if (row === undefined) throw new Error(`Expected a row named ${name} in the ${title} card`)
+  return row
+}
+const moreBar = (wrapper: VueWrapper, title: string) => getCard(wrapper, title).find('[data-testid="detail-more-bar"]')
+/** 一行行尾的动作按钮，按读屏名称或文字 */
+const actionsOf = (row: { findAll: (selector: string) => { attributes: (name: string) => string | undefined; text: () => string }[] }) =>
+  row.findAll('.rec__end button').map((button) => button.attributes('aria-label') ?? button.text())
+
+const addLabels = (wrapper: VueWrapper): string[] =>
+  wrapper.findAll('button').map((button) => button.text()).filter((text) => text.startsWith('添加'))
 
 const stubMobileViewport = (): void => {
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -468,6 +495,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     permissionState.codes = null
+    permissionState.loadState = 'ready'
     stageStepper.setCanAdvance(true)
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture())
     contractApi.getContractByOpportunity.mockRejectedValue({ response: { status: 404 } })
@@ -632,183 +660,133 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(wrapper.find('[data-testid="advance-deal-journey-stage"]').exists()).toBe(false)
   })
 
-  it('keeps copy on the opportunity entry row and opens the copy dialog from there', async () => {
+  it('lays every document of the deal out as one column of cards in the agreed order (CRM-340)', async () => {
+    signedJourney()
     const wrapper = await mountDetail()
 
-    const copyButton = wrapper.get('[data-testid="copy-deal-journey-opportunity-entry"]')
-    expect(copyButton.attributes('aria-label')).toBe('复制商机 CRM 升级项目')
-    const opportunityRow = wrapper.findAll('.entry').find((row) => row.text().includes('商机'))
-    if (opportunityRow === undefined) throw new Error('Expected the opportunity entry row')
-    // v2 图 72：商机入口行摘要 = 商机名 · 赢率（审批通过后）
-    expect(opportunityRow.text()).toContain('CRM 升级项目 · 赢率 50%')
+    expect(wrapper.findAll('section.grp').map(cardTitle).filter((title) => title !== '')).toEqual(['商机', '合同', '回款计划', '回款记录', '发票', '授权', '档案', '客户长期笔记', '审批进度'])
+    // 0 条压成卡头一行，添加入口还在行尾
+    expect(getCard(wrapper, '回款计划').get('[role="status"]').text()).toBe('还没有回款计划')
+    expect(getCard(wrapper, '回款记录').get('[role="status"]').text()).toBe('还没有回款记录')
+    expect(getCard(wrapper, '发票').get('[role="status"]').text()).toBe('还没有发票申请')
+  })
 
+  it('opened straight from a link: waits for the permissions instead of showing 还没有合同', async () => {
+    signedJourney()
+    permissionState.loadState = 'loading'
+    permissionState.fetchPermissions.mockImplementation(async () => { permissionState.loadState = 'ready' })
+    const wrapper = await mountDetail()
+
+    expect(permissionState.fetchPermissions).toHaveBeenCalledTimes(1)
+    expect(contractApi.getContractByOpportunity).toHaveBeenCalledTimes(1)
+    expect(paymentApi.getPaymentPlans).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('还没有合同')
+  })
+
+  it('copies the opportunity from its own row without opening it', async () => {
+    const wrapper = await mountDetail()
+    const row = rowOf(wrapper, '商机', 'CRM 升级项目')
+    // 审批通过后行上写赢率，不再重复审批状态
+    expect(row.text()).toContain('赢率 50%')
+
+    const copyButton = row.get('[data-testid="copy-deal-journey-opportunity-entry"]')
+    expect(copyButton.attributes('aria-label')).toBe('复制商机 CRM 升级项目')
     await copyButton.trigger('click')
     expect(wrapper.get('[data-testid="opportunity-form-dialog"][data-mode="copy"]').attributes('data-open')).toBe('true')
-    // 复制按钮自己处理点击，不冒泡成「打开商机」
     expect(wrapper.emitted('view-opportunity')).toBeUndefined()
   })
 
-  it('the opportunity entry row opens the opportunity itself (v3 图 86: 点行直接进商机详情)', async () => {
-    const wrapper = await mountDetail()
-    const opportunityRow = wrapper.findAll('.entry').find((row) => row.text().includes('商机'))
-    if (opportunityRow === undefined) throw new Error('Expected the opportunity entry row')
+  it('shows the approval state instead of a win rate until the opportunity is approved', async () => {
+    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(journeyFixture(), opportunityFixture({ approval_phase: 'pending_review' })))
+    const row = rowOf(await mountDetail(), '商机', 'CRM 升级项目')
+    expect(row.text()).toContain('审批中')
+    expect(row.text()).not.toContain('赢率')
+  })
 
+  it('opens each document from its own row', async () => {
+    signedJourney()
+    const record = paymentRecord(51)
+    const plans = [plan(41, { stage_name: '首款', payment_records: [record] })]
+    const invoices = [invoice(9)]
+    const licenses = [license(7)]
+    paymentApi.getPaymentPlans.mockResolvedValue(plans)
+    invoiceApi.getInvoiceApplications.mockResolvedValue({ items: invoices, total: 1, page: 1, page_size: 100 })
+    licenseApplicationApi.list.mockResolvedValue(licenses)
+    const wrapper = await mountDetail()
+
+    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID, OPPORTUNITY_PUBLIC_ID)
+    expect(wrapper.get('[data-testid="journey-license-dialog"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
+
+    const opportunityRow = rowOf(wrapper, '商机', 'CRM 升级项目')
     expect(opportunityRow.attributes('role')).toBe('button')
     await opportunityRow.trigger('click')
-    expect(wrapper.emitted('view-opportunity')?.[0]?.[0]).toMatchObject({ id: OPPORTUNITY_PUBLIC_ID, opportunity_name: 'CRM 升级项目' })
-  })
-
-  it('an entry row with exactly one record opens that document directly (图 75)', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ win_probability: 100 }),
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    const wrapper = await mountDetail()
-
-    const contractRow = wrapper.findAll('.entry').find((row) => row.text().includes('合同'))
-    if (contractRow === undefined) throw new Error('Expected the contract entry row')
-    expect(contractRow.text()).toContain('旅程合同 · ¥320,000.00 · 已签署')
-    // 一份记录：不是展开开关（没有 aria-expanded），行下也没有原地的记录清单
-    expect(contractRow.attributes('aria-expanded')).toBeUndefined()
-    expect(wrapper.find('[data-testid^="journey-record-"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="contracts-panel"]').exists()).toBe(false)
-
+    const contractRow = rowOf(wrapper, '合同', '旅程合同')
+    expect(contractRow.text()).toContain('CON-31')
+    expect(contractRow.text()).toContain('¥320,000.00')
+    expect(contractRow.text()).toContain('已签署')
     await contractRow.trigger('click')
+    await rowOf(wrapper, '回款计划', '首款').trigger('click')
+    await rowOf(wrapper, '回款记录', '首款').trigger('click')
+    await rowOf(wrapper, '发票', 'NO-9').trigger('click')
+    await rowOf(wrapper, '授权', 'LIC-7').trigger('click')
+
+    expect(wrapper.emitted('view-opportunity')?.[0]?.[0]).toMatchObject({ id: OPPORTUNITY_PUBLIC_ID, opportunity_name: 'CRM 升级项目' })
     expect(wrapper.emitted('view-contract')).toEqual([[contractViewPayload]])
+    expect(wrapper.emitted('view-payment-plan')).toEqual([[41, plans[0]]])
+    expect(wrapper.emitted('view-payment-record')).toEqual([[record, plans[0]]])
+    expect(wrapper.emitted('view-invoice')).toEqual([[invoices[0]]])
+    expect(wrapper.emitted('view-license')).toEqual([[licenses[0]]])
   })
 
-  it('a single-record entry row is itself the open record, so it is the one that gets highlighted', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ win_probability: 100 }),
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    const wrapper = await mountDetail({ activeRecord: { kind: 'contract', id: contractViewPayload.id } })
-    await flushPromises()
-
-    const contractRow = wrapper.findAll('.entry').find((row) => row.text().includes('合同'))
-    if (contractRow === undefined) throw new Error('Expected the contract entry row')
-    expect(contractRow.attributes('aria-current')).toBe('true')
-  })
-
-  it('an entry row with several records expands in place: pick a record and the host swaps the pane (v3 方案 A)', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
+  it('lists the plans still to be collected first, two at a time, and unfolds the rest in place', async () => {
+    signedJourney()
     paymentApi.getPaymentPlans.mockResolvedValue([
-      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
-      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
+      plan(41, { stage_name: '首款', status: 'COMPLETED', planned_amount: 200000, paid_amount: 200000, due_date: '2026-09-30' }),
+      plan(42, { stage_name: '二期款', status: 'PARTIAL', planned_amount: 80000, paid_amount: 30000, due_date: '2026-11-30' }),
+      plan(43, { stage_name: '尾款', due_date: '2026-12-31' }),
     ])
     const wrapper = await mountDetail()
 
-    const planRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
-    if (planRow === undefined) throw new Error('Expected the payment plan entry row')
-    expect(planRow.attributes('aria-expanded')).toBe('false')
-    expect(planRow.text()).toContain('2 期')
-    // 收起时记录行在 DOM 里但不可聚焦（inert）
-    expect(planRow.element.nextElementSibling?.firstElementChild?.getAttribute('inert')).toBe('true')
+    const names = () => rowsOf(wrapper, '回款计划').map((row) => row.get('.rec__name').text())
+    expect(names()).toEqual(['二期款', '尾款'])
+    expect(rowOf(wrapper, '回款计划', '二期款').text()).toContain('2026-11-30 · 已回 ¥30,000.00')
+    expect(moreBar(wrapper, '回款计划').text()).toBe('展开其余 1 期回款计划')
+    // 两条以内的卡片没有折叠条
+    expect(moreBar(wrapper, '合同').exists()).toBe(false)
 
-    // 点行只切换展开，不直接换右栏
-    await planRow.trigger('click')
-    expect(wrapper.emitted('view-payment-plan')).toBeUndefined()
-    expect(planRow.attributes('aria-expanded')).toBe('true')
-    // 展开时摘要换成数量；记录信息只在记录行出现一次
-    expect(planRow.text()).toContain('2 份')
-    expect(planRow.text()).not.toContain('2 期')
-    expect(planRow.element.nextElementSibling?.firstElementChild?.getAttribute('inert')).toBe('false')
-
-    // 行下原地平铺记录行（不是浮层）：名称 | 日期 · 金额 | 状态文字
-    const rows = wrapper.findAll('[data-testid^="journey-record-plan-"]')
-    expect(rows.map((row) => row.text())).toEqual([
-      '首款2026-09-30 · ¥200,000.00已登记',
-      '尾款2026-12-31 · ¥120,000.00待登记',
-    ])
-    expect(rows[0]?.get('.erecord__status').attributes('data-tone')).toBe('success')
-    expect(rows[1]?.get('.erecord__status').attributes('data-tone')).toBe('warning')
-    expect(rows[0]?.find('[class*="badge"]').exists()).toBe(false)
-    // 单份记录的合同行仍是普通导航行
-    expect(wrapper.findAll('.entry').find((row) => row.text().includes('合同'))?.attributes('aria-expanded')).toBeUndefined()
-
-    await rows[1]?.trigger('click')
-    expect(wrapper.emitted('view-payment-plan')).toHaveLength(1)
-    const [planId, plan] = wrapper.emitted('view-payment-plan')?.[0] ?? []
-    expect(planId).toBe(42)
-    expect(plan.stage_name).toBe('尾款')
-    // 选了一条以后展开块保持（‹ 回旅程时还在）
-    expect(planRow.attributes('aria-expanded')).toBe('true')
+    await moreBar(wrapper, '回款计划').trigger('click')
+    expect(names()).toEqual(['二期款', '尾款', '首款'])
+    expect(moreBar(wrapper, '回款计划').text()).toBe('收起')
+    await moreBar(wrapper, '回款计划').trigger('click')
+    expect(names()).toEqual(['二期款', '尾款'])
   })
 
-  it('only one entry row is expanded at a time; the active record keeps its block open and highlighted', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    paymentApi.getPaymentPlans.mockResolvedValue([
-      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
-      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
-    ])
-    invoiceApi.getInvoiceApplications.mockResolvedValue({
-      items: [
-        { id: 71, application_number: 'INV-71', invoice_number: null, invoice_amount: '1000', invoice_title_text: '上海测试客户', status: 'PENDING', invoice_type: 'VAT_NORMAL' },
-        { id: 72, application_number: 'INV-72', invoice_number: 'NO-2026-0072', invoice_amount: '2000', invoice_title_text: '上海测试客户', status: 'ISSUED', invoice_type: 'VAT_NORMAL' },
-      ],
-      total: 2, page: 1, page_size: 100,
-    })
-    // 右栏已经打开了「尾款」：路径末段是它，‹ 回旅程时展开块保留、那行高亮；
-    // 入口行不带选中底色（展开 ≠ 选中，同 Finder / VS Code：只有开在右栏的那一行是选中的）
-    const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: 42 } }, { attachTo: true })
-    const entryRow = (label: string) => {
-      const row = wrapper.findAll('.entry').find((candidate) => candidate.text().includes(label))
-      if (row === undefined) throw new Error(`Expected the ${label} entry row`)
-      return row
-    }
-    expect(entryRow('回款计划').attributes('aria-expanded')).toBe('true')
-    expect(entryRow('回款计划').attributes('aria-current')).toBeUndefined()
-    const tailRow = wrapper.get('[data-testid="journey-record-plan-42"]')
-    expect(tailRow.attributes('aria-current')).toBe('true')
-    expect(wrapper.get('[data-testid="journey-record-plan-41"]').attributes('aria-current')).toBeUndefined()
+  it('highlights the record open on the right and unfolds the list when that record is folded away', async () => {
+    signedJourney()
+    paymentApi.getPaymentPlans.mockResolvedValue([plan(41), plan(42), plan(43)])
+    const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: '43' } })
 
-    // 展开别的入口行：回款计划收起
-    await entryRow('发票').trigger('click')
-    expect(entryRow('发票').attributes('aria-expanded')).toBe('true')
-    expect(entryRow('回款计划').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.get('[data-testid="journey-record-invoice-72"]').text()).toBe('NO-2026-0072¥2,000.00 · 上海测试客户已开票')
+    expect(rowOf(wrapper, '回款计划', '第43期').attributes('aria-current')).toBe('true')
+    expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(1)
 
-    // 焦点在展开块里按 Esc：先收起展开块，焦点回到入口行
-    await wrapper.get('[data-testid="journey-record-invoice-72"]').trigger('keydown', { key: 'Escape' })
-    expect(entryRow('发票').attributes('aria-expanded')).toBe('false')
-    expect(document.activeElement).toBe(entryRow('发票').element)
+    await wrapper.setProps({ activeRecord: { kind: 'contract', id: contractViewPayload.id } })
+    expect(rowOf(wrapper, '合同', '旅程合同').attributes('aria-current')).toBe('true')
+    expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(1)
   })
 
-
-  it('collapses every expanded entry row when the journey changes', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    paymentApi.getPaymentPlans.mockResolvedValue([
-      { id: 41, stage_name: '首款', status: 'COMPLETED', planned_amount: '200000', paid_amount: '200000', due_date: '2026-09-30' },
-      { id: 42, stage_name: '尾款', status: 'PENDING', planned_amount: '120000', paid_amount: '0', due_date: '2026-12-31' },
-    ])
-    const wrapper = await mountDetail({ activeRecord: { kind: 'payment-plan', id: 42 } })
-    const planRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
-    if (planRow === undefined) throw new Error('Expected the payment plan entry row')
-    expect(planRow.attributes('aria-expanded')).toBe('true')
+  it('starts folded again on another journey', async () => {
+    signedJourney()
+    paymentApi.getPaymentPlans.mockResolvedValue([plan(41), plan(42), plan(43)])
+    const wrapper = await mountDetail()
+    await moreBar(wrapper, '回款计划').trigger('click')
+    expect(rowsOf(wrapper, '回款计划')).toHaveLength(3)
 
     await wrapper.setProps({ journeyId: 'djy_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' })
     await flushPromises()
-    const reloadedPlanRow = wrapper.findAll('.entry').find((row) => row.text().includes('回款计划'))
-    if (reloadedPlanRow === undefined) throw new Error('Expected the payment plan entry row after the journey change')
-    expect(reloadedPlanRow.attributes('aria-expanded')).toBe('false')
-    expect(reloadedPlanRow.text()).toContain('2 期')
+    expect(rowsOf(wrapper, '回款计划')).toHaveLength(2)
   })
 
-  it('keeps the add buttons in the section titles under the same gates the panels used', async () => {
+  it('keeps the add buttons in the card heads under the same gates the panels used', async () => {
     dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
       journeyFixture(),
       opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
@@ -822,6 +800,141 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
     const withContract = await mountDetail()
     expect(addLabels(withContract)).toEqual(['添加回款计划', '添加发票', '添加授权'])
+  })
+
+  describe('row actions (CRM-340)', () => {
+    it('edits and deletes a draft contract from its row, and offers neither once it is signed', async () => {
+      signedJourney()
+      expect(actionsOf(rowOf(await mountDetail(), '合同', '旅程合同'))).toEqual([])
+
+      const draft = { ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft' }
+      contractApi.getContractByOpportunity.mockResolvedValue(draft)
+      const wrapper = await mountDetail()
+      const row = rowOf(wrapper, '合同', '旅程合同')
+      expect(actionsOf(row)).toEqual(['编辑合同 旅程合同', '删除合同 旅程合同'])
+      await row.get('[aria-label="编辑合同 旅程合同"]').trigger('click')
+      await row.get('[aria-label="删除合同 旅程合同"]').trigger('click')
+      expect(wrapper.emitted('edit-contract')).toEqual([[draft]])
+      expect(wrapper.emitted('delete-contract')).toEqual([[draft]])
+      expect(wrapper.emitted('view-contract')).toBeUndefined()
+    })
+
+    it('registers, edits and deletes an open plan; a plan with records cannot be deleted; a settled or void one offers nothing to change', async () => {
+      signedJourney()
+      paymentApi.getPaymentPlans.mockResolvedValue([
+        plan(41, { stage_name: '未收' }),
+        plan(42, { stage_name: '收了一半', status: 'PARTIAL', paid_amount: 30000, payment_records: [paymentRecord(51)] }),
+        plan(43, { stage_name: '结清', status: 'COMPLETED', paid_amount: 120000 }),
+        plan(44, { stage_name: '作废', status: 'INVALIDATED' }),
+      ])
+      const wrapper = await mountDetail()
+      await moreBar(wrapper, '回款计划').trigger('click')
+
+      const actions = (name: string) => actionsOf(rowOf(wrapper, '回款计划', name))
+      expect(actions('未收')).toEqual(['为 未收 登记回款', '编辑回款计划 未收', '删除回款计划 未收'])
+      expect(actions('收了一半')).toEqual(['为 收了一半 登记回款', '编辑回款计划 收了一半'])
+      expect(actions('结清')).toEqual([])
+      expect(actions('作废')).not.toContain('编辑回款计划 作废')
+      expect(actions('作废')).not.toContain('删除回款计划 作废')
+    })
+
+    it('hides each plan action without its own permission', async () => {
+      signedJourney()
+      paymentApi.getPaymentPlans.mockResolvedValue([plan(41)])
+      const view = ['contract:view:own', 'payment:view:own']
+      const actionsWith = async (code: string) => {
+        permissionState.codes = [...view, code]
+        return actionsOf(rowOf(await mountDetail(), '回款计划', '第41期'))
+      }
+      expect(await actionsWith('payment:confirm')).toEqual(['为 第41期 登记回款'])
+      expect(await actionsWith('payment:plan:edit')).toEqual(['编辑回款计划 第41期'])
+      expect(await actionsWith('payment:plan:delete')).toEqual(['删除回款计划 第41期'])
+      expect(await actionsWith('payment:view:own')).toEqual([])
+    })
+
+    it('deletes a plan only after confirming, then tells the host which record is gone', async () => {
+      signedJourney()
+      paymentApi.getPaymentPlans.mockResolvedValue([plan(41, { stage_name: '尾款' })])
+      paymentApi.deletePaymentPlan.mockResolvedValue(undefined)
+      const wrapper = await mountDetail()
+      const remove = () => rowOf(wrapper, '回款计划', '尾款').get('[aria-label="删除回款计划 尾款"]').trigger('click')
+
+      confirmDelete.mockResolvedValueOnce(false)
+      await remove()
+      await flushPromises()
+      expect(paymentApi.deletePaymentPlan).not.toHaveBeenCalled()
+
+      confirmDelete.mockResolvedValueOnce(true)
+      await remove()
+      await flushPromises()
+      expect(paymentApi.deletePaymentPlan.mock.calls).toEqual([[41]])
+      expect(wrapper.emitted('record-deleted')).toEqual([['payment-plan', 41]])
+      expect(wrapper.emitted('refresh')).toHaveLength(1)
+      expect(wrapper.emitted('view-payment-plan')).toBeUndefined()
+    })
+
+    it('previews the voucher on the row that has one, latest payment first', async () => {
+      signedJourney()
+      paymentApi.getPaymentPlans.mockResolvedValue([
+        plan(41, { stage_name: '首款', payment_records: [paymentRecord(51, { payment_date: '2026-10-08', proof_attachment: 'https://files.example.com/pay/%E9%A6%96%E6%AC%BE.png' })] }),
+        plan(42, { stage_name: '尾款', payment_records: [paymentRecord(52, { payment_date: '2026-12-20', confirmation_status: 'PENDING' })] }),
+      ])
+      const wrapper = await mountDetail()
+
+      const rows = rowsOf(wrapper, '回款记录')
+      expect(rows.map((row) => row.get('.rec__sub').text())).toEqual(['2026-12-20 · 上海测试客户', '2026-10-08 · 上海测试客户'])
+      expect(rows.map((row) => actionsOf(row).length)).toEqual([0, 1])
+
+      await rows[1]?.get('button').trigger('click')
+      expect(wrapper.get('[data-testid="voucher-preview"]').text()).toBe('首款.png')
+      expect(wrapper.emitted('view-payment-record')).toBeUndefined()
+    })
+
+    it('downloads the invoice that is valid now: the reissued one, never the red-offset original', async () => {
+      signedJourney()
+      invoiceApi.getInvoiceApplications.mockResolvedValue({
+        items: [
+          invoice(71, { current_invoice_number: 'NEW-71', current_invoice_file_path: 'invoices/new.pdf', current_invoice_file_kind: 'reissue_new', current_reissue_id: 3 }),
+          invoice(72, { invoice_effective_status: 'RED_OFFSET' }),
+          invoice(73, { status: 'PENDING', invoice_number: null, invoice_file_path: null }),
+        ],
+        total: 3, page: 1, page_size: 100,
+      })
+      const wrapper = await mountDetail()
+      await moreBar(wrapper, '发票').trigger('click')
+
+      const reissued = rowOf(wrapper, '发票', 'NEW-71')
+      await reissued.get('button').trigger('click')
+      await flushPromises()
+      expect(downloadResolvedInvoice.mock.calls).toEqual([[expect.objectContaining({ kind: 'reissue_new', reissueId: 3 })]])
+      expect(actionsOf(rowOf(wrapper, '发票', 'NO-72'))).toEqual([])
+      expect(actionsOf(rowOf(wrapper, '发票', 'INV-73'))).toEqual([])
+      expect(wrapper.emitted('view-invoice')).toBeUndefined()
+    })
+
+    it('downloads an issued license from its row; a draft can only be deleted', async () => {
+      const issued = license(7)
+      licenseApplicationApi.list.mockResolvedValue([issued, license(8, { status: 'DRAFT' })])
+      const wrapper = await mountDetail()
+
+      expect(actionsOf(rowOf(wrapper, '授权', 'LIC-7'))).toEqual(['下载授权 LIC-7'])
+      expect(actionsOf(rowOf(wrapper, '授权', 'LIC-8'))).toEqual(['删除授权申请 LIC-8'])
+      await rowOf(wrapper, '授权', 'LIC-7').get('button').trigger('click')
+      await flushPromises()
+      expect(downloadLicenseApplication.mock.calls).toEqual([[issued, { fallbackCustomerName: '上海测试客户' }]])
+      expect(wrapper.emitted('view-license')).toBeUndefined()
+    })
+
+    it('a failed license load is one line with a retry, not「还没有授权」', async () => {
+      licenseApplicationApi.list.mockRejectedValueOnce(new Error('network'))
+      const wrapper = await mountDetail()
+      expect(getCard(wrapper, '授权').text()).toContain('加载失败')
+      expect(getCard(wrapper, '授权').text()).not.toContain('还没有授权')
+
+      await getCard(wrapper, '授权').get('[aria-label="重试加载授权"]').trigger('click')
+      await flushPromises()
+      expect(getCard(wrapper, '授权').text()).toContain('还没有授权')
+    })
   })
 
   it('keeps loss enabled for a won opportunity without an active contract', async () => {
@@ -877,49 +990,18 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
     expect(licenseApplicationApi.list).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('还没有主商机')
     expect(wrapper.find('[data-testid="journey-opportunity-actions"]').exists()).toBe(false)
-    // 许可证申请入口恒渲染（无主商机时仍可见）；没有记录时不再铺面板自己的空态
-    // v2：入口行没有分组标题，许可证申请在入口行里叫「授权」
-    expect(wrapper.findAll('.entry__label').some((label) => label.text() === '授权')).toBe(true)
-    expect(wrapper.text()).toContain('还没有授权')
-    expect(wrapper.find('[data-testid="journey-license-panel"]').exists()).toBe(false)
-    expect(wrapper.find('[aria-label="添加授权"]').exists()).toBe(false)
-  })
-
-  it('the single license application opens directly and the invoice entry opens the invoice', async () => {
-    dealJourneyApi.getDetail.mockResolvedValue(detailFixture(
-      journeyFixture(),
-      opportunityFixture({ win_probability: 100 })
-    ))
-    contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
-    licenseApplicationApi.list.mockResolvedValue([
-      { id: 7, application_number: 'LIC-7', status: 'ISSUED', contract_id: 999 },
-    ])
-    invoiceApi.getInvoiceApplications.mockResolvedValue({
-      items: [{ id: 9, application_number: 'INV-9', invoice_type: 'VAT_SPECIAL', invoice_amount: '288000', status: 'ISSUED', customer_name: '上海测试客户' }],
-      total: 1, page: 1, page_size: 100,
-    })
-    const wrapper = await mountDetail()
-
-    expect(licenseApplicationApi.list).toHaveBeenCalledWith(CUSTOMER_PUBLIC_ID, OPPORTUNITY_PUBLIC_ID)
-    expect(wrapper.get('[data-testid="journey-license-dialog"]').attributes('data-opportunity-id')).toBe(OPPORTUNITY_PUBLIC_ID)
-
-    const rowOf = (label: string) => {
-      const row = wrapper.findAll('.entry').find((item) => item.find('.entry__label').text() === label)
-      if (row === undefined) throw new Error(`Expected the ${label} entry row`)
-      return row
-    }
-    await rowOf('授权').trigger('click')
-    expect(wrapper.emitted('view-license')?.[0]?.[0]).toMatchObject({ id: 7 })
-
-    await rowOf('发票').trigger('click')
-    expect(wrapper.emitted('view-invoice')?.[0]?.[0]).toMatchObject({ id: 9 })
+    // 授权卡片恒渲染（无主商机时仍可见），只是不能添加
+    expect(getCard(wrapper, '授权').text()).toContain('还没有授权')
+    expect(addLabels(wrapper)).toEqual([])
+    expect(getCard(wrapper, '审批进度').text()).toContain('还没有主商机')
   })
 
   it('keeps the mobile layout untouched: inline opportunity actions, approval before progress, no footer while embedded', async () => {
     stubMobileViewport()
     const wrapper = await mountDetail()
 
-    expect(wrapper.findAll('.entry')).toHaveLength(0)
+    // 手机沿用分行皮肤，不画电脑端的记录行
+    expect(wrapper.findAll('.rec')).toHaveLength(0)
     expect(wrapper.find('[data-testid="deal-journey-detail-footer"]').exists()).toBe(false)
     const actions = wrapper.get('[data-testid="journey-opportunity-actions"]').findAll('button')
     expect(actions.map((button) => button.attributes('aria-label'))).toEqual([
@@ -932,8 +1014,6 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
   })
 
   describe('customer collaborators read contracts only (CRM-302)', () => {
-    const entryRow = (wrapper: VueWrapper, label: string) =>
-      wrapper.findAll('.entry').find((row) => row.text().includes(label))
     const wonDetail = detailFixture(
       journeyFixture(),
       opportunityFixture({ status: OpportunityStatus.WON, win_probability: 100 }),
@@ -949,20 +1029,19 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       permissionState.codes = []
     })
 
-    it('a presales collaborator without any contract permission sees the contract row and nothing to act on', async () => {
+    it('a presales collaborator without any contract permission sees the contract and nothing to act on', async () => {
       dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
       contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
       const wrapper = await mountDetail({ customerMemberLevel: 'VIEW' })
 
-      const contractRow = entryRow(wrapper, '合同')
-      if (contractRow === undefined) throw new Error('Expected the contract entry row for a collaborator')
-      expect(contractRow.text()).toContain('旅程合同 · ¥320,000.00 · 已签署')
-      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
-      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+      const contractRow = rowOf(wrapper, '合同', '旅程合同')
+      expect(contractRow.text()).toContain('¥320,000.00')
+      expect(contractRow.text()).toContain('已签署')
+      expect(actionsOf(contractRow)).toEqual([])
       // 申请授权是客户开票部署权 (成员 EDIT / 宿主给的 billing 权)，与合同只读无关，照旧保留
       expect(addLabels(wrapper)).toEqual(['添加授权'])
-      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
-      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(card(wrapper, '回款计划')).toBeUndefined()
+      expect(card(wrapper, '发票')).toBeUndefined()
       expect(paymentApi.getPaymentPlans).not.toHaveBeenCalled()
 
       await contractRow.trigger('click')
@@ -977,7 +1056,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       ])
       const wrapper = await mountDetail({ canEditCustomerBilling: null })
 
-      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(card(wrapper, '合同')).toBeDefined()
       expect(contractApi.getContractByOpportunity).toHaveBeenCalledOnce()
       expect(customerApi.getCustomerMembers.mock.invocationCallOrder[0]).toBeLessThan(
         contractApi.getContractByOpportunity.mock.invocationCallOrder[0],
@@ -991,7 +1070,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       ])
       const wrapper = await mountDetail({ canEditCustomerBilling: null })
 
-      expect(entryRow(wrapper, '合同')).toBeUndefined()
+      expect(card(wrapper, '合同')).toBeUndefined()
       expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
     })
 
@@ -999,7 +1078,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       const wrapper = await mountDetail({ customerMemberLevel: null })
 
       expect(customerApi.getCustomerMembers).not.toHaveBeenCalled()
-      expect(entryRow(wrapper, '合同')).toBeUndefined()
+      expect(card(wrapper, '合同')).toBeUndefined()
       expect(contractApi.getContractByOpportunity).not.toHaveBeenCalled()
     })
 
@@ -1009,7 +1088,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       customerApi.getCustomerMembers.mockResolvedValue([memberRow])
       contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
       const wrapper = await mountDetail({ canEditCustomerBilling: null })
-      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(card(wrapper, '合同')).toBeDefined()
 
       let releaseMembers: () => void = () => undefined
       customerApi.getCustomerMembers.mockReturnValue(new Promise((resolve): void => {
@@ -1019,7 +1098,7 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       const content = wrapper.vm as unknown as { refresh: () => Promise<boolean> }
       void content.refresh()
       await flushPromises()
-      expect(entryRow(wrapper, '合同')).toBeDefined()
+      expect(card(wrapper, '合同')).toBeDefined()
       releaseMembers()
       await flushPromises()
       expect(contractApi.getContractByOpportunity).toHaveBeenCalledTimes(2)
@@ -1034,11 +1113,10 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft', owner_id: '7', creator_id: '7' })
       const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
 
-      expect(entryRow(wrapper, '合同')).toBeDefined()
-      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
-      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
-      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
-      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(card(wrapper, '合同')).toBeDefined()
+      expect(actionsOf(rowOf(wrapper, '合同', '旅程合同'))).toEqual([])
+      expect(card(wrapper, '回款计划')).toBeUndefined()
+      expect(card(wrapper, '发票')).toBeUndefined()
       expect(paymentApi.getPaymentPlans).not.toHaveBeenCalled()
       expect(invoiceApi.getInvoiceApplications).not.toHaveBeenCalled()
     })
@@ -1059,8 +1137,8 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       permissionState.codes = ['contract:view:own', 'payment:view:own', 'payment:plan:create', 'invoice:view:own', 'invoice:create']
       contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
       const signed = await mountDetail({ customerMemberLevel: null })
-      expect(entryRow(signed, '回款计划')).toBeDefined()
-      expect(entryRow(signed, '发票')).toBeDefined()
+      expect(card(signed, '回款计划')).toBeDefined()
+      expect(card(signed, '发票')).toBeDefined()
       expect(addLabels(signed)).toEqual(expect.arrayContaining(['添加回款计划', '添加发票']))
     })
 
@@ -1082,11 +1160,10 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
       const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
 
-      expect(entryRow(wrapper, '回款计划')).toBeDefined()
-      expect(entryRow(wrapper, '发票')).toBeDefined()
+      expect(card(wrapper, '回款计划')).toBeDefined()
+      expect(card(wrapper, '发票')).toBeDefined()
       expect(paymentApi.getPaymentPlans).toHaveBeenCalledWith(31)
-      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
-      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+      expect(actionsOf(rowOf(wrapper, '合同', '旅程合同'))).toEqual([])
     })
 
     it('an owner who is also a customer member is not treated as read-only: payment and invoice blocks and 添加合同 stay', async () => {
@@ -1098,8 +1175,8 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       dealJourneyApi.getDetail.mockResolvedValue(othersWonDetail)
       contractApi.getContractByOpportunity.mockResolvedValue(contractViewPayload)
       const signed = await mountDetail({ customerMemberLevel: 'EDIT' })
-      expect(entryRow(signed, '回款计划')).toBeDefined()
-      expect(entryRow(signed, '发票')).toBeDefined()
+      expect(card(signed, '回款计划')).toBeDefined()
+      expect(card(signed, '发票')).toBeDefined()
       expect(paymentApi.getPaymentPlans).toHaveBeenCalledWith(31)
       expect(addLabels(signed)).toEqual(expect.arrayContaining(['添加回款计划', '添加发票']))
 
@@ -1119,23 +1196,24 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
       contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, owner_id: '7', creator_id: '7' })
       const wrapper = await mountDetail({ customerMemberLevel: 'EDIT' })
 
-      expect(entryRow(wrapper, '合同')).toBeDefined()
-      expect(entryRow(wrapper, '回款计划')).toBeUndefined()
-      expect(entryRow(wrapper, '发票')).toBeUndefined()
+      expect(card(wrapper, '合同')).toBeDefined()
+      expect(card(wrapper, '回款计划')).toBeUndefined()
+      expect(card(wrapper, '发票')).toBeUndefined()
       expect(addLabels(wrapper)).not.toContain('添加回款计划')
-      expect(wrapper.find('[aria-label="编辑合同"]').exists()).toBe(false)
-      expect(wrapper.find('[aria-label="删除合同"]').exists()).toBe(false)
+      expect(actionsOf(rowOf(wrapper, '合同', '旅程合同'))).toEqual([])
     })
 
     describe('mobile contract card', () => {
       const cardFlags = (wrapper: VueWrapper) => {
-        const card = wrapper.find('[data-testid="contracts-panel"]')
+        const { contracts, canEdit, canSubmitApproval, canWithdrawApproval, canDelete, showAdd } = wrapper.getComponent(ContractsPanel).props()
+        const allows = (predicate?: ((contract: (typeof contracts)[number]) => boolean) | null): boolean =>
+          contracts.some((contract) => predicate?.(contract) === true)
         return {
-          edit: card.attributes('data-can-edit'),
-          submit: card.attributes('data-can-submit'),
-          withdraw: card.attributes('data-can-withdraw'),
-          delete: card.attributes('data-can-delete'),
-          add: wrapper.find('[data-testid="contracts-add"]').exists(),
+          edit: allows(canEdit),
+          submit: allows(canSubmitApproval),
+          withdraw: allows(canWithdrawApproval),
+          delete: allows(canDelete),
+          add: showAdd,
         }
       }
 
@@ -1149,31 +1227,31 @@ describe('DealJourneyDetailContent fulfillment workbench', () => {
         permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:create']
         contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'DRAFT', approval_phase: 'draft' })
 
-        expect(cardFlags(await mountDetail({ customerMemberLevel: null }))).toEqual({ edit: 'true', submit: 'true', withdraw: 'false', delete: 'true', add: false })
+        expect(cardFlags(await mountDetail({ customerMemberLevel: null }))).toEqual({ edit: true, submit: true, withdraw: false, delete: true, add: false })
       })
 
       it('a sales collaborator gets none of the write actions on the owner draft', async () => {
         permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:cancel', 'contract:create']
 
-        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: false, submit: false, withdraw: false, delete: false, add: false })
       })
 
       it('the write actions stay hidden when the member list cannot be loaded', async () => {
         permissionState.codes = ['contract:view:own', 'contract:edit:own', 'contract:delete:own', 'contract:submit', 'contract:cancel', 'contract:create']
         customerApi.getCustomerMembers.mockRejectedValue(new Error('network'))
 
-        expect(cardFlags(await mountDetail({ canEditCustomerBilling: null }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+        expect(cardFlags(await mountDetail({ canEditCustomerBilling: null }))).toEqual({ edit: false, submit: false, withdraw: false, delete: false, add: false })
       })
 
       it('a collaborator who submitted the pending review cannot withdraw it', async () => {
         permissionState.codes = ['contract:view:own', 'contract:submit', 'contract:cancel']
         contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'PENDING_REVIEW', approval_phase: 'pending_review', owner_id: '7' })
 
-        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: 'false', submit: 'false', withdraw: 'false', delete: 'false', add: false })
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toEqual({ edit: false, submit: false, withdraw: false, delete: false, add: false })
 
         // 同一个人是合同负责人时照常能撤回
         contractApi.getContractByOpportunity.mockResolvedValue({ ...contractViewPayload, status: 'PENDING_REVIEW', approval_phase: 'pending_review' })
-        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toMatchObject({ withdraw: 'true' })
+        expect(cardFlags(await mountDetail({ customerMemberLevel: 'EDIT' }))).toMatchObject({ withdraw: true })
       })
     })
   })

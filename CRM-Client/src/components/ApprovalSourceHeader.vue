@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 审批下钻主体详情顶部：返回审批详情入口 + 来源审批只读提示。
- * 关闭按钮由 SheetContent 自带的右上角关闭提供。
+ * 桌面在审批中心右栏里打开，关闭是右栏抬头行首的「×」；这里只留来源提示。
  */
 import { ArrowLeft, ChevronLeft } from 'lucide-vue-next'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -66,7 +66,6 @@ const emit = defineEmits<{
   flex-direction: column;
   gap: $space-3;
   padding: $space-4 $space-6 0;
-  padding-right: calc(#{$space-6} + 32px);
   min-width: 0;
 }
 

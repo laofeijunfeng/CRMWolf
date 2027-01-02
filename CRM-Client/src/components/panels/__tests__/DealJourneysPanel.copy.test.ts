@@ -64,7 +64,7 @@ describe('DealJourneysPanel', () => {
     expect(wrapper.findAll('[data-testid="copy-customer-journey-opportunity"]')).toHaveLength(0)
   })
 
-  it('renders each journey as an entry row (stage · amount · progress) that opens it on click or Enter', async () => {
+  it('renders one row per journey (name, stage · progress, amount) that opens it on click or Enter', async () => {
     const journey = makeJourney()
     const wrapper = mount(DealJourneysPanel, {
       props: { customerId: 'cus_1', journeys: [journey] },
@@ -72,15 +72,16 @@ describe('DealJourneysPanel', () => {
 
     const row = wrapper.get('[role="button"]')
     expect(row.attributes('data-list-card-row-id')).toBe('dj_1')
-    expect(row.attributes('aria-label')).toBe('CRM 采购项目，推进中 · ¥120,000.00 · 进度 50%')
-    expect(row.text()).toContain('推进中 · ¥120,000.00 · 进度 50%')
+    expect(row.text()).toContain('CRM 采购项目')
+    expect(row.text()).toContain('推进中 · 进度 50%')
+    expect(row.text()).toContain('¥120,000.00')
 
     await row.trigger('click')
     await row.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('view')).toEqual([['dj_1'], ['dj_1']])
   })
 
-  it('collapses past four journeys behind「还有 N 个」unless the highlighted journey is among them', async () => {
+  it('keeps two journeys and folds the rest in place, unless the highlighted journey is among them', async () => {
     const journeys = Array.from({ length: 5 }, (_, index): DealJourney => makeJourney({
       id: `dj_${index}`,
       public_id: `dj_${index}`,
@@ -88,18 +89,18 @@ describe('DealJourneysPanel', () => {
     }))
 
     const wrapper = mount(DealJourneysPanel, { props: { customerId: 'cus_1', journeys } })
-    expect(wrapper.findAll('[role="button"]')).toHaveLength(4)
-    const more = wrapper.get('[data-testid="deal-journeys-more"]')
-    expect(more.text()).toBe('还有 1 个')
+    expect(wrapper.findAll('[data-list-card-row-id]')).toHaveLength(2)
+    const more = wrapper.get('[data-testid="detail-more-bar"]')
+    expect(more.text()).toBe('展开其余 3 条业务旅程')
 
     await more.trigger('click')
-    expect(wrapper.findAll('[role="button"]')).toHaveLength(5)
-    expect(wrapper.find('[data-testid="deal-journeys-more"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-list-card-row-id]')).toHaveLength(5)
+    expect(wrapper.get('[data-testid="detail-more-bar"]').text()).toBe('收起')
 
     const highlighted = mount(DealJourneysPanel, {
       props: { customerId: 'cus_1', journeys, highlightedJourneyId: 'dj_4' },
     })
-    expect(highlighted.findAll('[role="button"]')).toHaveLength(5)
+    expect(highlighted.findAll('[data-list-card-row-id]')).toHaveLength(5)
     expect(highlighted.get('[data-list-card-row-id="dj_4"]').attributes('aria-current')).toBe('true')
   })
 
